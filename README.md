@@ -11,9 +11,14 @@
 
 
 <p align="center">
-  <h2 align="center">UltraVNC</h2>
-  <p align="center">Remote Access Tools</p>
+  <h2 align="center">UltraVNC-LAN</h2>
+  <p align="center">Windows LAN Remote Desktop</p>
 </p>
+
+UltraVNC-LAN is a fork of UltraVNC for managing Windows development machines on a local network. Development focuses on English and Simplified Chinese interfaces, direct LAN connections, and cross-device clipboard transfers. The offline Installer source is in [installer/UltraVNC-LAN.iss](installer/UltraVNC-LAN.iss).
+
+The following information describes the upstream UltraVNC project.
+
 <p align="center">
   <a href="https://uvnc.com/">
     <img src="https://uvnc.com/images/Viewer1230.png" alt="UltraVNC Viewer" width="250">

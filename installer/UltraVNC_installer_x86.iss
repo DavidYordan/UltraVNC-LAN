@@ -1,10 +1,7 @@
-﻿#define MyAppName          "UltraVNC"
+﻿#define MyAppName          "UltraVNC-LAN"
 #define MyAppID            "Ultravnc2"
 #define MyAppPublisher     "uvnc"
 #define MyAppCopyright     "Copyright © 2002-2026 UltraVNC Team Members. All Rights Reserved."
-#define MyAppPublisherURL  "https://uvnc.com/"
-#define MyAppSupportURL    "https://forum.uvnc.com/"
-#define MyAppUpdatesURL    "https://uvnc.com/"
 #define Major
 #define Minor
 #define Rev
@@ -22,9 +19,6 @@ AppVerName={#MyAppName} {#MyAppVersion}
 
 AppPublisher={#MyAppPublisher}
 AppCopyright={#MyAppCopyright}
-AppPublisherURL={#MyAppPublisherURL}
-AppSupportURL={#MyAppSupportURL}
-AppUpdatesURL={#MyAppUpdatesURL}
 
 
 DefaultDirName={pf}\{#MyAppPublisher}\{#MyAppName}
@@ -39,7 +33,7 @@ AppID={#MyAppID}
 UninstallRestartComputer=false
 DirExistsWarning=no
 OutputDir=setupfile
-OutputBaseFilename=UltraVNC_{#MyAppOutputVersion}_x86_Setup
+OutputBaseFilename=UltraVNC-LAN_{#MyAppOutputVersion}_x86_Setup
 UserInfoPage=false
 ShowLanguageDialog=yes
 LanguageDetectionMethod=uilanguage
@@ -68,117 +62,7 @@ VersionInfoProductVersion={#MyAppVersion}
 UninstallDisplayName={#MyAppName}
 UninstallIconFile={app}\winvnc.exe
 
-[Languages]
-Name: en; MessagesFile: compiler:Default.isl
-Name: de; MessagesFile: compiler:Languages\german.isl
-Name: fr; MessagesFile: compiler:Languages\french.isl
-Name: it; MessagesFile: compiler:Languages\italian.isl
-
-[CustomMessages]
-
-en.firewall=Configuring Windows firewall...
-en.LaunchProgram=Start UltraVNC after finishing installation
-en.FullInstall=Full installation
-en.CustomInstall=Custom installation
-en.RepeaterInstall=Repeater
-en.UpgradeInstall=Upgrade
-en.ServerOnly=UltraVNC Server Only
-en.ServerOnlyS=UltraVNC Server Only "silent"
-en.ViewerOnly=UltraVNC Viewer Only
-en.InstallService=&Register %1 as a system service
-en.ServerConfig=Server configuration:
-en.StartService=&Start or restart %1 service
-en.CreateDesktopIcons=Create %1 &desktop icons
-en.Starting=Starting %1 service...
-en.Stopping=Stopping %1 service...
-en.Removing=Removing %1 service...
-en.Registering=Registering %1 service...
-en.Passwd=Check set initial password...
-en.IsDonateAndMailDonateHint=Support UltraVNC - Thank you!
-en.AddingTrustedPublisher=Adding trusted publisher...
-en.InstallingVirtualDriver=Installing virtual driver...
-en.UninstallingVirtualDriver=Uninstalling virtual driver...
-en.RemovingTrustedPublisher=Removing trusted publisher...
-en.AddVirtualMonitorDriverWin10=Add virtual monitor driver (Windows 10/11)
-en.ShowLatestVersions=Show latest versions
-
-de.firewall=Die Windows Firewall wird konfiguriert...
-;de.LaunchProgram=
-de.FullInstall=Vollständige Installation
-de.CustomInstall=Benutzerdefinierte Installation
-;de.RepeaterInstall=
-;de.UpgradeInstall=
-de.ServerOnly=Nur UltraVNC Server
-de.ServerOnlyS=Nur UltraVNC Server "silent"
-de.ViewerOnly=Nur UltraVNC Viewer
-de.InstallService=%1 als System-Dienst &registrieren
-de.ServerConfig=Server Konfiguration:
-de.StartService=%1 Dienst (erneut) &starten
-de.CreateDesktopIcons=%1 &Desktop-Symbole anlegen
-de.Starting=%1 Dienst starten...
-de.Stopping=%1 Dienst stoppen...
-de.Removing=%1 Dienst entfernen...
-de.Registering=%1 Dienst registrieren...
-de.Passwd=Check set initial password...
-;de.IsDonateAndMailDonateHint=
-;de.AddingTrustedPublisher=
-;de.InstallingVirtualDriver=
-;de.UninstallingVirtualDriver=
-;de.RemovingTrustedPublisher=
-;de.AddVirtualMonitorDriverWin10=
-;de.ShowLatestVersions=
-
-fr.firewall=Configuration du Pare Feu de Windows...
-;fr.LaunchProgram=
-fr.FullInstall=Installation complète
-fr.CustomInstall=Installation personnalisée
-;fr.RepeaterInstall=
-;fr.UpgradeInstall=
-fr.ServerOnly=Seulement UltraVNC Server
-fr.ServerOnlyS=Seulement UltraVNC Server "mode silencieux"
-fr.ViewerOnly=Seulement UltraVNC Viewer
-fr.InstallService=&Installation et enregistrement d'%1 comme service système
-fr.ServerConfig=Configuration serveur:
-fr.StartService=&Démarrer ou redémarrer %1 le service
-fr.CreateDesktopIcons=Créer les icônes d'%1 sur le &bureau
-fr.Starting=Démarrage du service %1...
-fr.Stopping=Arrêt du service %1...
-fr.Removing=Suppression du service %1...
-fr.Registering=Enregistrement du service %1...
-fr.Passwd=Vérification du mot de passe initial...
-;fr.IsDonateAndMailDonateHint=
-;fr.AddingTrustedPublisher=
-;fr.InstallingVirtualDriver=
-;fr.UninstallingVirtualDriver=
-;fr.RemovingTrustedPublisher=
-;fr.AddVirtualMonitorDriverWin10=
-;fr.ShowLatestVersions=
-
-it.firewall=Configurazione firewall di Windows...
-it.LaunchProgram=Avvia UltraVNC dopo aver cmpletato l'installazione
-it.FullInstall=Installazione completa
-it.CustomInstall=Installazione personalizzata
-it.RepeaterInstall=Repeater
-it.UpgradeInstall=Aggiorna
-it.ServerOnly=Solo UltraVNC Server
-it.ServerOnlyS=Solo UltraVNC Server "modalità silenziosa"
-it.ViewerOnly=Solo UltraVNC Viewer
-it.InstallService=&Registra '%1' come servizio di sistema
-it.ServerConfig=Configurazione server:
-it.StartService=&Avvia o riavvia servizio '%1'
-it.CreateDesktopIcons=Crea icona &desktop %1
-it.Starting=Avvio servizio '%1'...
-it.Stopping=Stop servizio '%1'...
-it.Removing=Rimozione servizio '%1'...
-it.Registering=Registrazione servizio '%1'...
-it.Passwd=Controllo password iniziale impostata...
-it.IsDonateAndMailDonateHint=Supporta UltraVNC - Grazie!
-it.AddingTrustedPublisher=Aggiunta di un editore attendibile...
-it.InstallingVirtualDriver=Installazione driver virtuale...
-it.UninstallingVirtualDriver=Disinstallazione driver virtuale...
-it.RemovingTrustedPublisher=Rimozione editore attendibile...
-it.AddVirtualMonitorDriverWin10=Aggiungi driver monitor virtuale (Win 10)
-it.ShowLatestVersions=Visualizza ultime versioni
+#include "LanguageMessages.iss"
 
 [Types]
 Name: full; Description: {cm:FullInstall}
@@ -206,9 +90,7 @@ Name: "associate"; Description: "{cm:AssocFileExtension,UltraVNC Viewer,.vnc}"; 
 Name: "installDriver"; Description: "{cm:AddVirtualMonitorDriverWin10}";Components: UltraVNC_Server;  MinVersion: 10.0.1607; Flags: unchecked
 
 [Files]
-Source: "bmp\isdonate.bmp"; Flags: dontcopy
 ; component independent files
-Source: "download\isxdl.dll"; Flags: dontcopy
 ; Add the ISSkin DLL used for skinning Inno Setup installations.
 ; Add the Visual Style resource contains resources used for skinning,
 ; you can also use Microsoft Visual Styles (*.msstyles) resources.
@@ -253,7 +135,8 @@ Source: "32\xp\createpassword.exe"; DestDir: "{app}"; Flags: ignoreversion resta
 ;Source: "32\xp\uvnc_settings.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace; MinVersion: 0,5.01; Components: UltraVNC_Server
 Source: "32\xp\testauth.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace; MinVersion: 0,5.01; Components: UltraVNC_Server
 ;Source: "preconfig\ultravnc.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist; MinVersion: 0,5.01; Components: UltraVNC_Server
-Source: "32\xp\languages\*.dll"; DestDir: "{app}\languages\"; Flags: ignoreversion restartreplace; MinVersion: 0,5.01; Components: UltraVNC_Viewer
+Source: "32\xp\languages\vnclang_zh.dll"; DestDir: "{app}\languages\"; Flags: ignoreversion restartreplace; MinVersion: 0,5.01; Components: UltraVNC_Viewer
+Source: "32\xp\languages\winvnclang_zh.dll"; DestDir: "{app}\languages\"; Flags: ignoreversion restartreplace; MinVersion: 0,5.01; Components: UltraVNC_Server
 
 
 ; Vista doesn't have a sas.dll
@@ -304,7 +187,6 @@ Filename: "{sys}\netsh"; Parameters: "advfirewall firewall add rule name=""Ultra
 Filename: "{sys}\netsh"; Parameters: "advfirewall firewall add rule name=""UltraVNC Server UDP"" dir=in action=allow program=""{app}\winvnc.exe"" protocol=UDP enable=yes"; Flags: runhidden; StatusMsg: "{cm:firewall}"; MinVersion: 0,5.01; Components: UltraVNC_Server
 Filename: "{sys}\netsh"; Parameters: "advfirewall firewall add rule name=""UltraVNC Viewer TCP"" dir=out action=allow program=""{app}\vncviewer.exe"" protocol=TCP enable=yes"; Flags: runhidden; StatusMsg: "{cm:firewall}"; MinVersion: 0,5.01; Components: UltraVNC_Viewer
 Filename: "{sys}\netsh"; Parameters: "advfirewall firewall add rule name=""UltraVNC Viewer UDP"" dir=out action=allow program=""{app}\vncviewer.exe"" protocol=UDP enable=yes"; Flags: runhidden; StatusMsg: "{cm:firewall}"; MinVersion: 0,5.01; Components: UltraVNC_Viewer
-Filename: "https://uvnc.com/downloads/ultravnc.html"; Flags: nowait postinstall shellexec runasoriginaluser skipifsilent; Description: "{cm:ShowLatestVersions}"
 
 [UninstallRun]
 Filename: "pnputil.exe"; Parameters: "/delete-driver ""{app}\UVncVirtualDisplay\UVncVirtualDisplay.inf"" /uninstall"; WorkingDir: "{app}\UVncVirtualDisplay"; Flags: runhidden; StatusMsg: "{cm:UninstallingVirtualDriver}"
@@ -406,40 +288,6 @@ begin
    // a glimpse of an unskinned window before it is closed.
    ShowWindow(StrToInt(ExpandConstant('{wizardhwnd}')), 0);
    //UnloadSkin();
-end;
-
-procedure DonateImageOnClick(Sender: TObject);
-var
-  ErrorCode: Integer;
-begin
-  ShellExecAsOriginalUser('open', 'https://www.paypal.com/donate/?hosted_button_id=33JBVEGHJNRUC', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
-end;
-
-<event('InitializeWizard')>
-procedure IsDonateAndMailInitializeWizard;
-var
-  ImageFileName: String;
-  DonateImage, MailImage: TBitmapImage;
-  BevelTop: Integer;
-begin
-  if WizardSilent then
-    Exit;
-
-  ImageFileName := ExpandConstant('{tmp}\isdonate.bmp');
-  ExtractTemporaryFile(ExtractFileName(ImageFileName));
-
-  DonateImage := TBitmapImage.Create(WizardForm);
-  DonateImage.AutoSize := True;
-  DonateImage.Bitmap.LoadFromFile(ImageFileName);
-  DonateImage.Hint := CustomMessage('IsDonateAndMailDonateHint');
-  DonateImage.ShowHint := True;
-  DonateImage.Anchors := [akLeft, akBottom];
-  BevelTop := WizardForm.Bevel.Top;
-  DonateImage.Top := BevelTop + (WizardForm.ClientHeight - BevelTop - DonateImage.Bitmap.Height) div 2;
-  DonateImage.Left := DonateImage.Top - BevelTop;
-  DonateImage.Cursor := crHand;
-  DonateImage.OnClick := @DonateImageOnClick;
-  DonateImage.Parent := WizardForm;
 end;
 
 function RunHidden(const FileName, Params: String): Boolean;
