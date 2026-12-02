@@ -901,7 +901,7 @@ private:
 
 
 	jpeg_source_mgr m_jpegSrcManager;
-	bool desktopsize_requested;
+	bool desktopsize_requested = true;
 	int ShowToolbar;
 	bool ExtDesktop;
 	int prevMouseX;

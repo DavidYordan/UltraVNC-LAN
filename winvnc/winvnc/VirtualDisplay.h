@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <vector>
 #include <list>
+#include <mutex>
 #if !defined(__MINGW32__)
 #include <swdevice.h>
 #else
@@ -93,6 +94,7 @@ private:
 	std::list<DISPLAYINFO> diplayInfoList;
 	std::list <VIRTUALDISPLAY> virtualDisplayList;
 	std::list<NAMES> displayList;
+	std::mutex displayMutex;
 	bool initialized;
 	bool restoreNeeded;
 	HMODULE hdll;
@@ -107,6 +109,7 @@ private:
 	void getSetDisplayName(char* displayName);
 	void recordDisplayNames();
 	void changeDisplaySize(int w, int h, char naam[256]);
+	bool initializeVirtualDisplays();
 	void disconnectAllDisplays();
 	void SetVirtualMonitorsSize(int height, int width);
 	void AddVirtualMonitors(int clientId, bool singleExtendMode);

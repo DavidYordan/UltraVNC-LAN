@@ -611,7 +611,6 @@ void ClientConnection::Init(VNCviewerApp *pApp)
 #endif
 
 	ultraVncZlib = new UltraVncZ();
-	desktopsize_requested = true;
 	ShowToolbar = -1;
 	ExtDesktop = false;
 	tbWM_Set = false;
@@ -803,6 +802,9 @@ void ClientConnection::DoConnection(bool reconnect)
 	SendClientInit();
 
 	ReadServerInit(reconnect);
+	// A new RFB connection needs its own desktop size request. The Server may
+	// have removed a virtual monitor when the preceding connection closed.
+	desktopsize_requested = true;
 
 	//CreateLocalFramebuffer();
 

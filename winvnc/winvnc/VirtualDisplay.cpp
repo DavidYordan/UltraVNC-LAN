@@ -11,6 +11,8 @@
 
 #include "stdhdrs.h"
 #include "VirtualDisplay.h"
+#include <cstdint>
+#include <limits>
 #include "versionhelpers.h"
 #include <newdev.h>
 #include "winvnc.h"
@@ -119,26 +121,46 @@ VirtualDisplay::VirtualDisplay()
 		SwDeviceCreateUVNC = (PSwDeviceCreate)GetProcAddress(hdll, "SwDeviceCreate");
 		SwDeviceCloseUVNC = (PSwDeviceClose)GetProcAddress(hdll, "SwDeviceClose");
 	}
+}
 
-	hFileMap = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(SUPPORTEDMONITORS), g_szIPC);
-	if (hFileMap) {
-		SetSecurityInfo(hFileMap, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, 0, 0, (PACL)NULL, NULL);
-		FileView = MapViewOfFile(hFileMap, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0);
-		pbuff = (SUPPORTEDMONITORS*)FileView;
-	}
-	if (!pbuff) {
-		if (FileView)
-			UnmapViewOfFile((LPVOID)FileView);
-		FileView = NULL;
-		return;
-	}
+bool VirtualDisplay::initializeVirtualDisplays()
+{
+	if (initialized)
+		return true;
+	if (!SwDeviceCreateUVNC || !SwDeviceCloseUVNC)
+		return false;
 
-	initialized = true;
+	// The virtual display driver uses one machine-wide mode table.
+	// A Server that does not own it must leave its entries intact.
+	const HANDLE mapping = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
+		0, sizeof(SUPPORTEDMONITORS), g_szIPC);
+	const DWORD mappingStatus = GetLastError();
+	if (!mapping)
+		return false;
+	if (mappingStatus == ERROR_ALREADY_EXISTS) {
+		CloseHandle(mapping);
+		return false;
+	}
+	if (SetSecurityInfo(mapping, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+		nullptr, nullptr) != ERROR_SUCCESS) {
+		CloseHandle(mapping);
+		return false;
+	}
+	FileView = MapViewOfFile(mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0);
+	if (!FileView) {
+		CloseHandle(mapping);
+		return false;
+	}
+	hFileMap = mapping;
+	pbuff = static_cast<SUPPORTEDMONITORS*>(FileView);
 	pbuff->counter = 0;
+	initialized = true;
+	return true;
 }
 
 void VirtualDisplay::disconnectDisplay(int clientId, bool lastViewer)
 {
+	std::lock_guard<std::mutex> lock(displayMutex);
 	std::list<VIRTUALDISPLAY>::iterator virtualDisplayIter;
 	virtualDisplayIter = virtualDisplayList.begin();
 	while (virtualDisplayIter != virtualDisplayList.end())
@@ -186,7 +208,6 @@ void VirtualDisplay::disconnectAllDisplays()
 
 	if (!initialized)
 		return;
-	pbuff->counter = 0;
 	// Disable virtual displays
 	std::list<VIRTUALDISPLAY>::iterator virtualDisplayIter;
 	virtualDisplayIter = virtualDisplayList.begin();
@@ -199,7 +220,8 @@ void VirtualDisplay::disconnectAllDisplays()
 			CloseHandle((*virtualDisplayIter).hEvent);
 		virtualDisplayIter++;
 	}
-	virtualDisplayList.clear();	
+	virtualDisplayList.clear();
+	pbuff->counter = 0;
 }
 
 VirtualDisplay::~VirtualDisplay()
@@ -209,6 +231,8 @@ VirtualDisplay::~VirtualDisplay()
 		UnmapViewOfFile((LPVOID)FileView);
 	if (hFileMap)
 		CloseHandle(hFileMap);
+	if (hdll)
+		FreeLibrary(hdll);
 	initialized = false;
 }
 
@@ -326,7 +350,10 @@ void VirtualDisplay::virtualMonitors(map< pair<int, int>, pair<int, int> >resolu
 		if (it == resolutionMap.begin())
 			strcpy_s(newPrimaryDisplayName, displayName);
 	}
-	if (FAILED(ChangePrimaryMonitor(newPrimaryDisplayName))) {
+	// Commit the sizes before advancing the primary display. The primary display
+	// change reads current settings for positioning each attached display.
+	if (ChangeDisplaySettingsEx(nullptr, nullptr, nullptr, 0, nullptr) != DISP_CHANGE_SUCCESSFUL ||
+		FAILED(ChangePrimaryMonitor(newPrimaryDisplayName))) {
 		restoreNeeded = true;
 		disconnectAllDisplays();
 		return;
@@ -365,16 +392,20 @@ void VirtualDisplay::virtualMonitors(map< pair<int, int>, pair<int, int> >resolu
 
 void VirtualDisplay::attachDisplay(DisplayMode flag , map< pair<int, int>, pair<int, int> >resolutionMap, bool singleExtendMode, int clientId, char *displayName)
 {
-	if (flag == dmDisplay && resolutionMap.size() > 0)
-		realMonitors(resolutionMap);
-
-	if (!initialized || restoreNeeded) //restoreNeeded, only set once for real and virtual
+	std::lock_guard<std::mutex> lock(displayMutex);
+	if (resolutionMap.empty())
 		return;
-		
-	if (flag == dmVirtual && resolutionMap.size() > 0) 
-		virtualMonitors(resolutionMap, clientId);
+	if (flag == dmDisplay) {
+		realMonitors(resolutionMap);
+		return;
+	}
 
-	if ((flag == dmExtend  || flag == dmExtendOnly) && resolutionMap.size() > 0)
+	if (restoreNeeded || !initializeVirtualDisplays())
+		return;
+
+	if (flag == dmVirtual)
+		virtualMonitors(resolutionMap, clientId);
+	else if (flag == dmExtend || flag == dmExtendOnly)
 		extendMonitors(resolutionMap, clientId, singleExtendMode, displayName);
 }
 
@@ -383,14 +414,16 @@ void VirtualDisplay::SetVirtualMonitorsSize(int height, int width)
 {
 	if (!initialized)
 		return;
-	//we don't want dubbels
-	for (int i = 0; i < pbuff->counter; i++)
+	const int count = pbuff->counter;
+	if (count < 0 || count >= static_cast<int>(ARRAYSIZE(pbuff->w)))
+		return;
+	for (int i = 0; i < count; ++i)
 		if (pbuff->w[i] == width && pbuff->h[i] == height)
 			return;
 
-	pbuff->w[pbuff->counter] = width;
-	pbuff->h[pbuff->counter] = height;
-	pbuff->counter += 1;
+	pbuff->w[count] = width;
+	pbuff->h[count] = height;
+	pbuff->counter = count + 1;
 }
 
 void VirtualDisplay::AddVirtualMonitors(int clientId, bool singleExtendMode)
@@ -518,125 +551,94 @@ bool VirtualDisplay::ContainDisplayName(char naam[256])
 
 void VirtualDisplay::recordDisplayNames()
 {
-	DISPLAY_DEVICE dd;
-	ZeroMemory(&dd, sizeof(dd));
-	dd.cb = sizeof(dd);
 	displayList.clear();
-
-	DWORD dev = 0;
-	while (EnumDisplayDevices(0, dev, &dd, 0))
-	{
-		if (!(dd.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER) && (dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) {
-			DISPLAY_DEVICE ddMon;
-			ZeroMemory(&ddMon, sizeof(ddMon));
-			ddMon.cb = sizeof(ddMon);
-			DWORD devMon = 0;
-			while (EnumDisplayDevices(dd.DeviceName, devMon, &ddMon, 0)) {
-				if (ddMon.StateFlags & DISPLAY_DEVICE_ACTIVE)
-					break;
-				devMon++;
-			}
-			DEVMODE dm;
-			ZeroMemory(&dm, sizeof(dm));
-			dm.dmSize = sizeof(dm);
-			dm.dmDriverExtra = 0;
-			if (!EnumDisplaySettingsEx(dd.DeviceName, ENUM_CURRENT_SETTINGS, &dm, 0))
-				return;
-
-			NAMES naam;
-			strcpy_s(naam.naam, 256, dd.DeviceName);
-			if (strcmp(dd.DeviceString, "UVncVirtualDisplay Device") == 0)
-				displayList.push_back(naam);
-		}
-		ZeroMemory(&dd, sizeof(dd));
-		dd.cb = sizeof(dd);
-		dev++;
+	for (DWORD dev = 0; ; ++dev) {
+		DISPLAY_DEVICE device{};
+		device.cb = sizeof(device);
+		if (!EnumDisplayDevices(nullptr, dev, &device, 0))
+			break;
+		if (!(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) ||
+			strcmp(device.DeviceString, "UVncVirtualDisplay Device") != 0)
+			continue;
+		NAMES name{};
+		strcpy_s(name.naam, device.DeviceName);
+		displayList.push_back(name);
 	}
-
-	return;
 }
 
 void VirtualDisplay::getSetDisplayName(char* gdiDeviceName)
 {
-	if (gdiDeviceName == NULL)
+	if (gdiDeviceName == nullptr) {
 		recordDisplayNames();
-
-	DISPLAY_DEVICE dd;
-	ZeroMemory(&dd, sizeof(dd));
-	dd.cb = sizeof(dd);
-	int times = 0;
-	bool found = false;
-	while (!found && times < 10) {
-		DWORD dev = 0;
-		while (EnumDisplayDevices(0, dev, &dd, 0))
-		{
-			if (!(dd.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER) && (dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) {
-				DISPLAY_DEVICE ddMon;
-				ZeroMemory(&ddMon, sizeof(ddMon));
-				ddMon.cb = sizeof(ddMon);
-				DWORD devMon = 0;
-				while (EnumDisplayDevices(dd.DeviceName, devMon, &ddMon, 0)) {
-					if (ddMon.StateFlags & DISPLAY_DEVICE_ACTIVE)
-						break;
-					devMon++;
-				}
-				DEVMODE dm;
-				ZeroMemory(&dm, sizeof(dm));
-				dm.dmSize = sizeof(dm);
-				dm.dmDriverExtra = 0;
-				if (!EnumDisplaySettingsEx(dd.DeviceName, ENUM_CURRENT_SETTINGS, &dm, 0))
-					return;
-
-				NAMES naam;
-				strcpy_s(naam.naam, 256, dd.DeviceName);
-				if (strcmp(dd.DeviceString, "UVncVirtualDisplay Device") == 0) {
-					if (!ContainDisplayName(naam.naam)) {
-						strcpy_s(gdiDeviceName, 256, naam.naam);
-						found = true;
-						return;
-					}
-				}
+		return;
+	}
+	for (int attempt = 0; attempt < 10; ++attempt) {
+		for (DWORD dev = 0; ; ++dev) {
+			DISPLAY_DEVICE device{};
+			device.cb = sizeof(device);
+			if (!EnumDisplayDevices(nullptr, dev, &device, 0))
+				break;
+			if ((device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) &&
+				strcmp(device.DeviceString, "UVncVirtualDisplay Device") == 0 &&
+				!ContainDisplayName(device.DeviceName)) {
+				strcpy_s(gdiDeviceName, 256, device.DeviceName);
+				return;
 			}
-			ZeroMemory(&dd, sizeof(dd));
-			dd.cb = sizeof(dd);
-			dev++;
 		}
-		times++;
 		Sleep(100);
 	}
-	return;
 }
 
 void VirtualDisplay::changeDisplaySize(int w, int h, char gdiDeviceName[256])
 {
-	DEVMODE dm;
-	ZeroMemory(&dm, sizeof(dm));
-	dm.dmSize = sizeof(dm);
-	dm.dmDriverExtra = 0;
-	if (!EnumDisplaySettingsEx(gdiDeviceName, ENUM_CURRENT_SETTINGS, &dm, 0))
+	if (!gdiDeviceName[0] || w <= 0 || h <= 0)
 		return;
-	dm.dmPelsHeight = h;
-	dm.dmPelsWidth = w;
-	ChangeDisplaySettingsEx(gdiDeviceName, &dm, NULL, (CDS_UPDATEREGISTRY | CDS_NORESET), NULL);
+	DEVMODE requested{};
+	requested.dmSize = sizeof(requested);
+	requested.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+	requested.dmPelsWidth = w;
+	requested.dmPelsHeight = h;
+	constexpr DWORD stage = CDS_UPDATEREGISTRY | CDS_NORESET;
+	if (ChangeDisplaySettingsEx(gdiDeviceName, &requested, nullptr, CDS_TEST, nullptr) == DISP_CHANGE_SUCCESSFUL &&
+		ChangeDisplaySettingsEx(gdiDeviceName, &requested, nullptr, stage, nullptr) == DISP_CHANGE_SUCCESSFUL)
+		return;
+
+	// Some drivers expose only predefined modes, even when given a custom size.
+	DEVMODE closest{};
+	uint64_t bestDistance = (std::numeric_limits<uint64_t>::max)();
+	for (DWORD index = 0; ; ++index) {
+		DEVMODE mode{};
+		mode.dmSize = sizeof(mode);
+		if (!EnumDisplaySettingsEx(gdiDeviceName, index, &mode, 0))
+			break;
+		if (!mode.dmPelsWidth || !mode.dmPelsHeight || mode.dmPelsWidth > UINT16_MAX || mode.dmPelsHeight > UINT16_MAX)
+			continue;
+		const int64_t dx = int64_t(mode.dmPelsWidth) - w;
+		const int64_t dy = int64_t(mode.dmPelsHeight) - h;
+		const auto distance = uint64_t(dx * dx + dy * dy);
+		if (distance >= bestDistance)
+			continue;
+		mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+		if (ChangeDisplaySettingsEx(gdiDeviceName, &mode, nullptr, CDS_TEST, nullptr) != DISP_CHANGE_SUCCESSFUL)
+			continue;
+		bestDistance = distance;
+		closest = mode;
+	}
+	if (closest.dmSize)
+		ChangeDisplaySettingsEx(gdiDeviceName, &closest, nullptr, stage, nullptr);
 }
 
 HRESULT VirtualDisplay::ChangePrimaryMonitor(char gdiDeviceName[256])
 {
-	HRESULT hr;
-	bool shouldRefresh = false;
-
-	DEVMODE newPrimaryDeviceMode;
+	DEVMODE newPrimaryDeviceMode{};
 	newPrimaryDeviceMode.dmSize = sizeof(newPrimaryDeviceMode);
 	if (!EnumDisplaySettings(gdiDeviceName, ENUM_CURRENT_SETTINGS, &newPrimaryDeviceMode))
-	{
-		hr = E_FAIL;
-		return hr;
-	}
+		return E_FAIL;
 
 	for (int i = 0;; ++i)
 	{
 		ULONG flags = CDS_UPDATEREGISTRY | CDS_NORESET;
-		DISPLAY_DEVICE device;
+		DISPLAY_DEVICE device{};
 		device.cb = sizeof(device);
 		if (!EnumDisplayDevices(NULL, i, &device, EDD_GET_DEVICE_INTERFACE_NAME))
 			break;
@@ -647,13 +649,10 @@ HRESULT VirtualDisplay::ChangePrimaryMonitor(char gdiDeviceName[256])
 		if (!strcmp(device.DeviceName, gdiDeviceName))
 			flags |= CDS_SET_PRIMARY;
 
-		DEVMODE deviceMode;
-		newPrimaryDeviceMode.dmSize = sizeof(deviceMode);
+		DEVMODE deviceMode{};
+		deviceMode.dmSize = sizeof(deviceMode);
 		if (!EnumDisplaySettings(device.DeviceName, ENUM_CURRENT_SETTINGS, &deviceMode))
-		{
-			hr = E_FAIL;
-			return hr;
-		}
+			return E_FAIL;
 
 		deviceMode.dmPosition.x -= newPrimaryDeviceMode.dmPosition.x;
 		deviceMode.dmPosition.y -= newPrimaryDeviceMode.dmPosition.y;
@@ -662,14 +661,8 @@ HRESULT VirtualDisplay::ChangePrimaryMonitor(char gdiDeviceName[256])
 		LONG rc = ChangeDisplaySettingsEx(device.DeviceName, &deviceMode, NULL,
 			flags, NULL);
 
-		if (rc != DISP_CHANGE_SUCCESSFUL) {
-			hr = E_FAIL;
-			return hr;
-		}
-
-		shouldRefresh = true;
+		if (rc != DISP_CHANGE_SUCCESSFUL)
+			return E_FAIL;
 	}
-
-	hr = S_OK;
-	return hr;
+	return S_OK;
 }
