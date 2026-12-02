@@ -208,7 +208,7 @@ bool Daemon::SendTrayMsg(DWORD msg)
 	// Phil Money @ Advantig, LLC 7-9-2005
 	// Load icons from main executable, not language DLL
 	extern HINSTANCE hInstance;
-if (!m_nPort || GetListenMode()) {
+	if (!m_nPort || GetListenMode()) {
         m_nid.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDR_TRAY));
 	}else{ 
         m_nid.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDR_TRAY_DISABLED)); // Phil Money @ Advantig, LLC 7-9-2005

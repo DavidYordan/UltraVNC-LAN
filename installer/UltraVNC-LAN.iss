@@ -74,6 +74,7 @@ en.SharePaste=UltraVNC-LAN - Paste shared files here
 en.AutoStartServer=Start the Server automatically when Windows starts
 en.AutoStartViewer=Show the Viewer in the notification area when I sign in
 en.ServiceSetupError=The UltraVNC-LAN service could not be registered.
+en.ServiceUpdateRequired=Update the running Server with Update-LanServer.ps1 during a maintenance window.
 zh.LanViewer=UltraVNC-LAN 主控端
 zh.LanServer=UltraVNC-LAN 被控端
 zh.LanServerSettings=UltraVNC-LAN 被控端设置
@@ -82,6 +83,7 @@ zh.SharePaste=UltraVNC-LAN - 共享粘贴到此处
 zh.AutoStartServer=Windows 启动时自动启动被控端
 zh.AutoStartViewer=登录 Windows 后在通知区域启动主控端
 zh.ServiceSetupError=无法注册 UltraVNC-LAN 服务。
+zh.ServiceUpdateRequired=请在维护时段使用 Update-LanServer.ps1 更新正在运行的被控端。
 
 [Files]
 Source: "{#PayloadDir}\vncviewer.exe"; DestDir: "{app}"; Components: viewer; Flags: ignoreversion
@@ -89,6 +91,7 @@ Source: "{#PayloadDir}\winvnc.exe"; DestDir: "{app}"; Components: server; Flags:
 Source: "{#PayloadDir}\vnchooks.dll"; DestDir: "{app}"; Components: server; Flags: ignoreversion
 Source: "{#PayloadDir}\languages\vnclang_zh.dll"; DestDir: "{app}\languages"; Components: viewer; Flags: ignoreversion
 Source: "{#PayloadDir}\languages\winvnclang_zh.dll"; DestDir: "{app}\languages"; Components: server; Flags: ignoreversion
+Source: "Update-LanServer.ps1"; DestDir: "{app}"; Components: server; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
 [Registry]
@@ -123,6 +126,48 @@ var
 begin
   Result := RegQueryStringValue(HKLM, LanServiceKey, 'ImagePath', Path) and
     (CompareText(Path, '"' + ExpandConstant('{app}\winvnc.exe') + '" -service') = 0);
+end;
+
+type
+  TServiceStatus = record
+    ServiceType, CurrentState, ControlsAccepted, Win32ExitCode: Cardinal;
+    ServiceSpecificExitCode, CheckPoint, WaitHint: Cardinal;
+  end;
+
+function OpenSCManager(Machine, Database: LongWord; Access: Cardinal): THandle;
+  external 'OpenSCManagerW@advapi32.dll stdcall';
+function OpenService(Manager: THandle; Name: String; Access: Cardinal): THandle;
+  external 'OpenServiceW@advapi32.dll stdcall';
+function QueryServiceStatus(Service: THandle; var Status: TServiceStatus): Boolean;
+  external 'QueryServiceStatus@advapi32.dll stdcall';
+function CloseServiceHandle(Handle: THandle): Boolean;
+  external 'CloseServiceHandle@advapi32.dll stdcall';
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Manager, Service: THandle;
+  Status: TServiceStatus;
+begin
+  Result := '';
+  if not WizardIsComponentSelected('server') or not RegKeyExists(HKLM, LanServiceKey) then
+    Exit;
+  if not OwnLanService() then begin
+    Result := CustomMessage('ServiceSetupError');
+    Exit;
+  end;
+  Result := CustomMessage('ServiceUpdateRequired');
+  if FileExists(ExpandConstant('{commonappdata}\UltraVNC-LAN-Update\pending.txt')) then
+    Exit;
+  Manager := OpenSCManager(0, 0, 1);
+  if Manager = 0 then
+    Exit;
+  Service := OpenService(Manager, 'UltraVNC-LAN', 4);
+  if Service <> 0 then begin
+    if QueryServiceStatus(Service, Status) and (Status.CurrentState = 1) then
+      Result := '';
+    CloseServiceHandle(Service);
+  end;
+  CloseServiceHandle(Manager);
 end;
 
 procedure ConfigureServer();
