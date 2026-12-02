@@ -382,6 +382,12 @@ vncMenu::AddTrayIcon(bool showPropertiesOnFailure)
 	return false;
 }
 
+static void LoadTrayLabel(UINT id, wchar_t* text, int length)
+{
+	if (!LoadStringW(hInstResDLL, id, text, length))
+		LoadStringW(hAppInstance, id, text, length);
+}
+
 void vncMenu::addMenus()
 {
 	EnableMenuItem(m_hmenu, ID_ADMIN_PROPERTIES,
@@ -389,10 +395,14 @@ void vncMenu::addMenus()
 	EnableMenuItem(m_hmenu, ID_CLOSE,
 		settings->getAllowShutdown() ? MF_ENABLED : MF_GRAYED);
 
-	if (settings->RunningFromExternalService())
-		ModifyMenu(m_hmenu, ID_CLOSE, MF_BYCOMMAND | MF_STRING, ID_CLOSE, "Restart UltraVNC Server");
-	else
-		ModifyMenu(m_hmenu, ID_CLOSE, MF_BYCOMMAND | MF_STRING, ID_CLOSE, "Shutdown UltraVNC Server");
+	wchar_t label[64] = {};
+	LoadTrayLabel(settings->RunningFromExternalService() ? IDS_TRAY_RESTART : IDS_TRAY_SHUTDOWN,
+		label, ARRAYSIZE(label));
+	MENUITEMINFOW item{};
+	item.cbSize = sizeof(item);
+	item.fMask = MIIM_STRING;
+	item.dwTypeData = label;
+	SetMenuItemInfoW(m_hmenu, ID_CLOSE, FALSE, &item);
 	EnableMenuItem(m_hmenu, ID_KILLCLIENTS,
 		settings->getAllowEditClients() ? MF_ENABLED : MF_GRAYED);
 	EnableMenuItem(m_hmenu, ID_OUTGOING_CONN,
@@ -423,7 +433,7 @@ BOOL vncMenu::DeleteNotificationIcon()
 
 void vncMenu::setToolTip()
 {
-	LoadStringW(hInstResDLL, IDI_WINVNC, m_tooltip, sizeof(m_tooltip));
+	LoadTrayLabel(IDI_WINVNC, m_tooltip, ARRAYSIZE(m_tooltip));
 	wcsncat_s(m_tooltip, L" - ", _TRUNCATE);
 	if (m_server->SockConnected()) {
 		char ipstring[100];
@@ -432,8 +442,11 @@ void vncMenu::setToolTip()
 		mbstowcs(wipstring, ipstring, 100);
 		wcsncat_s(m_tooltip, wipstring, _TRUNCATE);
 	}
-	else
-		wcsncat_s(m_tooltip, L"Not listening", _TRUNCATE);
+	else {
+		wchar_t status[64] = {};
+		LoadTrayLabel(IDS_TRAY_NOT_LISTENING, status, ARRAYSIZE(status));
+		wcsncat_s(m_tooltip, status, _TRUNCATE);
+	}
 	wchar_t namebufw[256]{};
 	char namebuf[256]{};
 
@@ -444,11 +457,15 @@ void vncMenu::setToolTip()
 	}
 
 
-	if (settings->RunningFromExternalService())
-		wcsncat_s(m_tooltip, L" - service - ", _TRUNCATE);
-	else
-		wcsncat_s(m_tooltip, L" - application - ", _TRUNCATE);
-	wcsncat_s(m_tooltip, g_hookstring, _TRUNCATE);
+	wchar_t mode[32] = {};
+	LoadTrayLabel(settings->RunningFromExternalService() ? IDS_SETTINGS_TAB_SERVICE : IDS_TRAY_APPLICATION,
+		mode, ARRAYSIZE(mode));
+	wcsncat_s(m_tooltip, L" - ", _TRUNCATE);
+	wcsncat_s(m_tooltip, mode, _TRUNCATE);
+	if (g_hookstring[0]) {
+		wcsncat_s(m_tooltip, L" - ", _TRUNCATE);
+		wcsncat_s(m_tooltip, g_hookstring, _TRUNCATE);
+	}
 }
 
 void vncMenu::RestoreTooltip()
@@ -479,7 +496,7 @@ void vncMenu::setBalloonInfo()
 			: NIF_ICON | NIF_MESSAGE | NIF_STATE | NIF_TIP | NIF_INFO;
 		wcsncpy_s(m_nid.szInfo, m_BalloonInfo, 255);
 		m_nid.szInfo[255] = '\0';
-		wcscpy_s(m_nid.szInfoTitle, L"UltraVNC Connection...");
+		LoadTrayLabel(IDS_TRAY_CONNECTION, m_nid.szInfoTitle, ARRAYSIZE(m_nid.szInfoTitle));
 		m_nid.dwInfoFlags = NIIF_INFO;
 		balloonset = true;
 	}

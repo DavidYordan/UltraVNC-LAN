@@ -1124,6 +1124,11 @@ BEGIN
     IDS_SETTINGS_TAB_LOG              "Log"
     IDS_SETTINGS_TAB_ADMINISTRATION   "Administration"
     IDS_SETTINGS_TAB_SERVICE          "Service"
+    IDS_TRAY_RESTART                  "Restart UltraVNC-LAN Server"
+    IDS_TRAY_SHUTDOWN                 "Close UltraVNC-LAN Server"
+    IDS_TRAY_NOT_LISTENING            "Not listening"
+    IDS_TRAY_APPLICATION              "Application"
+    IDS_TRAY_CONNECTION               "UltraVNC-LAN Connection"
 END
 
 #endif    // English (Neutral) resources

@@ -514,7 +514,7 @@ IDI_FLASH               ICON                    "res/icon2.ico"
 
 STRINGTABLE
 BEGIN
-    IDI_WINVNC              "UltraVNC-LAN Server"
+    IDI_WINVNC              "UltraVNC-LAN 被控端"
 END
 
 STRINGTABLE
@@ -660,6 +660,11 @@ BEGIN
     IDS_SETTINGS_TAB_LOG              "日志"
     IDS_SETTINGS_TAB_ADMINISTRATION   "管理"
     IDS_SETTINGS_TAB_SERVICE          "服务"
+    IDS_TRAY_RESTART                   "重启 UltraVNC-LAN 被控端"
+    IDS_TRAY_SHUTDOWN                  "退出 UltraVNC-LAN 被控端"
+    IDS_TRAY_NOT_LISTENING             "未监听"
+    IDS_TRAY_APPLICATION               "应用程序"
+    IDS_TRAY_CONNECTION                "UltraVNC-LAN 连接"
 END 
 
 #endif    // Chinese (Simplified, PRC) resources

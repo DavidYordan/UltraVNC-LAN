@@ -521,6 +521,11 @@
 #define IDS_SETTINGS_TAB_LOG              32914
 #define IDS_SETTINGS_TAB_ADMINISTRATION   32915
 #define IDS_SETTINGS_TAB_SERVICE          32916
+#define IDS_TRAY_RESTART                   32917
+#define IDS_TRAY_SHUTDOWN                  32918
+#define IDS_TRAY_NOT_LISTENING             32919
+#define IDS_TRAY_APPLICATION               32920
+#define IDS_TRAY_CONNECTION                32921
 
 // Next default values for new objects
 // 
@@ -528,7 +533,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_3D_CONTROLS                     1
 #define _APS_NEXT_RESOURCE_VALUE        211
-#define _APS_NEXT_COMMAND_VALUE         32917
+#define _APS_NEXT_COMMAND_VALUE         32922
 #define _APS_NEXT_CONTROL_VALUE         1356
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
