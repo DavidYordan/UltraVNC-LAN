@@ -698,6 +698,18 @@
 #define IDS_FILE_MOVE_CONFIRM            50425
 #define IDS_FILE_MOVE_IN_PROGRESS        50426
 #define IDS_FILE_MOVE_INCOMPLETE         50427
+#define IDS_MENU_CLIPBOARD               50428
+#define IDS_MENU_CLIPBOARD_ENABLE        50429
+#define IDS_MENU_CLIPBOARD_TEXT          50430
+#define IDS_MENU_CLIPBOARD_RTF           50431
+#define IDS_MENU_CLIPBOARD_HTML          50432
+#define IDS_MENU_CLIPBOARD_IMAGE         50433
+#define IDS_MENU_CLIPBOARD_FORMATS       50434
+#define IDS_MENU_CLIPBOARD_SEND          50435
+#define IDS_MENU_CLIPBOARD_REQUEST       50436
+#define IDS_MENU_KEYBOARD                50437
+#define IDS_MENU_TYPE_CLIPBOARD          50438
+#define IDS_MENU_CLEAR_PASSWORD          50439
 #define ID_FILE_PASTE                    50992
 
 // Next default values for new objects

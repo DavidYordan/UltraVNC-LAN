@@ -1550,6 +1550,22 @@ BEGIN
     IDS_VIEWER_TRAY         "UltraVNC-LAN Viewer"
 END
 
+STRINGTABLE
+BEGIN
+    IDS_MENU_CLIPBOARD         "Clipboard"
+    IDS_MENU_CLIPBOARD_ENABLE  "Enable Automatic Synchronization"
+    IDS_MENU_CLIPBOARD_TEXT    "Text (Unicode)"
+    IDS_MENU_CLIPBOARD_RTF     "Rich Text (RTF)"
+    IDS_MENU_CLIPBOARD_HTML    "HTML"
+    IDS_MENU_CLIPBOARD_IMAGE   "Image (Send or Request only)"
+    IDS_MENU_CLIPBOARD_FORMATS "Automatically Synchronized Formats"
+    IDS_MENU_CLIPBOARD_SEND    "Send All Formats Now..."
+    IDS_MENU_CLIPBOARD_REQUEST "Request All Formats Now..."
+    IDS_MENU_KEYBOARD          "Keyboard"
+    IDS_MENU_TYPE_CLIPBOARD    "Type Clipboard as Keystrokes\tCtrl+Alt+Shift+V"
+    IDS_MENU_CLEAR_PASSWORD    "Clear Saved Password"
+END
+
 #endif    // English (Neutral) resources
 /////////////////////////////////////////////////////////////////////////////
 

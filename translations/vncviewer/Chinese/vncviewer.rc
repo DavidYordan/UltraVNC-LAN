@@ -1266,7 +1266,7 @@ BEGIN
     IDS_H98                 "未能删除远端资料夹"
     IDS_H99                 "未能删除资料夹"
     IDS_H100                "建立新资料夹"
-    IDS_L93                 "只限检视... \tCtrl+Alt+F3"
+    IDS_L93                 "仅查看\tCtrl+Alt+F3"
 END
 
 STRINGTABLE
@@ -1381,34 +1381,34 @@ END
 STRINGTABLE
 BEGIN
     IDS_L14                 "选择全桌面"
-    IDS_L16                 "档案传送... \tCtrl+Alt+F7"
-    IDS_L18                 "显示工具列 \tCtrl+Alt+F9"
-    IDS_L19                 "取消远端 输入/显示器"
-    IDS_L20                 "启动远端 输入/显示器 "
-    IDS_L21                 "连接选项(&O)... \tCtrl+Alt+F6"
-    IDS_L22                 "连接讯息(&I)..\tCtrl+Alt+Shift+I"
-    IDS_L23                 "要求萤幕更新(&R)..\tCtrl+Alt+Shift+R"
-    IDS_L24                 "全萤幕(&F) \tCtrl+Alt+F12"
-    IDS_L25                 "自动萤幕比例(&A) \tCtrl+Alt+F10"
-    IDS_L26                 "半萤幕显示(&H) \tCtrl+Alt+F11"
-    IDS_L27                 "模糊显示(&F)"
-    IDS_L28                 "一般显示(&N) \tCtrl+F11"
+    IDS_L16                 "文件传输...\tCtrl+Alt+F7"
+    IDS_L18                 "显示工具栏\tCtrl+Alt+F9"
+    IDS_L19                 "禁用被控端输入和显示"
+    IDS_L20                 "启用被控端输入和显示"
+    IDS_L21                 "连接选项(&O)...\tCtrl+Alt+F6"
+    IDS_L22                 "连接信息(&I)\tCtrl+Alt+Shift+I"
+    IDS_L23                 "刷新画面(&R)\tCtrl+Alt+Shift+R"
+    IDS_L24                 "全屏(&F)\tCtrl+Alt+F12"
+    IDS_L25                 "自动缩放(&A)\tCtrl+Alt+F10"
+    IDS_L26                 "半尺寸显示(&H)\tCtrl+Alt+F11"
+    IDS_L27                 "模糊显示(&B)"
+    IDS_L28                 "原始尺寸(&N)\tCtrl+F11"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_L29                 "全彩(&F)"
+    IDS_L29                 "全彩显示(&C)"
     IDS_L30                 "256 颜色(&2)"
-    IDS_L31                 "送出 Ctrl+Alt+Del \tCtrl+Alt+F4"
-    IDS_L32                 "送出 Ctrl+Esc (开始选单)"
-    IDS_L33                 "Ctrl 键 下"
-    IDS_L34                 "Ctrl 键 上"
-    IDS_L35                 "Alt 键 下"
-    IDS_L36                 "Alt 键 上"
-    IDS_L37                 "新增连接(&W)...\tCtrl+Alt+Shift+N"
-    IDS_L38                 "储存连接讯息於 (&A)... \tCtrl+Alt+F5"
-    IDS_L39                 "关於 UltraVNC 检视器(&A)..."
-    IDS_L40                 "关闭守候模式(&D)"
+    IDS_L31                 "发送 Ctrl+Alt+Del\tCtrl+Alt+F4"
+    IDS_L32                 "发送 Ctrl+Esc（开始菜单）"
+    IDS_L33                 "按下 Ctrl"
+    IDS_L34                 "释放 Ctrl"
+    IDS_L35                 "按下 Alt"
+    IDS_L36                 "释放 Alt"
+    IDS_L37                 "新建连接(&W)...\tCtrl+Alt+Shift+N"
+    IDS_L38                 "连接另存为(&A)...\tCtrl+Alt+F5"
+    IDS_L39                 "关于 UltraVNC-LAN 主控端..."
+    IDS_L40                 "停止监听(&D)"
     IDS_L41                 "DSM 插件未能设定 "
     IDS_L42                 "使用者已取消 "
     IDS_L43                 "连接中 ..."
@@ -1517,6 +1517,22 @@ BEGIN
     IDS_FILE_MOVE_IN_PROGRESS "目标文件已写入，正在将源文件移到回收站。"
     IDS_FILE_MOVE_INCOMPLETE "目标文件已写入，无法确认源文件是否已移入回收站。请核对来源文件夹和回收站。"
     IDS_VIEWER_TRAY         "UltraVNC-LAN 主控端"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_MENU_CLIPBOARD         "剪贴板"
+    IDS_MENU_CLIPBOARD_ENABLE  "启用自动同步"
+    IDS_MENU_CLIPBOARD_TEXT    "文本（Unicode）"
+    IDS_MENU_CLIPBOARD_RTF     "富文本（RTF）"
+    IDS_MENU_CLIPBOARD_HTML    "HTML"
+    IDS_MENU_CLIPBOARD_IMAGE   "图像（仅手动发送或请求）"
+    IDS_MENU_CLIPBOARD_FORMATS "自动同步的格式"
+    IDS_MENU_CLIPBOARD_SEND    "立即发送所有格式..."
+    IDS_MENU_CLIPBOARD_REQUEST "立即请求所有格式..."
+    IDS_MENU_KEYBOARD          "键盘"
+    IDS_MENU_TYPE_CLIPBOARD    "以按键方式输入剪贴板文本\tCtrl+Alt+Shift+V"
+    IDS_MENU_CLEAR_PASSWORD    "清除已保存的密码"
 END
 
 #endif    // Chinese (Simplified, PRC) resources
