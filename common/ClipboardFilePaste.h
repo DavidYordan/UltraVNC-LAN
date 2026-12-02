@@ -12,7 +12,6 @@ struct ExplorerFolder {
     HWND view = nullptr;
     HWND focus = nullptr;
     DWORD process = 0;
-    DWORD sequence = 0;
     std::wstring path;
 };
 

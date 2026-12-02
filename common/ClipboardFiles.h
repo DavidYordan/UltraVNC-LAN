@@ -4,6 +4,7 @@
 #include <objidl.h>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -69,6 +70,7 @@ struct PasteOperation {
 HRESULT ReadClipboardPaths(HWND window, ClipboardPaths& selection);
 HRESULT CaptureCandidate(const ClipboardPaths& selection, Candidate& candidate);
 HRESULT OpenSource(const Candidate& candidate, std::shared_ptr<Source>& source);
+HRESULT CopyToDirectory(const std::wstring& destination, Source& source, const std::function<bool()>& cancelled);
 
 // Accepts both a local source and a source supplied by a negotiated transfer.
 HRESULT CreateDataObject(std::shared_ptr<Source> source, IDataObject** object,

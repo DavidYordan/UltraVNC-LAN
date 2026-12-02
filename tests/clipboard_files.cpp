@@ -530,6 +530,71 @@ void TestPasteRelay(const ScratchDirectory& scratch)
     CHECK_FILE(!target->CanPaste());
 }
 
+void TestDirectFileCopy(const ScratchDirectory& scratch)
+{
+    const auto folder = scratch.Path(L"direct-source");
+    const auto output = scratch.Path(L"direct-output");
+    const auto retry = scratch.Path(L"direct-retry");
+    CHECK_FILE(CreateDirectoryW(folder.c_str(), nullptr));
+    CHECK_FILE(CreateDirectoryW(output.c_str(), nullptr));
+    CHECK_FILE(CreateDirectoryW(retry.c_str(), nullptr));
+    CHECK_FILE(CreateDirectoryW((folder + L"\\empty").c_str(), nullptr));
+    const std::wstring name = L"\\\u7cfb\u7edf.txt";
+    MakeFile(folder + name);
+    ClipboardPaths selection;
+    selection.paths = {folder};
+    Candidate candidate;
+    CHECK_FILE(CaptureCandidate(selection, candidate) == S_OK);
+    std::shared_ptr<Source> source;
+    CHECK_FILE(OpenSource(candidate, source) == S_OK);
+
+    class FragmentedSource : public Source {
+    public:
+        explicit FragmentedSource(std::shared_ptr<Source> source) : source(std::move(source)) {}
+        const std::vector<Descriptor>& Files() const override { return source->Files(); }
+        HRESULT ReadAt(size_t index, uint64_t offset, void* buffer, DWORD length, DWORD& count) override
+        {
+            ++reads;
+            if (fail && offset != 0)
+                return STG_E_READFAULT;
+            return source->ReadAt(index, offset, buffer, (std::min)(DWORD(2), length), count);
+        }
+        void Cancel() override { source->Cancel(); }
+        size_t reads = 0;
+        bool fail = false;
+    private:
+        std::shared_ptr<Source> source;
+    } fragments(source);
+
+    const auto active = [] { return false; };
+    CHECK_FILE(CopyToDirectory(output, fragments, active) == S_OK);
+    CHECK_FILE(fragments.reads == 2);
+    {
+        TestHandle file(CreateFileW((output + L"\\direct-source" + name).c_str(), GENERIC_READ,
+            FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+        std::array<BYTE, 8> bytes{};
+        DWORD read = 0;
+        CHECK_FILE(ReadFile(file.handle, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr));
+        CHECK_FILE(read == Contents.size() && std::equal(Contents.begin(), Contents.end(), bytes.begin()));
+    }
+    CHECK_FILE(std::filesystem::is_empty(output + L"\\direct-source\\empty"));
+    CHECK_FILE(std::distance(std::filesystem::directory_iterator(output), std::filesystem::directory_iterator()) == 1);
+    CHECK_FILE(std::filesystem::exists(folder + name));
+    CHECK_FILE(CopyToDirectory(output, fragments, active) == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
+    CHECK_FILE(fragments.reads == 2);
+
+    fragments.reads = 0;
+    fragments.fail = true;
+    CHECK_FILE(CopyToDirectory(retry, fragments, active) == STG_E_READFAULT);
+    CHECK_FILE(std::filesystem::is_empty(retry));
+    fragments.reads = 0;
+    fragments.fail = false;
+    CHECK_FILE(CopyToDirectory(retry, fragments, [&] { return fragments.reads != 0; }) ==
+        HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED));
+    CHECK_FILE(std::filesystem::is_empty(retry));
+    CHECK_FILE(CopyToDirectory(retry, fragments, active) == S_OK);
+}
+
 void TestDataChannel()
 {
     WSADATA data{};
@@ -774,6 +839,7 @@ int TestClipboardFiles()
     TestSourceSession(scratch);
     TestRemoteFile(scratch);
     TestPasteRelay(scratch);
+    TestDirectFileCopy(scratch);
     TestDataChannel();
     return checks;
 }
@@ -803,5 +869,9 @@ int TestClipboardFilesInWindowStation()
     TestExplorerPaste(owner, scratch, false);
     const ScratchDirectory withNewClipboard;
     TestExplorerPaste(owner, withNewClipboard, true);
+    const ScratchDirectory direct;
+    const auto sequence = GetClipboardSequenceNumber();
+    TestDirectFileCopy(direct);
+    CHECK_FILE(GetClipboardSequenceNumber() == sequence);
     return checks;
 }

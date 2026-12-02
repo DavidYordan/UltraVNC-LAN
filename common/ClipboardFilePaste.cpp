@@ -198,9 +198,6 @@ HRESULT ResolveExplorer(ExplorerFolder& target, IShellView** result)
     if (!thread || !GetGUIThreadInfo(thread, &gui) || !gui.hwndFocus)
         return Changed;
     current.focus = gui.hwndFocus;
-    current.sequence = GetClipboardSequenceNumber();
-    if (!current.sequence)
-        return E_ACCESSDENIED;
 
     ComPtr<IShellWindows> windows;
     HRESULT status = CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER,
@@ -253,7 +250,7 @@ HRESULT ResolveExplorer(ExplorerFolder& target, IShellView** result)
         CoTaskMemFree(path);
         if (!OpenedOnLocalDisk(current.path))
             return Unsupported;
-        if (GetForegroundWindow() != current.window || GetClipboardSequenceNumber() != current.sequence)
+        if (GetForegroundWindow() != current.window)
             return Changed;
         target = std::move(current);
         *result = view.Detach();
@@ -265,55 +262,8 @@ HRESULT ResolveExplorer(ExplorerFolder& target, IShellView** result)
 bool Matches(const ExplorerFolder& expected, const ExplorerFolder& actual)
 {
     return expected.window == actual.window && expected.view == actual.view && expected.focus == actual.focus &&
-        expected.process == actual.process && expected.sequence == actual.sequence && expected.path == actual.path;
+        expected.process == actual.process && expected.path == actual.path;
 }
-
-class PasteFolderView {
-public:
-    ~PasteFolderView()
-    {
-        view.Reset();
-        if (browser_)
-            browser_->Destroy();
-        if (window_)
-            DestroyWindow(window_);
-    }
-
-    HRESULT Open(const std::wstring& path, const std::function<bool()>& cancelled)
-    {
-        window_ = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"",
-            WS_OVERLAPPEDWINDOW, 0, 0, 450, 350, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-        if (!window_)
-            return HRESULT_FROM_WIN32(GetLastError());
-        HRESULT status = CoCreateInstance(CLSID_ExplorerBrowser, nullptr, CLSCTX_INPROC_SERVER,
-            IID_PPV_ARGS(browser_.GetAddressOf()));
-        if (FAILED(status))
-            return status;
-        RECT area = {0, 0, 450, 350};
-        status = browser_->Initialize(window_, &area, nullptr);
-        if (FAILED(status))
-            return status;
-        ComPtr<IShellItem> folder;
-        status = SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(folder.GetAddressOf()));
-        if (FAILED(status))
-            return status;
-        status = browser_->BrowseToObject(folder.Get(), SBSP_ABSOLUTE);
-        if (FAILED(status))
-            return status;
-        for (unsigned i = 0; i < 60 && !cancelled(); ++i) {
-            if (SUCCEEDED(browser_->GetCurrentView(IID_PPV_ARGS(view.ReleaseAndGetAddressOf()))) && view)
-                return S_OK;
-            PumpSta(50);
-        }
-        return Changed;
-    }
-
-    ComPtr<IShellView> view;
-
-private:
-    HWND window_ = nullptr;
-    ComPtr<IExplorerBrowser> browser_;
-};
 
 }
 
@@ -428,42 +378,15 @@ HRESULT PasteIntoFolderView(IShellView* view, HWND owner, DWORD sequence, std::s
 HRESULT PasteIntoExplorer(const ExplorerFolder& target, std::shared_ptr<Source> source,
     const std::function<bool()>& cancelled)
 {
-    try {
-        ExplorerFolder current;
-        HRESULT status = CaptureExplorerFolder(current);
-        if (FAILED(status))
-            return status;
-        if (!Matches(target, current))
-            return Changed;
-        const auto focused = [&target]() {
-            GUITHREADINFO gui = {sizeof(gui)};
-            DWORD pid = 0;
-            const DWORD thread = GetWindowThreadProcessId(target.window, &pid);
-            return GetForegroundWindow() == target.window && pid == target.process && IsWindow(target.view) &&
-                GetGUIThreadInfo(thread, &gui) && gui.hwndFocus == target.focus;
-        };
-        // Keep the Shell consumer on this STA. It acquires the selected data
-        // object while we hold the same clipboard window open, and the actual
-        // user window remains our focus/authorization check.
-        PasteFolderView consumer;
-        status = consumer.Open(target.path, cancelled);
-        if (FAILED(status))
-            return status;
-        if (FAILED(CaptureExplorerFolder(current)) || !Matches(target, current))
-            return Changed;
-        const auto sameFolder = [&target]() {
-            ExplorerFolder now;
-            if (FAILED(CaptureExplorerFolder(now)))
-                return false;
-            now.sequence = target.sequence;
-            return Matches(target, now);
-        };
-        return PasteIntoFolderView(consumer.view.Get(), target.window, target.sequence, std::move(source),
-            focused, cancelled, sameFolder);
-    }
-    catch (const std::bad_alloc&) {
-        return E_OUTOFMEMORY;
-    }
+    if (!source)
+        return E_INVALIDARG;
+    ExplorerFolder current;
+    const HRESULT status = CaptureExplorerFolder(current);
+    if (FAILED(status))
+        return status;
+    if (!Matches(target, current))
+        return Changed;
+    return CopyToDirectory(target.path, *source, cancelled);
 }
 
 }

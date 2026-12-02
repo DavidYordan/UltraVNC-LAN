@@ -99,13 +99,13 @@ bool ValidPathParts(const std::wstring& path, size_t from)
     return false;
 }
 
-bool NormalizePath(std::wstring& path)
+bool NormalizePath(std::wstring& path, bool allowDriveRoot = false)
 {
     if (path.compare(0, 4, L"\\\\?\\") == 0)
         path.erase(0, 4);
-    if (path.size() < 4 || path.size() > 32762 || path[1] != L':' || path[2] != L'\\' ||
+    if (path.size() < 3 || path.size() > 32762 || path[1] != L':' || path[2] != L'\\' ||
         !((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) ||
-        !ValidPathParts(path, 3))
+        (!(allowDriveRoot && path.size() == 3) && !ValidPathParts(path, 3)))
         return false;
     const UINT driveType = GetDriveTypeW(path.substr(0, 3).c_str());
     return driveType == DRIVE_FIXED || driveType == DRIVE_REMOVABLE || driveType == DRIVE_RAMDISK;
@@ -148,22 +148,29 @@ bool SameIdentity(const FileIdentity& a, const FileIdentity& b)
 constexpr DWORD OpenFlags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
 constexpr DWORD ShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
+HRESULT LockDirectory(const std::wstring& path, Handle& directory)
+{
+    directory = Handle(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_EXISTING, OpenFlags, nullptr));
+    if (!directory)
+        return LastError();
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    if (!GetFileInformationByHandleEx(directory.Get(), FileAttributeTagInfo, &tag, sizeof(tag)))
+        return LastError();
+    return (tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ?
+        S_OK : HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+}
+
 // Keep ancestors open while resolving the path. A directory opened this way is not
 // shared for deletion, so its name cannot be swapped while the child is being opened.
 HRESULT LockParents(const std::wstring& path, std::vector<Handle>& parents)
 {
     const std::wstring extended = L"\\\\?\\" + path;
     for (size_t end = path.find(L'\\', 3); end != std::wstring::npos; end = path.find(L'\\', end + 1)) {
-        Handle parent(CreateFileW(extended.substr(0, end + 4).c_str(), FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, OpenFlags, nullptr));
-        if (!parent)
-            return LastError();
-        FILE_ATTRIBUTE_TAG_INFO tag = {};
-        if (!GetFileInformationByHandleEx(parent.Get(), FileAttributeTagInfo, &tag, sizeof(tag)))
-            return LastError();
-        if ((tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
-            !(tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-            return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        Handle parent;
+        const HRESULT status = LockDirectory(extended.substr(0, end + 4), parent);
+        if (FAILED(status))
+            return status;
         parents.push_back(std::move(parent));
     }
     return S_OK;
@@ -779,6 +786,180 @@ HRESULT OpenSource(const Candidate& candidate, std::shared_ptr<Source>& source)
     }
 }
 
+namespace {
+
+HRESULT CheckManifest(const std::vector<Descriptor>& files)
+{
+    if (files.empty() || files.size() > MaxFileDescriptors)
+        return E_INVALIDARG;
+    std::map<std::wstring, bool, CaseInsensitive> names;
+    for (const auto& file : files) {
+        if (!IsDescriptorName(file.name) || (!file.directory && file.size > INT64_MAX) ||
+            !names.emplace(file.name, file.directory).second)
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        const auto separator = file.name.find_last_of(L'\\');
+        if (separator != std::wstring::npos) {
+            const auto parent = names.find(file.name.substr(0, separator));
+            if (parent == names.end() || !parent->second)
+                return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        }
+    }
+    return S_OK;
+}
+
+struct PendingCopy {
+    struct Item {
+        std::wstring path;
+        std::wstring finalPath;
+        Handle directory;
+        bool isDirectory = false;
+        bool created = false;
+    };
+    std::wstring stagingPath;
+    Handle stagingDirectory;
+    bool stagingCreated = false;
+    std::vector<Item> items;
+
+    ~PendingCopy()
+    {
+        for (auto item = items.rbegin(); item != items.rend(); ++item) {
+            if (!item->created)
+                continue;
+            if (item->isDirectory) {
+                item->directory = Handle();
+                RemoveDirectoryW(item->path.c_str());
+            }
+            else
+                DeleteFileW(item->path.c_str());
+        }
+        stagingDirectory = Handle();
+        if (stagingCreated)
+            RemoveDirectoryW(stagingPath.c_str());
+    }
+};
+
+HRESULT WriteCopy(const std::wstring& name, Source& source, size_t index, std::vector<BYTE>& buffer,
+    const std::function<bool()>& cancelled, bool& created)
+{
+    const Descriptor& entry = source.Files()[index];
+    Handle output(CreateFileW(name.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+        FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!output)
+        return LastError();
+    created = true;
+    for (uint64_t offset = 0; offset < entry.size;) {
+        if (cancelled())
+            return HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED);
+        const DWORD requested = static_cast<DWORD>((std::min)(entry.size - offset, uint64_t(buffer.size())));
+        DWORD count = 0;
+        const HRESULT status = source.ReadAt(index, offset, buffer.data(), requested, count);
+        if (FAILED(status))
+            return status;
+        if (!count || count > requested)
+            return STG_E_READFAULT;
+        DWORD written = 0;
+        if (!WriteFile(output.Get(), buffer.data(), count, &written, nullptr))
+            return LastError();
+        if (written != count)
+            return STG_E_WRITEFAULT;
+        offset += written;
+    }
+    if ((entry.written.dwLowDateTime || entry.written.dwHighDateTime) &&
+        !SetFileTime(output.Get(), nullptr, nullptr, &entry.written))
+        return LastError();
+    return FlushFileBuffers(output.Get()) ? S_OK : LastError();
+}
+
+}
+
+HRESULT CopyToDirectory(const std::wstring& destination, Source& source, const std::function<bool()>& cancelled)
+{
+    try {
+        auto target = destination;
+        if (!NormalizePath(target, true))
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        const auto& files = source.Files();
+        HRESULT status = CheckManifest(files);
+        if (FAILED(status))
+            return status;
+
+        std::vector<Handle> parents;
+        status = LockParents(target, parents);
+        if (FAILED(status))
+            return status;
+        Handle directory;
+        std::wstring base = L"\\\\?\\" + target;
+        status = LockDirectory(base, directory);
+        if (FAILED(status))
+            return status;
+        if (base.back() != L'\\')
+            base += L'\\';
+
+        GUID identifier{};
+        wchar_t guid[40]{};
+        status = CoCreateGuid(&identifier);
+        if (FAILED(status))
+            return status;
+        if (!StringFromGUID2(identifier, guid, ARRAYSIZE(guid)))
+            return E_UNEXPECTED;
+        PendingCopy pending;
+        pending.stagingPath = base + L".ultravnc-lan-" + guid + L".tmp";
+        pending.items.reserve(files.size());
+        for (const auto& entry : files) {
+            PendingCopy::Item item;
+            item.path = pending.stagingPath + L'\\' + entry.name;
+            item.isDirectory = entry.directory;
+            if (entry.name.find(L'\\') == std::wstring::npos) {
+                item.finalPath = base + entry.name;
+                if (GetFileAttributesW(item.finalPath.c_str()) != INVALID_FILE_ATTRIBUTES)
+                    return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+                if (GetLastError() != ERROR_FILE_NOT_FOUND)
+                    return LastError();
+            }
+            pending.items.push_back(std::move(item));
+        }
+
+        if (!CreateDirectoryW(pending.stagingPath.c_str(), nullptr))
+            return LastError();
+        pending.stagingCreated = true;
+        status = LockDirectory(pending.stagingPath, pending.stagingDirectory);
+        if (FAILED(status))
+            return status;
+
+        std::vector<BYTE> buffer(MaxReadBytes);
+        for (size_t index = 0; index < files.size(); ++index) {
+            if (cancelled())
+                return HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED);
+            auto& item = pending.items[index];
+            if (files[index].directory) {
+                if (!CreateDirectoryW(item.path.c_str(), nullptr))
+                    return LastError();
+                item.created = true;
+                status = LockDirectory(item.path, item.directory);
+            }
+            else
+                status = WriteCopy(item.path, source, index, buffer, cancelled, item.created);
+            if (FAILED(status))
+                return status;
+        }
+        if (cancelled())
+            return HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED);
+
+        // All content was written before publication. Each top-level item is
+        // renamed on the same volume, with no replacement of existing items.
+        for (auto& item : pending.items)
+            item.directory = Handle();
+        for (const auto& item : pending.items) {
+            if (!item.finalPath.empty() && !MoveFileExW(item.path.c_str(), item.finalPath.c_str(), MOVEFILE_WRITE_THROUGH))
+                return LastError();
+        }
+        return S_OK;
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+}
+
 HRESULT CreateDataObject(std::shared_ptr<Source> source, IDataObject** object,
     std::shared_ptr<PasteOperation> operation)
 {
@@ -788,18 +969,9 @@ HRESULT CreateDataObject(std::shared_ptr<Source> source, IDataObject** object,
     if (!source || source->Files().empty() || source->Files().size() > MaxFileDescriptors)
         return E_INVALIDARG;
     try {
-        std::map<std::wstring, bool, CaseInsensitive> names;
-        for (const auto& file : source->Files()) {
-            if (!IsDescriptorName(file.name) || (!file.directory && file.size > INT64_MAX) ||
-                !names.emplace(file.name, file.directory).second)
-                return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
-            const auto separator = file.name.find_last_of(L'\\');
-            if (separator != std::wstring::npos) {
-                const auto parent = names.find(file.name.substr(0, separator));
-                if (parent == names.end() || !parent->second)
-                    return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
-            }
-        }
+        const HRESULT status = CheckManifest(source->Files());
+        if (FAILED(status))
+            return status;
         const auto descriptors = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileGroupDescriptorW"));
         const auto contents = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileContents"));
         const auto effect = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"Preferred DropEffect"));
