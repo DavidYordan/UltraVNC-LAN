@@ -417,8 +417,8 @@ void ClientConnection::Init(VNCviewerApp *pApp)
 	m_LastSentTick = 0;
 	m_bKillThread = false;
 	m_running = false;
-	m_wheelGeneration = 0;
-	m_wheelConnectionActive = false;
+	m_inputGeneration = 0;
+	m_inputConnectionActive = false;
 	m_pendingFormatChange = false;
 
 	// sf@2002 - v1.1.2 - Data Stream Modification Plugin handling
@@ -759,7 +759,7 @@ void ClientConnection::Run()
 // sf@2007 - Autoreconnect
 void ClientConnection::DoConnection(bool reconnect)
 {
-	ResetWheelInput();
+	ResetInputProtocol();
 	omni_mutex_lock l(m_bitmapdcMutex);
 	if (m_pDSMPlugin->IsEnabled())
 	{
@@ -811,8 +811,8 @@ void ClientConnection::DoConnection(bool reconnect)
     SetFormatAndEncodings();
 
 	{
-		omni_mutex_lock lock(m_wheelMutex);
-		m_wheelConnectionActive = true;
+		omni_mutex_lock lock(m_inputMutex);
+		m_inputConnectionActive = true;
 	}
 
 	reconnectcounter=m_reconnectcounter;
@@ -1472,6 +1472,8 @@ void ClientConnection::CreateDisplay()
 			      NULL,                // Menu handle
 			      m_hInstResDLL,
 			      (LPVOID)this);
+	// The remote desktop performs composition in its own input method.
+	ImmAssociateContext(m_hwndcn, nullptr);
 
 	//ShowWindow(m_hwnd, SW_HIDE);
 	//ShowWindow(m_hwndcn, SW_SHOW);
@@ -4834,6 +4836,8 @@ void ClientConnection::SetFormatAndEncodings()
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingpseudoSession);
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingMonitorInfo);
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingHighResolutionWheel);
+	if (!m_fUsePlugin)
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingQemuExtendedKeyEvent);
 	if (!m_fUsePlugin && !m_opts->m_ViewOnly && !m_opts->m_DisableClipboard && !m_opts->m_restricted &&
 		!m_opts->m_szUploadLocal[0] && !m_opts->m_szUploadRemote[0]) {
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardFilesV1);
@@ -4959,13 +4963,15 @@ void ClientConnection::Createdib()
 }
 void ClientConnection::UpdateRemoteInputTarget()
 {
-	LowLevelHook::SetRemoteInputEnabled(m_hwndcn, m_running && !m_opts->m_ViewOnly);
+	omni_mutex_lock lock(m_inputMutex);
+	const bool enabled = m_running && !m_opts->m_ViewOnly && !m_remote_mouse_disable;
+	LowLevelHook::SetRemoteInputEnabled(m_hwndcn, enabled, m_extendedKeysEnabled && !m_opts->m_JapKeyboard);
 }
 
 // Close the socket and stop the connection thread.
 void ClientConnection::KillThread()
 {
-	ResetWheelInput();
+	ResetInputProtocol();
 	m_bKillThread = true;
 	m_running = false;
 	UpdateRemoteInputTarget();
@@ -4988,7 +4994,7 @@ void ClientConnection::KillThread()
 // We also need to cleanup some parts, especially those dealing with data streams
 void ClientConnection::SuspendThread()
 {
-	ResetWheelInput();
+	ResetInputProtocol();
 	m_bKillThread = true;
 	m_running = false;
 	UpdateRemoteInputTarget();
@@ -5443,27 +5449,29 @@ inline void ClientConnection::SubProcessPointerEvent(int x, int y, DWORD keyflag
 	}
 }
 
-// Wheel state changes and sends are serialized with reconnect/reset. A server
-// acknowledgment is posted to the UI thread, which also processes input.
-void ClientConnection::ResetWheelInput()
+// Input negotiation and sends are serialized with reconnect/reset.
+void ClientConnection::ResetInputProtocol()
 {
-	omni_mutex_lock lock(m_wheelMutex);
-	++m_wheelGeneration;
-	m_wheelConnectionActive = false;
+	omni_mutex_lock lock(m_inputMutex);
+	++m_inputGeneration;
+	m_inputConnectionActive = false;
 	m_wheelInput.Reset();
+	m_extendedKeysEnabled = false;
+	m_extendedKeysDown.fill(std::nullopt);
+	LowLevelHook::SetRemoteInputEnabled(m_hwndcn, false);
 }
 
 bool ClientConnection::WheelInputAllowed() const
 {
-	return m_wheelConnectionActive && m_running && !m_opts->m_ViewOnly && !m_remote_mouse_disable &&
+	return m_inputConnectionActive && m_running && !m_opts->m_ViewOnly && !m_remote_mouse_disable &&
 		!(m_pFileTransfer->m_fFileTransferRunning &&
 			(m_pFileTransfer->m_fVisible || m_pFileTransfer->UsingOldProtocol()));
 }
 
 void ClientConnection::SetWheelSupport(WPARAM generation, bool enabled)
 {
-	omni_mutex_lock lock(m_wheelMutex);
-	if (!m_wheelConnectionActive || generation != m_wheelGeneration) return;
+	omni_mutex_lock lock(m_inputMutex);
+	if (!m_inputConnectionActive || generation != m_inputGeneration) return;
 	m_wheelInput.SetPrecise(enabled);
 	if (enabled && m_wheelInput.HasPending() && WheelInputAllowed()) {
 		FlushThrottledMouseMove();
@@ -5476,7 +5484,7 @@ void ClientConnection::SetWheelSupport(WPARAM generation, bool enabled)
 
 void ClientConnection::ProcessMouseWheel(unsigned axis, int delta)
 {
-	omni_mutex_lock lock(m_wheelMutex);
+	omni_mutex_lock lock(m_inputMutex);
 	if (!delta || !WheelInputAllowed()) return;
 	// Put a previously throttled move before the wheel, using its scaled position.
 	FlushThrottledMouseMove();
@@ -5569,8 +5577,126 @@ ClientConnection::SendPointerEvent(int x, int y, int buttonMask)
 //      Alt-Up, Ctrl-Up
 //                 (when the AltGr is released)
 
+void ClientConnection::EnableExtendedKeys(WPARAM generation)
+{
+	omni_mutex_lock lock(m_inputMutex);
+	if (!m_inputConnectionActive || generation != m_inputGeneration || m_extendedKeysEnabled)
+		return;
+	// The acknowledgement can arrive between a legacy key-down and key-up.
+	m_keymap->ReleaseAllKeys(this);
+	m_extendedKeysEnabled = true;
+	LowLevelHook::SetRemoteInputEnabled(m_hwndcn,
+		m_running && !m_opts->m_ViewOnly && !m_remote_mouse_disable, !m_opts->m_JapKeyboard);
+	vnclog.Print(3, _T("Extended keyboard events negotiated\n"));
+	FlushWriteQueue(true, 5);
+}
+
+bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
+{
+	omni_mutex_lock lock(m_inputMutex);
+	if (!m_extendedKeysEnabled || m_opts->m_JapKeyboard)
+		return false;
+
+	const DWORD scan = (keyData >> 16) & 0xff;
+	const bool extended = (keyData & (1u << 24)) != 0;
+	unsigned keycode = scan | (extended ? 0x80 : 0);
+	switch (virtKey) {
+	case VK_SNAPSHOT: keycode = 0x54; break;
+	case VK_PAUSE:
+	case VK_CANCEL: keycode = 0xc6; break;
+	case VK_NUMLOCK: keycode = 0x45; break;
+	case VK_PACKET: return false;
+	default:
+		if (!scan || scan >= 0x7f)
+			return false;
+	}
+
+	const bool down = (keyData & (1u << 31)) == 0;
+	auto& held = m_extendedKeysDown[keycode];
+	if (!down) {
+		if (held) {
+			SendExtendedKey(keycode, *held, false);
+			held.reset();
+		}
+		return true;
+	}
+	if (m_remote_mouse_disable || (m_pFileTransfer->m_fFileTransferRunning &&
+		(m_pFileTransfer->m_fVisible || m_pFileTransfer->UsingOldProtocol())))
+		return true;
+	if (!held) {
+		// The key already belonged to another window before focus arrived.
+		if (keyData & (1u << 30))
+			return true;
+		BYTE modifiers = 0;
+		if (m_extendedKeysDown[0x1d] || m_extendedKeysDown[0x9d])
+			modifiers |= FCONTROL;
+		if (m_extendedKeysDown[0x2a] || m_extendedKeysDown[0x36])
+			modifiers |= FSHIFT;
+		if (m_extendedKeysDown[0x38] || m_extendedKeysDown[0xb8])
+			modifiers |= FALT;
+		if (!m_opts->m_NoHotKeys && TheAccelKeys.DispatchPhysicalShortcut(m_hwndMain, virtKey, modifiers))
+			return true;
+		const bool symbolExtended = extended || (virtKey == VK_SHIFT && scan == 0x36);
+		const auto mapping = std::find_if(std::begin(keyMap), std::end(keyMap),
+			[virtKey, symbolExtended](const vncKeyMapping_t& item) {
+				return item.WinCode == virtKey && item.extVK == symbolExtended;
+			});
+		CARD32 keysym = 0;
+		if (mapping != std::end(keyMap)) {
+			keysym = mapping->XCode;
+		} else {
+			// Supply a keysym for peers configured to use a fixed layout.
+			// Windows 10 accepts flag 4 to leave the dead-key state alone.
+			BYTE state[256] = {};
+			wchar_t translated[4] = {};
+			if (GetKeyboardState(state)) {
+				state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_RCONTROL] = 0;
+				if (ToUnicode(virtKey, scan, state, translated, 4, 4) == 1 && translated[0] >= L' ')
+					keysym = translated[0] <= 0xff ? translated[0] : 0x01000000u | translated[0];
+			}
+		}
+		held = keysym;
+	}
+	SendExtendedKey(keycode, *held, true);
+	return true;
+}
+
+void ClientConnection::SendExtendedKey(unsigned keycode, CARD32 keysym, bool down)
+{
+	static_assert(sizeof(rfbExtendedKeyEventMsg) == sz_rfbExtendedKeyEventMsg);
+	rfbExtendedKeyEventMsg event = {};
+	event.type = rfbQemuClientMessage;
+	event.subtype = rfbQemuExtendedKeyEvent;
+	event.down = Swap16IfLE(down ? 1 : 0);
+	event.keysym = Swap32IfLE(keysym);
+	event.keycode = Swap32IfLE(keycode);
+	WriteExactQueue_timeout(reinterpret_cast<char*>(&event), sizeof(event), event.type, 5);
+}
+
+void ClientConnection::ReleaseRemoteKeys()
+{
+	omni_mutex_lock lock(m_inputMutex);
+	m_keymap->ReleaseAllKeys(this);
+	for (unsigned keycode = 0; keycode < m_extendedKeysDown.size(); ++keycode) {
+		auto& held = m_extendedKeysDown[keycode];
+		if (held) {
+			SendExtendedKey(keycode, *held, false);
+			held.reset();
+		}
+	}
+}
+
 inline void ClientConnection::ProcessKeyEvent(int virtKey, DWORD keyData)
 {
+    try {
+        if (ProcessExtendedKey(virtKey, keyData))
+            return;
+    } catch (Exception& error) {
+        if (m_autoReconnect == 0)
+            error.Report();
+        PostMessage(m_hwndMain, WM_CLOSE, reconnectcounter, 1);
+        return;
+    }
     if (virtKey == VK_SHIFT && ((keyData >> 16) & 0xff) == 0x36) {
         virtKey = VK_RSHIFT;
         keyData |= 1u << 24;
@@ -6026,10 +6152,10 @@ void* ClientConnection::run_undetached(void* arg) {
 			{
 				// Snapshot before reading: a disconnect during ReadExact must not
 				// relabel an old acknowledgment with the next connection's generation.
-				ULONG_PTR wheelGeneration = 0;
+				ULONG_PTR inputGeneration = 0;
 				{
-					omni_mutex_lock lock(m_wheelMutex);
-					if (m_wheelConnectionActive) wheelGeneration = m_wheelGeneration;
+					omni_mutex_lock lock(m_inputMutex);
+					if (m_inputConnectionActive) inputGeneration = m_inputGeneration;
 				}
 				// sf@2002 - DSM Plugin
 				if (!m_fUsePlugin)
@@ -6083,7 +6209,7 @@ void* ClientConnection::run_undetached(void* arg) {
 				case rfbRequestSession:
 					break;
 				case rfbFramebufferUpdate:
-					ReadScreenUpdate();
+					ReadScreenUpdate(inputGeneration);
 					break;
 
 				case rfbSetColourMapEntries:
@@ -6141,7 +6267,7 @@ void* ClientConnection::run_undetached(void* arg) {
 
                 case rfbServerState:
                 {
-                    ReadServerState(wheelGeneration);
+                    ReadServerState(inputGeneration);
                     ::PostMessage(m_hwndMain, RebuildToolbarMessage, 0, 0);
                 }
                     break;
@@ -6477,7 +6603,7 @@ bool ClientConnection::SendSW(int x, int y)
 }
 
 // A ScreenUpdate message has been received
-inline void ClientConnection::ReadScreenUpdate()
+inline void ClientConnection::ReadScreenUpdate(ULONG_PTR inputGeneration)
 {
 	//adzm 2010-07-04
 	bool bSentUpdateRequest = false;
@@ -6542,6 +6668,12 @@ inline void ClientConnection::ReadScreenUpdate()
 		// Tight - If lastrect we must quit this loop (nRects = 0xFFFF)
 		if (surh.encoding == rfbEncodingLastRect)
 			break;
+
+		if (surh.encoding == rfbEncodingQemuExtendedKeyEvent) {
+			if (!m_fUsePlugin)
+				PostMessage(m_hwndcn, WM_EXTENDED_KEY_SUPPORT, inputGeneration, 0);
+			continue;
+		}
 
 		if (surh.encoding == rfbEncodingNewFBSize)
 		{
@@ -7296,7 +7428,7 @@ void ClientConnection::ReadMonitorInfo()
 	nbrMonitors = mi.nbr;
 }
 
-void ClientConnection::ReadServerState(ULONG_PTR wheelGeneration)
+void ClientConnection::ReadServerState(ULONG_PTR inputGeneration)
 {
     rfbServerStateMsg ss;
     memset(&ss, 0, sizeof ss);
@@ -7312,6 +7444,7 @@ void ClientConnection::ReadServerState(ULONG_PTR wheelGeneration)
     {
     case rfbServerRemoteInputsState:
         m_remote_mouse_disable = (value == rfbServerState_Disabled) ? true : false;
+        UpdateRemoteInputTarget();
         vnclog.Print(1, _T("New input state %u"), m_remote_mouse_disable);
         break;
 
@@ -7346,8 +7479,8 @@ void ClientConnection::ReadServerState(ULONG_PTR wheelGeneration)
 
 	case rfbHighResolutionWheelState:
 	{
-		omni_mutex_lock lock(m_wheelMutex);
-		PostMessage(m_hwndcn, WM_HIGHRESOLUTIONWHEEL, wheelGeneration,
+		omni_mutex_lock lock(m_inputMutex);
+		PostMessage(m_hwndcn, WM_HIGHRESOLUTIONWHEEL, inputGeneration,
 			value == rfbServerState_Enabled);
 		break;
 	}
@@ -8988,6 +9121,10 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 
 					case ID_VIEWONLYTOGGLE:
 						// Toggle view only mode
+						if (_this->m_running && !_this->m_opts->m_ViewOnly) {
+							_this->ReleaseRemoteKeys();
+							_this->FlushWriteQueue(true, 5);
+						}
 						_this->m_opts->m_ViewOnly = !_this->m_opts->m_ViewOnly;
 						_this->UpdateRemoteInputTarget();
 
@@ -9352,7 +9489,7 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 						SetWindowPos(hwnd, HWND_TOP, 0,0,100,100, SWP_NOMOVE | SWP_NOSIZE| SWP_NOACTIVATE);
 					}
 					if ( _this->m_opts->m_ViewOnly) return 0;
-					_this->m_keymap->ReleaseAllKeys(_this);
+					_this->ReleaseRemoteKeys();
 					//adzm 2010-09
 					_this->FlushWriteQueue(true, 5);
 					/*
@@ -10163,10 +10300,20 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 			case WM_KEYUP:
 			case WM_SYSKEYDOWN:
 			case WM_SYSKEYUP:
+			case WM_REMOTE_PHYSICAL_KEY:
 				{					
 					_this->processIdleTimer(hwnd);
 					if (!_this->m_running) return 0;
 					if ( _this->m_opts->m_ViewOnly) return 0;
+					const bool physicalKeys = LowLevelHook::ForwardsPhysicalKeys(hwnd);
+					if (iMsg == WM_REMOTE_PHYSICAL_KEY && !physicalKeys)
+						return 0;
+					// Alt also reaches Windows for local window switching. Its
+					// matching remote event is already on the ordered hook queue.
+					if (iMsg != WM_REMOTE_PHYSICAL_KEY &&
+						(wParam == VK_MENU || wParam == VK_LMENU || wParam == VK_RMENU) &&
+						physicalKeys)
+						return 0;
 					_this->ProcessKeyEvent((int) wParam, (DWORD) lParam);
 					//adzm 2010-09
 					_this->FlushWriteQueue(true, 5);
@@ -10197,7 +10344,7 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 					if (_this->InFullScreenMode())
 						SetWindowPos(hwnd, HWND_TOP, 0,0,100,100, SWP_NOMOVE | SWP_NOSIZE| SWP_NOACTIVATE);
 					if (_this->m_opts->m_ViewOnly) return 0;
-					_this->m_keymap->ReleaseAllKeys(_this);
+					_this->ReleaseRemoteKeys();
 					//adzm 2010-09
 					_this->FlushWriteQueue(true, 5);
 					/*
@@ -10322,6 +10469,10 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 
 			case WM_NATIVE_CURSOR:
 				_this->ApplyNativeCursor();
+				return 0;
+
+			case WM_EXTENDED_KEY_SUPPORT:
+				_this->EnableExtendedKeys(wParam);
 				return 0;
 
 			case WM_SETCURSOR:

@@ -15,11 +15,14 @@
 
 #include "LowLevelHook.h"
 #include "res/resource.h"
+#include <array>
+#include <atomic>
 
 namespace {
 	const wchar_t remoteInputProperty[] = L"UltraVNC-LAN.RemoteInput";
 	HANDLE hookThread = nullptr;
 	DWORD hookThreadId = 0;
+	std::atomic<bool> hookInstalled{false};
 
 	struct HookStartup {
 		HINSTANCE instance;
@@ -49,14 +52,14 @@ namespace {
 		HWND viewport = nullptr;
 	};
 
-	bool ForwardFocusedKey(FocusedKeyPress& press, HWND viewport, WPARAM message,
-		const KBDLLHOOKSTRUCT& key, bool down)
+	bool ForwardFocusedKey(FocusedKeyPress& press, HWND viewport, HWND pressTarget, UINT message,
+		const KBDLLHOOKSTRUCT& key, bool down, bool allowRepeat)
 	{
 		const bool freshPress = down && !press.down;
 		press.down = down;
 
 		if (freshPress)
-			press.viewport = viewport;
+			press.viewport = pressTarget;
 
 		const HWND destination = press.viewport;
 		if (!down)
@@ -68,7 +71,7 @@ namespace {
 		// key press away from the local desktop and any newly focused session.
 		if (destination != viewport)
 			return true;
-		if (down && !freshPress && key.vkCode != VK_SNAPSHOT)
+		if (down && !freshPress && !allowRepeat)
 			return true;
 
 		DWORD keyData = 1 | ((key.scanCode & 0xff) << 16);
@@ -76,10 +79,12 @@ namespace {
 			keyData |= 1u << 24;
 		if (key.flags & LLKHF_ALTDOWN)
 			keyData |= 1u << 29;
+		if (!freshPress)
+			keyData |= 1u << 30;
 		if (!down)
 			keyData |= 3u << 30;
 
-		if (PostMessageW(destination, static_cast<UINT>(message), key.vkCode, keyData))
+		if (PostMessageW(destination, message, key.vkCode, keyData))
 			return true;
 		if (freshPress) {
 			press.viewport = nullptr;
@@ -107,16 +112,39 @@ namespace {
 		case VK_NUMLOCK: press = &numLock; break;
 		}
 		if (press) {
-			if (ForwardFocusedKey(*press, viewport, message, key, down))
+			if (ForwardFocusedKey(*press, viewport, viewport, static_cast<UINT>(message), key, down,
+				key.vkCode == VK_SNAPSHOT))
 				return 1;
 			return CallNextHookEx(nullptr, code, message, data);
+		}
+
+		const bool captureSpecialKeys = (GetKeyState(VK_SCROLL) & 1) != 0;
+		const bool altDown = (key.flags & LLKHF_ALTDOWN) != 0;
+		const bool altKey = key.vkCode == VK_MENU || key.vkCode == VK_LMENU || key.vkCode == VK_RMENU;
+		const bool localShortcut = key.vkCode == VK_SCROLL || key.vkCode == VK_PACKET ||
+			key.vkCode == VK_LWIN || key.vkCode == VK_RWIN ||
+			(altDown && (key.vkCode == VK_TAB || key.vkCode == VK_ESCAPE || key.vkCode == VK_SPACE));
+		bool forwardNewPress = viewport && LowLevelHook::ForwardsPhysicalKeys(viewport) &&
+			!captureSpecialKeys && !localShortcut;
+		if (forwardNewPress && ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000))
+			forwardNewPress = false;
+
+		// Put physical key-downs and key-ups on the same queue. Posted modifier
+		// messages can otherwise overtake regular keyboard input.
+		static std::array<FocusedKeyPress, 512> physicalPresses;
+		const unsigned scan = key.scanCode & 0x7f;
+		const unsigned keyIndex = scan ? scan | ((key.flags & LLKHF_EXTENDED) ? 0x80 : 0)
+			: 256 + (key.vkCode & 0xff);
+		const HWND physicalTarget = forwardNewPress ? viewport : nullptr;
+		if (ForwardFocusedKey(physicalPresses[keyIndex], viewport, physicalTarget, WM_REMOTE_PHYSICAL_KEY,
+			key, down, true)) {
+			// Windows still needs Alt for its local window switcher.
+			return altKey ? CallNextHookEx(nullptr, code, message, data) : 1;
 		}
 		if (!viewport)
 			return CallNextHookEx(nullptr, code, message, data);
 
 		const HWND frame = GetAncestor(viewport, GA_ROOT);
-		const bool captureSpecialKeys = (GetKeyState(VK_SCROLL) & 1) != 0;
-		const bool altDown = (key.flags & LLKHF_ALTDOWN) != 0;
 		if (!captureSpecialKeys) {
 			if (key.vkCode == VK_SPACE && altDown) {
 				if (!down)
@@ -173,6 +201,7 @@ namespace {
 		MSG message;
 		PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
 		const HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardHook, startup.instance, 0);
+		hookInstalled = hook != nullptr;
 		SetEvent(startup.ready);
 		if (!hook)
 			return 0;
@@ -182,6 +211,7 @@ namespace {
 			DispatchMessageW(&message);
 		}
 		UnhookWindowsHookEx(hook);
+		hookInstalled = false;
 		return 0;
 	}
 }
@@ -211,12 +241,19 @@ void LowLevelHook::Release()
 	hookThreadId = 0;
 }
 
-void LowLevelHook::SetRemoteInputEnabled(HWND viewport, bool enabled)
+void LowLevelHook::SetRemoteInputEnabled(HWND viewport, bool enabled, bool physicalKeys)
 {
 	if (!viewport)
 		return;
-	if (enabled)
-		SetPropW(viewport, remoteInputProperty, reinterpret_cast<HANDLE>(1));
-	else
+	if (enabled) {
+		const INT_PTR mode = physicalKeys && hookInstalled ? 2 : 1;
+		SetPropW(viewport, remoteInputProperty, reinterpret_cast<HANDLE>(mode));
+	} else {
 		RemovePropW(viewport, remoteInputProperty);
+	}
+}
+
+bool LowLevelHook::ForwardsPhysicalKeys(HWND viewport)
+{
+	return GetPropW(viewport, remoteInputProperty) == reinterpret_cast<HANDLE>(2);
 }

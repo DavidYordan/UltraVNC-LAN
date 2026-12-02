@@ -19,6 +19,7 @@
 class vncKeymap {
 public:
   static void keyEvent(CARD32 keysym, bool down,bool jap, bool unicode);
+  static bool scanCodeEvent(unsigned keycode, bool down);
   static void ClearShiftKeys();
 };
 

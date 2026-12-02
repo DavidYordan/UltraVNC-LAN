@@ -56,6 +56,8 @@ extern "C"
 #include <algorithm>
 #include <thread>
 #include <memory>
+#include <array>
+#include <optional>
 #include "./directx/directxviewer.h"
 #include "FpsCounter.h"
 #include "WheelInput.h"
@@ -95,6 +97,7 @@ extern const UINT FileTransferSendPacketMessage;
 #define WM_GETSCALING WM_USER+103
 #define WM_SHARE_PASTE (WM_USER + 104)
 #define WM_NATIVE_CURSOR (WM_USER + 105)
+#define WM_EXTENDED_KEY_SUPPORT (WM_USER + 106)
 
 
 #define TIGHT_ZLIB_BUFFER_SIZE 512 // Tight encoding
@@ -296,11 +299,17 @@ private:
 	bool WheelInputAllowed() const;
 	void SendWheelEvent(bool precise, unsigned axis, int delta);
 	void SetWheelSupport(WPARAM generation, bool enabled);
-	void ResetWheelInput();
-	omni_mutex m_wheelMutex;
+	void ResetInputProtocol();
+	omni_mutex m_inputMutex;
 	WheelInput m_wheelInput;
-	ULONG_PTR m_wheelGeneration;
-	bool m_wheelConnectionActive; // Protected by m_wheelMutex.
+	ULONG_PTR m_inputGeneration;
+	bool m_inputConnectionActive; // Protected by m_inputMutex.
+	bool m_extendedKeysEnabled = false;
+	std::array<std::optional<CARD32>, 256> m_extendedKeysDown;
+	void EnableExtendedKeys(WPARAM generation);
+	bool ProcessExtendedKey(int virtKey, DWORD keyData);
+	void SendExtendedKey(unsigned keycode, CARD32 keysym, bool down);
+	void ReleaseRemoteKeys();
 	void SendPointerEvent(int x, int y, int buttonMask);
     void ProcessKeyEvent(int virtkey, DWORD keyData);
 	//adzm 2010-09 - Ensure the mouse is moved to the last known spot
@@ -329,7 +338,7 @@ private:
 	};
 	PendingMouseMove m_PendingMouseMove;
 	int initialupdate_counter;
-	void ReadScreenUpdate();
+	void ReadScreenUpdate(ULONG_PTR inputGeneration);
 	void Update(RECT *pRect);
 	bool IsOnlyOneMonitor();
 	void  setTitle();
@@ -544,7 +553,7 @@ private:
 	int EncodingStatusWindow,OldEncodingStatusWindow;
 
     // 21 March 2008 jdp
-    void ReadServerState(ULONG_PTR wheelGeneration);
+    void ReadServerState(ULONG_PTR inputGeneration);
 	void SetFileClipboardSupport(bool enabled);
 	void ReadFileClipboard();
 	void DisconnectFileClipboard();

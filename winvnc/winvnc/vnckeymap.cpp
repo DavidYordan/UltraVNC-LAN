@@ -1073,6 +1073,39 @@ void vncKeymap::keyEvent(CARD32 keysym, bool down,bool jap, bool unicode)
   key_mapper.keyEvent(keysym, down,jap, unicode);
 }
 
+bool vncKeymap::scanCodeEvent(unsigned keycode, bool down)
+{
+    switch (keycode) {
+    case 0x54:
+    case 0xb7:
+        keyEvent(XK_Print, down, false, false);
+        return true;
+    case 0xc6:
+        keyEvent(XK_Pause, down, false, false);
+        return true;
+    case 0x45:
+    case 0xc5:
+        keyEvent(XK_Num_Lock, down, false, false);
+        return true;
+    case 0xd3:
+        if (down && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000)) {
+            keyEvent(XK_Delete, true, false, false);
+            return true;
+        }
+        break;
+    }
+
+    INPUT input = {};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wScan = static_cast<WORD>(keycode & 0x7f);
+    input.ki.dwFlags = KEYEVENTF_SCANCODE;
+    if (keycode & 0x80)
+        input.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+    if (!down)
+        input.ki.dwFlags |= KEYEVENTF_KEYUP;
+    return SendInput(1, &input, sizeof(input)) == 1;
+}
+
 
 
 void

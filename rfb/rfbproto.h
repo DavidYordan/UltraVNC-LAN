@@ -457,6 +457,8 @@ typedef struct {
 #define rfbSetDesktopSize 251
 #define rfbMonitorInfo 252
 #define rfbSetMonitor 254
+#define rfbQemuClientMessage 255
+#define rfbQemuExtendedKeyEvent 0
 
 
 
@@ -517,6 +519,7 @@ typedef struct {
 #define rfbEncodingClipboardPasteV1           0xFFFF800A
 #define rfbEncodingClipboardChannelV1         0xFFFF800B
 #define rfbEncodingClipboardDestinationV1     0xFFFF800C
+#define rfbEncodingQemuExtendedKeyEvent       0xFFFFFEFE /* -258 */
 
 // Same encoder number as in tight 
 /*
@@ -1514,6 +1517,17 @@ typedef struct {
 
 #define sz_rfbKeyEventMsg 8
 
+/* QEMU Extended Key Event, negotiated by the matching pseudo-encoding. */
+typedef struct {
+    CARD8 type;
+    CARD8 subtype;
+    CARD16 down;
+    CARD32 keysym;
+    CARD32 keycode;
+} rfbExtendedKeyEventMsg;
+
+#define sz_rfbExtendedKeyEventMsg 12
+
 
 /*-----------------------------------------------------------------------------
  * PointerEvent - mouse/pen move and/or button press.
@@ -1697,6 +1711,7 @@ typedef union {
     rfbSetEncodingsMsg se;
     rfbFramebufferUpdateRequestMsg fur;
     rfbKeyEventMsg ke;
+    rfbExtendedKeyEventMsg extendedKey;
     rfbPointerEventMsg pe;
     rfbHighResolutionWheelMsg wheel;
     rfbClientCutTextMsg cct;

@@ -38,6 +38,7 @@
 #include <omnithread.h>
 #include <string>
 #include <sstream>
+#include <bitset>
 #include "resource.h"
 
 // Custom
@@ -3495,6 +3496,8 @@ vncClientThread::run(void* arg)
 	bool need_notify_extended_clipboard = false;
 	// adzm 2010-09 - Notify streaming DSM plugin support
 	bool need_notify_streaming_DSM = false;
+	bool extendedKeysEnabled = false;
+	std::bitset<256> pressedScanCodes;
 
 	while (m_client->cl_connected)
 	{
@@ -3694,6 +3697,7 @@ vncClientThread::run(void* arg)
 				int x;
 				BOOL encoding_set = FALSE;
 				bool highResolutionWheelRequested = false;
+				bool extendedKeysRequested = false;
 				bool fileClipboardRequested = false;
 				bool filePasteRequested = false;
 				bool fileChannelRequested = false;
@@ -3714,6 +3718,11 @@ vncClientThread::run(void* arg)
 					{
 						m_client->cl_connected = FALSE;
 						break;
+					}
+
+					if (Swap32IfLE(encoding) == rfbEncodingQemuExtendedKeyEvent) {
+						extendedKeysRequested = true;
+						continue;
 					}
 
 					// Is this the CopyRect encoding (a special case)?
@@ -3951,6 +3960,22 @@ vncClientThread::run(void* arg)
 				}
 
 				// Acknowledge only after reading the entire list, regardless of order.
+				if (m_client->cl_connected && extendedKeysRequested && !extendedKeysEnabled &&
+					!PreConnect && !m_socket->IsUsePluginEnabled()) {
+					struct {
+						rfbFramebufferUpdateMsg update;
+						rfbFramebufferUpdateRectHeader capability;
+					} acknowledgement = {};
+					static_assert(sizeof(acknowledgement) ==
+						sz_rfbFramebufferUpdateMsg + sz_rfbFramebufferUpdateRectHeader);
+					acknowledgement.update.type = rfbFramebufferUpdate;
+					acknowledgement.update.nRects = Swap16IfLE(1);
+					acknowledgement.capability.encoding = Swap32IfLE(rfbEncodingQemuExtendedKeyEvent);
+					extendedKeysEnabled = m_socket->SendExact(reinterpret_cast<char*>(&acknowledgement),
+						sizeof(acknowledgement), rfbFramebufferUpdate);
+					if (!extendedKeysEnabled)
+						m_client->cl_connected = FALSE;
+				}
 				if (m_client->cl_connected && highResolutionWheelRequested && serverStateRequested) {
 					m_client->m_supportsHighResolutionWheel = true;
 					m_client->SendServerStateUpdate(rfbHighResolutionWheelState, rfbServerState_Enabled);
@@ -4461,6 +4486,30 @@ vncClientThread::run(void* arg)
 			}
 			m_client->TriggerUpdate();
 			break;
+
+		case rfbQemuClientMessage:
+		{
+			if (!extendedKeysEnabled ||
+				!m_socket->ReadExact(reinterpret_cast<char*>(&msg.extendedKey) + nTO,
+					sz_rfbExtendedKeyEventMsg - nTO) ||
+				msg.extendedKey.subtype != rfbQemuExtendedKeyEvent) {
+				m_client->cl_connected = FALSE;
+				break;
+			}
+			const auto keycode = Swap32IfLE(msg.extendedKey.keycode);
+			if (keycode >= 256 || !(keycode & 0x7f) || (keycode & 0x7f) == 0x7f) {
+				m_client->cl_connected = FALSE;
+				break;
+			}
+			const bool down = msg.extendedKey.down != 0;
+			if ((down ? m_client->m_keyboardenabled : pressedScanCodes[keycode]) &&
+				vncKeymap::scanCodeEvent(keycode, down)) {
+				pressedScanCodes[keycode] = down;
+				m_client->m_remoteevent = TRUE;
+				m_client->TriggerUpdate();
+			}
+			break;
+		}
 
 		case rfbHighResolutionWheel:
 		case rfbPointerEvent:
@@ -6048,6 +6097,11 @@ vncClientThread::run(void* arg)
 			m_client->UndoFTUserImpersonation();
 		}
 #endif // SC_20
+	}
+
+	for (unsigned keycode = 1; keycode < pressedScanCodes.size(); ++keycode) {
+		if (pressedScanCodes[keycode])
+			vncKeymap::scanCodeEvent(keycode, false);
 	}
 
 	if (m_client->m_fileClipboard) {

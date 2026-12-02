@@ -18,7 +18,7 @@
 // 
 AccelKeys::AccelKeys()
 {
-	ACCEL AccelTable[16];
+	auto& AccelTable = m_accelEntries;
 	int i = 0;
 	m_hWnd = 0;
 
@@ -84,7 +84,8 @@ AccelKeys::AccelKeys()
 	AccelTable[i].key = 0x56; // V: type the clipboard as keystrokes
 	AccelTable[i++].cmd = ID_CONN_TYPECLIPBOARD;
 
-	m_hAccelTable = CreateAcceleratorTable((LPACCEL)AccelTable, i);
+	m_accelCount = i;
+	m_hAccelTable = CreateAcceleratorTable(AccelTable, m_accelCount);
 }
 
 //
@@ -95,6 +96,19 @@ bool AccelKeys::TranslateAccelKeys(MSG *pMsg)
 	if (!m_hWnd || m_hWnd != GetForegroundWindow() || GetAncestor(pMsg->hwnd, GA_ROOT) != m_hWnd)
 		return false;
 	return TranslateAccelerator(m_hWnd, m_hAccelTable, pMsg) != 0;
+}
+
+bool AccelKeys::DispatchPhysicalShortcut(HWND frame, WORD key, BYTE modifiers) const
+{
+	if (!m_hWnd || m_hWnd != frame || m_hWnd != GetForegroundWindow())
+		return false;
+	constexpr BYTE modifierMask = FCONTROL | FALT | FSHIFT;
+	for (int index = 0; index < m_accelCount; ++index) {
+		const auto& accelerator = m_accelEntries[index];
+		if (accelerator.key == key && (accelerator.fVirt & modifierMask) == modifiers)
+			return PostMessage(frame, WM_SYSCOMMAND, accelerator.cmd, 0) != FALSE;
+	}
+	return false;
 }
 
 

@@ -18,10 +18,13 @@
 #include <winsock2.h>
 #include <windows.h>
 
+inline constexpr UINT WM_REMOTE_PHYSICAL_KEY = WM_APP + 42;
+
 class LowLevelHook
 {
 public:
 	static void Initialize(HINSTANCE instance);
 	static void Release();
-	static void SetRemoteInputEnabled(HWND viewport, bool enabled);
+	static void SetRemoteInputEnabled(HWND viewport, bool enabled, bool physicalKeys = false);
+	static bool ForwardsPhysicalKeys(HWND viewport);
 };

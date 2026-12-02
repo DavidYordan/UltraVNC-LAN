@@ -20,8 +20,12 @@ public:
 	HACCEL m_hAccelTable;
 	AccelKeys();
 	bool TranslateAccelKeys(MSG *pmsg);
+	bool DispatchPhysicalShortcut(HWND frame, WORD key, BYTE modifiers) const;
 	void SetWindowHandle(HWND hWnd) { m_hWnd = hWnd; }
 	virtual ~AccelKeys();	
+private:
+	ACCEL m_accelEntries[16] = {};
+	int m_accelCount = 0;
 };
 
 #endif 
