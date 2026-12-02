@@ -58,7 +58,7 @@ struct Medium {
     ~Medium() { ReleaseStgMedium(&value); }
 };
 
-constexpr uint64_t LargeOffset = (uint64_t(5) << 30) + 19;
+constexpr uint64_t LargeOffset = (uint64_t(100) << 30) + 19;
 constexpr std::array<BYTE, 4> Contents = {12, 34, 56, 78};
 
 void MakeFile(const std::wstring& path, bool sparse = false)
@@ -409,8 +409,9 @@ void TestRemoteFile(const ScratchDirectory& scratch)
 
     std::shared_ptr<Source> file;
     std::shared_ptr<Source> independent;
+    std::atomic<bool> stopFile{false};
     CHECK_FILE(remote->Open(summary.offer + 1, file) == HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
-    CHECK_FILE(remote->Open(summary.offer, file) == S_OK);
+    CHECK_FILE(remote->Open(summary.offer, file, [&stopFile] { return stopFile.load(); }) == S_OK);
     CHECK_FILE(remote->Open(summary.offer, independent) == S_OK);
     CHECK_FILE(file->Files()[0].size == LargeOffset + Contents.size());
     std::array<BYTE, 4> bytes = {};
@@ -425,7 +426,7 @@ void TestRemoteFile(const ScratchDirectory& scratch)
         return file->ReadAt(0, LargeOffset, &byte, 1, count);
     });
     CHECK_FILE(requestSent.get_future().wait_for(std::chrono::seconds(3)) == std::future_status::ready);
-    file->Cancel();
+    stopFile.store(true);
     CHECK_FILE(blocked.wait_for(std::chrono::seconds(3)) == std::future_status::ready);
     CHECK_FILE(blocked.get() == HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED));
 
@@ -446,6 +447,10 @@ void TestPasteRelay(const ScratchDirectory& scratch)
     Wire::Packet offer;
     CHECK_FILE(sending.Offer(candidate, offer) == S_OK);
     unsigned opened = 0;
+    unsigned openedBefore = 0;
+    uint64_t activePaste = 0;
+    bool closeAfterCompletion = false;
+    std::shared_ptr<RemoteSession> target;
     std::shared_ptr<RemoteSession> source;
     source = RemoteSession::Attach([&](const Wire::Packet& input) {
         const auto packet = RoundTrip(input);
@@ -455,6 +460,14 @@ void TestPasteRelay(const ScratchDirectory& scratch)
             source->Receive(RoundTrip(sending.Begin(packet.offer, packet.task)));
             return true;
         case Wire::Command::Read:
+            if (closeAfterCompletion) {
+                Wire::Packet finished;
+                finished.command = Wire::Command::PasteEnd;
+                finished.task = activePaste;
+                target->Receive(RoundTrip(finished));
+                target->Disconnect();
+                return true;
+            }
             source->Receive(RoundTrip(sending.Read(packet)));
             return true;
         case Wire::Command::Cancel:
@@ -465,7 +478,6 @@ void TestPasteRelay(const ScratchDirectory& scratch)
         }
     });
     source->Receive(offer);
-    std::shared_ptr<RemoteSession> target;
     bool ready = false;
     bool received = false;
     target = RemoteSession::Attach([&](const Wire::Packet& input) {
@@ -474,14 +486,15 @@ void TestPasteRelay(const ScratchDirectory& scratch)
         reply.task = packet.task;
         switch (packet.command) {
         case Wire::Command::PastePrepare:
-            CHECK_FILE(opened == 0);
+            CHECK_FILE(opened == openedBefore);
             reply.command = ready ? Wire::Command::PasteReady : Wire::Command::PasteEnd;
             reply.error = ready ? S_OK : HRESULT_FROM_WIN32(ERROR_RETRY);
             target->Receive(RoundTrip(reply));
             return true;
         case Wire::Command::PasteStart:
-            CHECK_FILE(opened == 1 && packet.files.size() == 1);
+            CHECK_FILE(opened == openedBefore + 1 && packet.files.size() == 1);
             CHECK_FILE(packet.files[0].size == LargeOffset + Contents.size());
+            activePaste = packet.task;
             reply.command = Wire::Command::PasteRead;
             reply.request = 1;
             reply.offset = LargeOffset;
@@ -509,7 +522,9 @@ void TestPasteRelay(const ScratchDirectory& scratch)
     DWORD supplied = 0;
     CHECK_FILE(target->PasteFrom(source, offer.offer, cancelled, [&supplied](DWORD bytes) { supplied += bytes; }) == S_OK);
     CHECK_FILE(opened == 1 && received && supplied == Contents.size());
-    target->Disconnect();
+    openedBefore = opened;
+    closeAfterCompletion = true;
+    CHECK_FILE(target->PasteFrom(source, offer.offer, cancelled) == S_OK);
     CHECK_FILE(!target->CanPaste());
 }
 

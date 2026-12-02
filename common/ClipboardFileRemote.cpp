@@ -202,7 +202,9 @@ HRESULT RemoteSession::PasteFrom(const std::shared_ptr<RemoteSession>& from, uin
         }
         std::shared_ptr<Source> source;
         if (SUCCEEDED(status))
-            status = from->Open(offer, source);
+            status = from->Open(offer, source, [cancelled, job] {
+                return job->finished.load() || cancelled();
+            });
         if (SUCCEEDED(status) && cancelled())
             status = Cancelled;
         if (SUCCEEDED(status)) {
@@ -258,13 +260,21 @@ HRESULT RemoteSession::RelayPaste(PasteJob& job, Source& source, const std::func
         response.bytes.resize(request.length);
         DWORD count = 0;
         const HRESULT status = source.ReadAt(request.file, request.offset, response.bytes.data(), request.length, count);
+        if (cancelled())
+            return Cancelled;
+        if (job.finished.load()) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            return job.status;
+        }
         if (FAILED(status) || count != request.length) {
             response.command = Wire::Command::PasteError;
             response.error = FAILED(status) ? status : STG_E_READFAULT;
             response.bytes.clear();
         }
-        if (!Transmit(response))
-            return Disconnected;
+        if (!Transmit(response)) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            return job.finished ? job.status : Disconnected;
+        }
         if (supplied && response.command == Wire::Command::PasteData)
             supplied(count);
     }
@@ -286,12 +296,15 @@ void RemoteSession::EndPaste(PasteJob& job, bool notifyPeer)
     }
 }
 
-HRESULT RemoteSession::Open(uint64_t offer, std::shared_ptr<Source>& source)
+HRESULT RemoteSession::Open(uint64_t offer, std::shared_ptr<Source>& source, const std::function<bool()>& cancelled)
 {
     source.reset();
     std::shared_ptr<Task> task;
     try {
+        if (cancelled && cancelled())
+            return Cancelled;
         task = std::make_shared<Task>();
+        task->cancelled = cancelled;
         Wire::Packet packet;
         packet.command = Wire::Command::Begin;
         packet.offer = offer;
@@ -340,8 +353,24 @@ HRESULT RemoteSession::Open(uint64_t offer, std::shared_ptr<Source>& source)
 HRESULT RemoteSession::Wait(Task& task)
 {
     std::unique_lock<std::mutex> lock(mutex_);
-    if (!ready_.wait_for(lock, std::chrono::seconds(20), [&task] { return task.status != E_PENDING; }))
-        return Timeout;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    const auto hasResponse = [&task] { return task.status != E_PENDING; };
+    if (!task.cancelled) {
+        if (!ready_.wait_until(lock, deadline, hasResponse))
+            return Timeout;
+        return task.status;
+    }
+    while (!hasResponse()) {
+        lock.unlock();
+        const bool stop = task.cancelled();
+        lock.lock();
+        if (stop)
+            return Cancelled;
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline)
+            return hasResponse() ? task.status : Timeout;
+        ready_.wait_until(lock, (std::min)(deadline, now + std::chrono::milliseconds(100)), hasResponse);
+    }
     return task.status;
 }
 
@@ -416,8 +445,10 @@ void RemoteSession::Disconnect()
             entry.second->status = Disconnected;
         tasks_.clear();
         for (auto& entry : pastes_) {
-            entry.second->status = Disconnected;
-            entry.second->finished = true;
+            if (!entry.second->finished) {
+                entry.second->status = Disconnected;
+                entry.second->finished = true;
+            }
         }
         pastes_.clear();
         ready_.notify_all();

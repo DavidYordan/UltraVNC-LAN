@@ -20,7 +20,8 @@ public:
     bool Refresh();
     std::vector<Wire::Packet> Offers() const;
     // Call from a worker, away from the window and transport receive threads.
-    HRESULT Open(uint64_t offer, std::shared_ptr<Source>& source);
+    HRESULT Open(uint64_t offer, std::shared_ptr<Source>& source,
+        const std::function<bool()>& cancelled = {});
     HRESULT Bind(uint64_t task, std::vector<Descriptor> files, std::shared_ptr<Source>& source);
     void EnablePaste(bool enabled);
     bool CanPaste() const;
@@ -38,12 +39,13 @@ private:
         HRESULT status = E_PENDING;
         std::vector<Descriptor> files;
         std::vector<BYTE> chunk;
+        std::function<bool()> cancelled;
     };
     struct PasteJob {
         uint64_t id = 0;
         bool prepared = false;
         bool running = false;
-        bool finished = false;
+        std::atomic<bool> finished{false};
         HRESULT status = E_PENDING;
         uint32_t lastRequest = 0;
         Wire::Packet read;
