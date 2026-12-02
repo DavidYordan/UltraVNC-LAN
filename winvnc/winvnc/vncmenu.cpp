@@ -167,7 +167,6 @@ vncMenu::vncMenu(vncServer* server)
 	ports_set = false;
 	CoInitialize(0);
 	IsIconSet = false;
-	IconFaultCounter = 0;
 
 	ChangeWindowMessageFilter(postHelper::MENU_AUTO_RECONNECT_MSG, MSGFLT_ADD);
 	ChangeWindowMessageFilter(postHelper::MENU_STOP_RECONNECT_MSG, MSGFLT_ADD);
@@ -339,7 +338,7 @@ vncMenu::~vncMenu()
 }
 
 BOOL
-vncMenu::AddTrayIcon()
+vncMenu::AddTrayIcon(bool showPropertiesOnFailure)
 {
 	if (IsIconSet == true)
 		return true;
@@ -348,7 +347,8 @@ vncMenu::AddTrayIcon()
 	m_nid.hWnd = m_hwnd;
 	m_nid.cbSize = sizeof(m_nid);
 	m_nid.uID = IDI_WINVNC;			// never changes after construction
-	m_nid.hIcon = settings->getDisableTrayIcon() ? NULL : m_winvnc_icon;
+	m_nid.hIcon = settings->getDisableTrayIcon() ? NULL :
+		(m_server->AuthClientCount() && m_flash_icon ? m_flash_icon : m_winvnc_icon);
 
 	m_nid.uFlags = settings->getDisableTrayIcon()
 		? NIF_MESSAGE | NIF_STATE | NIF_TIP | NIF_SHOWTIP
@@ -368,34 +368,17 @@ vncMenu::AddTrayIcon()
 		m_nid.uVersion = NOTIFYICON_VERSION_4;
 		Shell_NotifyIconW(NIM_SETVERSION, &m_nid);
 		IsIconSet = true;
-		IconFaultCounter = 0;
 		if (!settings->getDisableTrayIcon())
 			addMenus();
 		return true;
 	}
-	if (!settings->RunningFromExternalService()) {
-		// The Tray icon couldn't be created, so use the Properties dialog
-		// as the main program window
-		// sf@2007 - Do not display Properties pages when running in Application0 mode
-		if (!settings->RunningFromExternalService()) {
-			if (processHelper::GetExplorerLogonPid() == 0) {
-				// No explorer shell available (for example WinPE). Keep server running headless.
-				vnclog.Print(LL_INTINFO, VNCLOG("Tray icon unavailable and no shell detected; running headless\n"));
-			}
-			else {
-				m_properties.ShowDialog();
-				// On normal desktop sessions, keep existing behavior: close when dialog closes.
-				fShutdownOrdered = TRUE;
-				PostQuitMessage(0);
-			}
-		}
+	if (showPropertiesOnFailure && !settings->RunningFromExternalService() &&
+		processHelper::GetExplorerLogonPid() != 0) {
+		m_properties.ShowDialog();
+		fShutdownOrdered = TRUE;
+		PostQuitMessage(0);
 	}
-	else {
-		IsIconSet = false;
-		IconFaultCounter++;
-		m_server->TriggerUpdate();
-		vnclog.Print(LL_INTINFO, VNCLOG("Failed IsIconSet \n"));
-	}
+	vnclog.Print(LL_INTINFO, VNCLOG("Tray icon unavailable\n"));
 	return false;
 }
 
@@ -435,7 +418,6 @@ void vncMenu::addMenus()
 BOOL vncMenu::DeleteNotificationIcon()
 {
 	IsIconSet = false;
-	IconFaultCounter = 0;
 	return Shell_NotifyIconW(NIM_DELETE, &m_nid);
 }
 
@@ -681,14 +663,11 @@ LRESULT CALLBACK vncMenu::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lP
 	//	Beep(100,10);
 	//	vnclog.Print(LL_INTINFO, VNCLOG("iMsg 0x%x \n"),iMsg);
 
-	if (iMsg == WM_TASKBARCREATED && settings->RunningFromExternalService()) {
-		Sleep(1000);
-		vnclog.Print(LL_INTINFO, VNCLOG("WM_TASKBARCREATED \n"));
-		// User has changed!
-		strcpy_s(_this->m_username, newuser);
-		// Order impersonation thread killing
-		KillTimer(hwnd, 1);
-		PostQuitMessage(0);
+	if (_this && WM_TASKBARCREATED && iMsg == WM_TASKBARCREATED) {
+		_this->IsIconSet = false;
+		_this->balloonset = false;
+		_this->AddTrayIcon(false);
+		return 0;
 	}
 
 	switch (iMsg) {
@@ -701,6 +680,8 @@ LRESULT CALLBACK vncMenu::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lP
 				PostMessage(hwnd, postHelper::MENU_ADD_CLIENT_MSG, 1111, 1111);
 			}
 			_this->updateUser(hwnd);
+			if (!_this->IsIconSet)
+				_this->AddTrayIcon(false);
 			if (_this->authClientCount != _this->m_server->AuthClientCount()) {
 				_this->FlashTrayIcon(_this->m_server->AuthClientCount() != 0);
 				_this->authClientCount = _this->m_server->AuthClientCount();
@@ -1885,7 +1866,7 @@ void vncMenu::updateUser(HWND hwnd)
 		strcpy_s(newuser, "");
 		if (processHelper::CurrentUser((char*)&newuser, sizeof(newuser))) {
 			// Check whether the user name has changed!
-			if (_stricmp(newuser, m_username) != 0 || (IconFaultCounter > 2)) {
+			if (_stricmp(newuser, m_username) != 0) {
 				Sleep(1000);
 				vnclog.Print(LL_INTINFO, VNCLOG("user name has changed\n"));
 				// User has changed!
@@ -1895,7 +1876,6 @@ void vncMenu::updateUser(HWND hwnd)
 				return;
 			}
 		}
-		AddTrayIcon();
 		PostMessage(hwnd, WM_USERCHANGED, 0, 0);
 		FlashTrayIcon(m_server->AuthClientCount() != 0);
 	}

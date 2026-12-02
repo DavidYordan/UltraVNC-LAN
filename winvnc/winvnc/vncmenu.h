@@ -45,7 +45,7 @@ public:
 
 protected:
 	// Tray icon handling
-	BOOL AddTrayIcon();
+	BOOL AddTrayIcon(bool showPropertiesOnFailure = true);
 	void DelTrayIcon();
 	void FlashTrayIcon(BOOL flash);
 	void SendTrayMsg(DWORD msg, bool balloon, BOOL flash);
@@ -98,7 +98,6 @@ protected:
 	BOOL ports_set;
 
 	bool IsIconSet;
-	int IconFaultCounter;
 	bool balloonset = false;
 	wchar_t m_tooltip[128]{};
 	int authClientCount = -1;
