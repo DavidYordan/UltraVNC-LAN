@@ -1535,7 +1535,7 @@ BEGIN
     IDS_L99                 "Port:"
     IDS_FILE_PASTE          "Paste files"
     IDS_FILE_PASTE_UNAVAILABLE "File paste is unavailable for this connection."
-    IDS_FILE_PASTE_EMPTY    "Use UltraVNC-LAN - Share copy on the files or folders first."
+    IDS_FILE_PASTE_EMPTY    "Use UltraVNC-LAN - Share copy or Share cut on the files or folders first."
     IDS_FILE_PASTE_CONFIRM  "Copy %ls from %ls to %ls?"
     IDS_FILE_PASTE_CUT      "This selection was cut. The source files will be kept."
     IDS_FILE_PASTE_ACTIVE   "%ls bytes supplied to the target. Cancel this paste?"
@@ -1543,6 +1543,10 @@ BEGIN
     IDS_FILE_PASTE_CHANGED  "The target folder or focus changed. Start the paste again."
     IDS_FILE_PASTE_CLIPBOARD "The target clipboard contains a cut selection or a format that cannot be preserved."
     IDS_FILE_PASTE_FAILED   "File paste failed (%08lX)."
+    IDS_FILE_MOVE_LABEL    "Move"
+    IDS_FILE_MOVE_CONFIRM  "Move %ls from %ls to %ls?\n\nAfter the destination is saved, the source files will go to the Recycle Bin."
+    IDS_FILE_MOVE_IN_PROGRESS "The destination has been saved. The source is being moved to the Recycle Bin."
+    IDS_FILE_MOVE_INCOMPLETE "The destination was saved. The source move could not be confirmed. Check the source folder and its Recycle Bin before trying again."
     IDS_VIEWER_TRAY         "UltraVNC-LAN Viewer"
 END
 

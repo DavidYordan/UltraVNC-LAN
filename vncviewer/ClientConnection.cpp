@@ -4845,6 +4845,7 @@ void ClientConnection::SetFormatAndEncodings()
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardFilesV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardPasteV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardDestinationV1);
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardMoveV1);
 		if (!m_Is_Listening && m_connectionType == DIRECT_TCP)
 			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardChannelV1);
 	}
@@ -7494,6 +7495,11 @@ void ClientConnection::ReadServerState(ULONG_PTR inputGeneration)
 	case rfbClipboardPasteState:
 		if (const auto fileClipboard = FileClipboardSession())
 			fileClipboard->EnablePaste(value == rfbServerState_Enabled);
+		break;
+
+	case rfbClipboardMoveState:
+		if (const auto fileClipboard = FileClipboardSession())
+			fileClipboard->EnableMove(value == rfbServerState_Enabled);
 		break;
 
     default:

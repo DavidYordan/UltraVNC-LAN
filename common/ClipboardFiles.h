@@ -63,6 +63,7 @@ public:
     // A read returns at most MaxReadBytes and never advances a shared cursor.
     virtual HRESULT ReadAt(size_t index, uint64_t offset, void* buffer, DWORD size, DWORD& count) = 0;
     virtual void Cancel() = 0;
+    virtual HRESULT FinishMove() { return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED); }
 };
 
 struct PasteOperation {
@@ -75,7 +76,7 @@ struct PasteOperation {
 // S_FALSE means there is no file selection on the clipboard.
 HRESULT ReadClipboardPaths(HWND window, ClipboardPaths& selection);
 HRESULT CaptureCandidate(const ClipboardPaths& selection, Candidate& candidate);
-HRESULT OpenSource(const Candidate& candidate, std::shared_ptr<Source>& source);
+HRESULT OpenSource(const Candidate& candidate, std::shared_ptr<Source>& source, bool move = false);
 HRESULT CaptureSharedDestination(std::wstring path, SharedDestination& destination);
 HRESULT CopyToDirectory(const std::wstring& destination, Source& source, const std::function<bool()>& cancelled);
 HRESULT CopyToDirectory(const SharedDestination& destination, Source& source, const std::function<bool()>& cancelled);

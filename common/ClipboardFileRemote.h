@@ -11,6 +11,9 @@
 
 namespace ClipboardFiles {
 
+// The target committed, but removing the source could not be confirmed.
+constexpr HRESULT MoveIncomplete = MAKE_HRESULT(SEVERITY_ERROR, FACILITY_ITF, 0x271);
+
 class RemoteSession : public std::enable_shared_from_this<RemoteSession> {
 public:
     using Send = std::function<bool(const Wire::Packet&)>;
@@ -26,13 +29,16 @@ public:
     std::vector<ReceivedOffer> ReceivedOffers() const;
     // Call from a worker, away from the window and transport receive threads.
     HRESULT Open(uint64_t offer, std::shared_ptr<Source>& source,
-        const std::function<bool()>& cancelled = {});
+        const std::function<bool()>& cancelled = {}, bool move = false);
     HRESULT Bind(uint64_t task, std::vector<Descriptor> files, std::shared_ptr<Source>& source);
     void EnablePaste(bool enabled);
     bool CanPaste() const;
+    void EnableMove(bool enabled);
+    bool CanMove() const;
     // Runs on a worker. There is only one outstanding read per paste.
     HRESULT PasteFrom(const std::shared_ptr<RemoteSession>& source, uint64_t offer,
-        const std::function<bool()>& cancelled, const std::function<void(DWORD)>& supplied = {}, uint64_t destination = 0);
+        const std::function<bool()>& cancelled, const std::function<void(DWORD)>& supplied = {},
+        uint64_t destination = 0, bool move = false, const std::function<bool()>& beginMove = {});
     void Disconnect();
 
 private:
@@ -40,6 +46,8 @@ private:
     struct Task {
         std::mutex readMutex;
         uint64_t id = 0;
+        uint64_t moveOffer = 0;
+        bool finishingMove = false;
         uint32_t request = 0;
         HRESULT status = E_PENDING;
         std::vector<Descriptor> files;
@@ -58,9 +66,10 @@ private:
 
     explicit RemoteSession(Send send) : send_(std::move(send)) {}
     bool Transmit(const Wire::Packet& packet);
-    HRESULT Wait(Task& task);
+    HRESULT Wait(Task& task, int seconds = 20);
     HRESULT Read(Task& task, size_t index, uint64_t offset, void* buffer, DWORD length, DWORD& count);
     void Cancel(Task& task);
+    HRESULT FinishMove(Task& task);
     HRESULT RelayPaste(PasteJob& job, Source& source, const std::function<bool()>& cancelled,
         const std::function<void(DWORD)>& supplied);
     void EndPaste(PasteJob& job, bool notifyPeer);
@@ -75,6 +84,7 @@ private:
     uint64_t lastPaste_ = 0;
     bool connected_ = true;
     bool pasteEnabled_ = false;
+    bool moveEnabled_ = false;
     Send send_; // serialized so Disconnect can retire the transport callback
 };
 

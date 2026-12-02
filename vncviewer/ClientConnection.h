@@ -573,7 +573,8 @@ private:
 	std::shared_ptr<ClipboardPasteIntent> m_clipboardPasteIntent;
 	bool m_clipboardPickerOpen = false;
 	struct ClipboardPasteUi {
-		std::atomic<bool> cancelled{false};
+		enum class Phase { Copying, Cancelled, Moving };
+		std::atomic<Phase> phase{Phase::Copying};
 		std::atomic<bool> finished{false};
 		std::atomic<HRESULT> result{E_PENDING};
 		std::atomic<uint64_t> supplied{0};

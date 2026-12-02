@@ -181,14 +181,18 @@ struct VNCviewerApp::LocalShares {
 			if (ReadSharedSelections(seen, selections) == S_OK) {
 				for (auto& selection : selections) {
 					Wire::Packet offer;
-					if (source.Offer(std::move(selection), offer) == S_OK)
+					if (source.Offer(std::move(selection), offer, true) == S_OK)
 						remote->Receive(std::move(offer));
 				}
 			}
 			return true;
 		}
 		case Wire::Command::Begin:
-			remote->Receive(source.Begin(request.offer, request.task));
+		case Wire::Command::BeginMove:
+			remote->Receive(source.Begin(request.offer, request.task, request.command == Wire::Command::BeginMove));
+			return true;
+		case Wire::Command::FinishMove:
+			remote->Receive(source.FinishMove(request.task));
 			return true;
 		case Wire::Command::Read:
 			remote->Receive(source.Read(request));
@@ -214,6 +218,7 @@ std::shared_ptr<ClipboardFiles::RemoteSession> VNCviewerApp::LocalFileShares()
 			const auto local = weak.lock();
 			return local && local->Receive(request);
 		});
+		local->remote->EnableMove(true);
 		m_localShares = std::move(local);
 	}
 	return m_localShares->remote->Refresh() ? m_localShares->remote : nullptr;

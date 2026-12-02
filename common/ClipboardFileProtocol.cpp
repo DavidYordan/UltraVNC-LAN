@@ -107,20 +107,23 @@ bool CheckLength(Command command, size_t length)
     switch (command) {
     case Command::Refresh: return length == 0;
     case Command::Offer: return length >= 13 && length <= MaxBodyBytes;
-    case Command::Begin: return length == 16;
+    case Command::Begin:
+    case Command::BeginMove: return length == 16;
     case Command::Manifest: return length >= 12 && length <= MaxBodyBytes;
     case Command::PasteStart: return length >= 12 && length <= MaxBodyBytes;
     case Command::Read: return length == 28;
     case Command::PasteRead: return length == 28;
     case Command::Data: return length >= 12 && length <= 12 + ChunkBytes;
     case Command::PasteData: return length >= 12 && length <= 12 + ChunkBytes;
-    case Command::Cancel: return length == 8;
+    case Command::Cancel:
+    case Command::FinishMove: return length == 8;
     case Command::Failed: return length == 16;
     case Command::PasteError: return length == 16;
     case Command::PastePrepare:
     case Command::PasteReady:
     case Command::PasteCancel: return length == 8;
-    case Command::PasteEnd: return length == 12;
+    case Command::PasteEnd:
+    case Command::MoveEnd: return length == 12;
     case Command::ChannelOffer: return length == ChannelTicketBytes;
     case Command::PasteIntent: return length >= 14 && length <= 8 + 2 * MaxTargetPathUnits && length % 2 == 0;
     case Command::PastePrepareTo: return length == 16;
@@ -168,6 +171,7 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
         break;
     }
     case Command::Begin:
+    case Command::BeginMove:
         packet.offer = input.Number(8);
         packet.task = input.Number(8);
         if (!packet.offer || !packet.task)
@@ -198,6 +202,7 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
             return false;
         break;
     case Command::Cancel:
+    case Command::FinishMove:
     case Command::PastePrepare:
     case Command::PasteReady:
     case Command::PasteCancel:
@@ -214,6 +219,7 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
             return false;
         break;
     case Command::PasteEnd:
+    case Command::MoveEnd:
         packet.task = input.Number(8);
         packet.error = static_cast<HRESULT>(input.Number(4));
         if (!packet.task || (packet.error != S_OK && !FAILED(packet.error)))
@@ -254,6 +260,7 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
         output.Files(packet.files);
         return true;
     case Command::Begin:
+    case Command::BeginMove:
         if (!packet.offer || !packet.task)
             return false;
         output.Number(packet.offer, 8);
@@ -286,6 +293,7 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
         frame.insert(frame.end(), packet.bytes.begin(), packet.bytes.end());
         return true;
     case Command::Cancel:
+    case Command::FinishMove:
     case Command::PastePrepare:
     case Command::PasteReady:
     case Command::PasteCancel:
@@ -302,6 +310,7 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
         output.Number(static_cast<uint32_t>(packet.error), 4);
         return true;
     case Command::PasteEnd:
+    case Command::MoveEnd:
         if (!packet.task || (packet.error != S_OK && !FAILED(packet.error)))
             return false;
         output.Number(packet.task, 8);
@@ -332,8 +341,8 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
 
 bool IsSourceRequest(Command command)
 {
-    return command == Command::Refresh || command == Command::Begin ||
-        command == Command::Read || command == Command::Cancel;
+    return command == Command::Refresh || command == Command::Begin || command == Command::BeginMove ||
+        command == Command::Read || command == Command::Cancel || command == Command::FinishMove;
 }
 
 bool IsTargetRequest(Command command)

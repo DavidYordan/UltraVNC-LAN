@@ -694,6 +694,10 @@
 #define IDS_FILE_PASTE_CLIPBOARD         50421
 #define IDS_FILE_PASTE_FAILED            50422
 #define IDS_VIEWER_TRAY                  50423
+#define IDS_FILE_MOVE_LABEL              50424
+#define IDS_FILE_MOVE_CONFIRM            50425
+#define IDS_FILE_MOVE_IN_PROGRESS        50426
+#define IDS_FILE_MOVE_INCOMPLETE         50427
 #define ID_FILE_PASTE                    50992
 
 // Next default values for new objects

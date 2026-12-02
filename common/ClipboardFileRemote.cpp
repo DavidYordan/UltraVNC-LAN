@@ -27,6 +27,7 @@ public:
         return owner_->Read(*task_, index, offset, buffer, length, count);
     }
     void Cancel() override { owner_->Cancel(*task_); }
+    HRESULT FinishMove() override { return owner_->FinishMove(*task_); }
 
 private:
     std::shared_ptr<RemoteSession> owner_;
@@ -78,15 +79,23 @@ void RemoteSession::Receive(Wire::Packet packet)
     if (found == tasks_.end() || found->second->status != E_PENDING)
         return;
     auto& task = *found->second;
-    if (packet.command == Wire::Command::Manifest && task.request == 0) {
+    if (task.finishingMove && packet.command == Wire::Command::MoveEnd) {
+        task.status = packet.error == E_PENDING ? E_FAIL : packet.error;
+        if (task.status == S_OK) {
+            offers_.erase(std::remove_if(offers_.begin(), offers_.end(), [&task](const ReceivedOffer& offer) {
+                return offer.packet.offer == task.moveOffer;
+            }), offers_.end());
+        }
+    }
+    else if (!task.finishingMove && packet.command == Wire::Command::Manifest && task.request == 0) {
         task.files = std::move(packet.files);
         task.status = S_OK;
     }
-    else if (packet.command == Wire::Command::Data && task.request != 0 && task.request == packet.request) {
+    else if (!task.finishingMove && packet.command == Wire::Command::Data && task.request != 0 && task.request == packet.request) {
         task.chunk = std::move(packet.bytes);
         task.status = S_OK;
     }
-    else if (packet.command == Wire::Command::Failed && task.request == packet.request) {
+    else if (!task.finishingMove && packet.command == Wire::Command::Failed && task.request == packet.request) {
         task.status = packet.error == E_PENDING ? E_FAIL : packet.error;
     }
     ready_.notify_all();
@@ -141,6 +150,18 @@ bool RemoteSession::CanPaste() const
     return connected_ && pasteEnabled_;
 }
 
+void RemoteSession::EnableMove(bool enabled)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    moveEnabled_ = enabled;
+}
+
+bool RemoteSession::CanMove() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return connected_ && moveEnabled_;
+}
+
 HRESULT RemoteSession::Bind(uint64_t id, std::vector<Descriptor> files, std::shared_ptr<Source>& source)
 {
     source.reset();
@@ -170,10 +191,13 @@ HRESULT RemoteSession::Bind(uint64_t id, std::vector<Descriptor> files, std::sha
 }
 
 HRESULT RemoteSession::PasteFrom(const std::shared_ptr<RemoteSession>& from, uint64_t offer,
-    const std::function<bool()>& cancelled, const std::function<void(DWORD)>& supplied, uint64_t destination)
+    const std::function<bool()>& cancelled, const std::function<void(DWORD)>& supplied,
+    uint64_t destination, bool move, const std::function<bool()>& beginMove)
 {
     if (!from || from.get() == this || !offer)
         return E_INVALIDARG;
+    if (move && (!destination || !from->CanMove()))
+        return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     std::shared_ptr<PasteJob> job;
     try {
         job = std::make_shared<PasteJob>();
@@ -216,7 +240,7 @@ HRESULT RemoteSession::PasteFrom(const std::shared_ptr<RemoteSession>& from, uin
         if (SUCCEEDED(status))
             status = from->Open(offer, source, [cancelled, job] {
                 return job->finished.load() || cancelled();
-            });
+            }, move);
         if (SUCCEEDED(status) && cancelled())
             status = Cancelled;
         if (SUCCEEDED(status)) {
@@ -235,6 +259,11 @@ HRESULT RemoteSession::PasteFrom(const std::shared_ptr<RemoteSession>& from, uin
                 status = Transmit(start) ? RelayPaste(*job, *source, cancelled, supplied) : Disconnected;
         }
         EndPaste(*job, FAILED(status));
+        if (move && status == S_OK) {
+            const bool authorized = beginMove ? beginMove() : !cancelled();
+            if (!authorized || source->FinishMove() != S_OK)
+                return MoveIncomplete;
+        }
         return status;
     }
     catch (const std::bad_alloc&) {
@@ -308,7 +337,7 @@ void RemoteSession::EndPaste(PasteJob& job, bool notifyPeer)
     }
 }
 
-HRESULT RemoteSession::Open(uint64_t offer, std::shared_ptr<Source>& source, const std::function<bool()>& cancelled)
+HRESULT RemoteSession::Open(uint64_t offer, std::shared_ptr<Source>& source, const std::function<bool()>& cancelled, bool move)
 {
     source.reset();
     std::shared_ptr<Task> task;
@@ -318,7 +347,7 @@ HRESULT RemoteSession::Open(uint64_t offer, std::shared_ptr<Source>& source, con
         task = std::make_shared<Task>();
         task->cancelled = cancelled;
         Wire::Packet packet;
-        packet.command = Wire::Command::Begin;
+        packet.command = move ? Wire::Command::BeginMove : Wire::Command::Begin;
         packet.offer = offer;
         bool sent = false;
         {
@@ -332,12 +361,16 @@ HRESULT RemoteSession::Open(uint64_t offer, std::shared_ptr<Source>& source, con
                     return HRESULT_FROM_WIN32(ERROR_BUSY);
                 if (lastTask_ == UINT64_MAX)
                     return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
-                if (std::none_of(offers_.begin(), offers_.end(), [offer](const ReceivedOffer& current) {
+                const auto found = std::find_if(offers_.begin(), offers_.end(), [offer](const ReceivedOffer& current) {
                     return current.packet.offer == offer;
-                }))
+                });
+                if (found == offers_.end())
                     return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+                if (move && (!moveEnabled_ || !found->packet.cut))
+                    return E_ACCESSDENIED;
                 packet.task = ++lastTask_;
                 task->id = packet.task;
+                task->moveOffer = move ? offer : 0;
                 tasks_.emplace(task->id, task);
             }
             sent = send_ && send_(packet);
@@ -362,10 +395,10 @@ HRESULT RemoteSession::Open(uint64_t offer, std::shared_ptr<Source>& source, con
     }
 }
 
-HRESULT RemoteSession::Wait(Task& task)
+HRESULT RemoteSession::Wait(Task& task, int seconds)
 {
     std::unique_lock<std::mutex> lock(mutex_);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
     const auto hasResponse = [&task] { return task.status != E_PENDING; };
     if (!task.cancelled) {
         if (!ready_.wait_until(lock, deadline, hasResponse))
@@ -409,6 +442,8 @@ HRESULT RemoteSession::Read(Task& task, size_t index, uint64_t offset, void* buf
             return Disconnected;
         if (!tasks_.count(task.id))
             return Cancelled;
+        if (task.finishingMove)
+            return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
         if (!requested)
             return S_OK;
         if (task.request == UINT32_MAX)
@@ -430,6 +465,26 @@ HRESULT RemoteSession::Read(Task& task, size_t index, uint64_t offset, void* buf
     task.chunk.clear();
     count = requested;
     return S_OK;
+}
+
+HRESULT RemoteSession::FinishMove(Task& task)
+{
+    std::lock_guard<std::mutex> read(task.readMutex);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!connected_)
+            return Disconnected;
+        if (!moveEnabled_ || !task.moveOffer || task.finishingMove || !tasks_.count(task.id) || task.status != S_OK)
+            return E_ACCESSDENIED;
+        task.finishingMove = true;
+        task.status = E_PENDING;
+        // Once authorized, the source may already be moving. Wait for its acknowledgment.
+        task.cancelled = {};
+    }
+    Wire::Packet packet;
+    packet.command = Wire::Command::FinishMove;
+    packet.task = task.id;
+    return Transmit(packet) ? Wait(task, 60) : Disconnected;
 }
 
 void RemoteSession::Cancel(Task& task)

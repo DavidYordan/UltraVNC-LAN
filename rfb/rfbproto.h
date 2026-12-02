@@ -519,6 +519,7 @@ typedef struct {
 #define rfbEncodingClipboardPasteV1           0xFFFF800A
 #define rfbEncodingClipboardChannelV1         0xFFFF800B
 #define rfbEncodingClipboardDestinationV1     0xFFFF800C
+#define rfbEncodingClipboardMoveV1            0xFFFF800D
 #define rfbEncodingQemuExtendedKeyEvent       0xFFFFFEFE /* -258 */
 
 // Same encoder number as in tight 
@@ -1316,6 +1317,7 @@ typedef struct {
 #define rfbHighResolutionWheelState  5
 #define rfbClipboardFilesState        6
 #define rfbClipboardPasteState        7
+#define rfbClipboardMoveState         8
 
 typedef struct {
     CARD8   type;          /* always rfbServerState */

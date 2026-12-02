@@ -444,6 +444,51 @@ void TestRemoteFile(const ScratchDirectory& scratch)
     CHECK_FILE(independent->ReadAt(0, LargeOffset, bytes.data(), 1, amount) == HRESULT_FROM_WIN32(ERROR_CONNECTION_ABORTED));
 }
 
+void TestMoveAuthorization(const ScratchDirectory& scratch)
+{
+    const auto folder = scratch.Path(L"move-check");
+    CHECK_FILE(CreateDirectoryW(folder.c_str(), nullptr));
+    const auto path = folder + L"\\selection.bin";
+    MakeFile(path);
+    Candidate candidate;
+    CHECK_FILE(CaptureCandidate(ClipboardPaths{{folder}, true, 0}, candidate) == S_OK);
+
+    SourceSession source;
+    Wire::Packet offer;
+    CHECK_FILE(source.Offer(candidate, offer) == S_OK);
+    CHECK_FILE(source.Begin(offer.offer, 1, true).error == E_ACCESSDENIED);
+    CHECK_FILE(source.Begin(offer.offer, 1).command == Wire::Command::Manifest);
+    CHECK_FILE(source.FinishMove(1).error == E_ACCESSDENIED);
+    source.Cancel(1);
+
+    CHECK_FILE(source.Offer(candidate, offer, true) == S_OK);
+    CHECK_FILE(source.Begin(offer.offer, 2, true).command == Wire::Command::Manifest);
+    CHECK_FILE(source.FinishMove(2).error == E_ACCESSDENIED);
+    Wire::Packet read;
+    read.command = Wire::Command::Read;
+    read.task = 2;
+    read.request = 1;
+    read.file = 1;
+    read.offset = 1;
+    read.length = 2;
+    CHECK_FILE(source.Read(read).error == E_INVALIDARG);
+    read.offset = 0;
+    read.length = static_cast<DWORD>(Contents.size());
+    CHECK_FILE(source.Read(read).bytes == std::vector<BYTE>(Contents.begin(), Contents.end()));
+    source.Cancel(2);
+    CHECK_FILE(source.FinishMove(2).error == E_ACCESSDENIED);
+    CHECK_FILE(std::filesystem::exists(path));
+
+    CHECK_FILE(source.Begin(offer.offer, 3, true).command == Wire::Command::Manifest);
+    read.task = 3;
+    CHECK_FILE(source.Read(read).command == Wire::Command::Data);
+    const auto added = folder + L"\\added-after-start.bin";
+    MakeFile(added);
+    const auto moved = RoundTrip(source.FinishMove(3));
+    CHECK_FILE(moved.command == Wire::Command::MoveEnd && FAILED(moved.error));
+    CHECK_FILE(std::filesystem::exists(path) && std::filesystem::exists(added));
+}
+
 void TestPasteRelay(const ScratchDirectory& scratch)
 {
     const auto path = scratch.Path(L"pasted-source.bin");
@@ -533,6 +578,85 @@ void TestPasteRelay(const ScratchDirectory& scratch)
     closeAfterCompletion = true;
     CHECK_FILE(target->PasteFrom(source, offer.offer, cancelled) == S_OK);
     CHECK_FILE(!target->CanPaste());
+}
+
+void TestMoveAfterPaste()
+{
+    bool targetCommitted = false;
+    HRESULT targetResult = E_FAIL;
+    HRESULT moveResult = E_ACCESSDENIED;
+    unsigned opened = 0;
+    unsigned commits = 0;
+    std::shared_ptr<RemoteSession> source;
+    std::shared_ptr<RemoteSession> target;
+    source = RemoteSession::Attach([&](const Wire::Packet& input) {
+        const auto packet = RoundTrip(input);
+        Wire::Packet reply;
+        reply.task = packet.task;
+        switch (packet.command) {
+        case Wire::Command::BeginMove:
+            ++opened;
+            reply.command = Wire::Command::Manifest;
+            reply.files.push_back({L"empty.txt", 0, {}, false});
+            break;
+        case Wire::Command::FinishMove:
+            CHECK_FILE(targetCommitted);
+            ++commits;
+            reply.command = Wire::Command::MoveEnd;
+            reply.error = moveResult;
+            break;
+        case Wire::Command::Cancel:
+            return true;
+        default:
+            return false;
+        }
+        source->Receive(RoundTrip(reply));
+        return true;
+    });
+    target = RemoteSession::Attach([&](const Wire::Packet& input) {
+        const auto packet = RoundTrip(input);
+        Wire::Packet reply;
+        reply.task = packet.task;
+        if (packet.command == Wire::Command::PastePrepareTo) {
+            CHECK_FILE(packet.destination == 9);
+            targetCommitted = false;
+            reply.command = Wire::Command::PasteReady;
+        }
+        else if (packet.command == Wire::Command::PasteStart) {
+            targetCommitted = targetResult == S_OK;
+            reply.command = Wire::Command::PasteEnd;
+            reply.error = targetResult;
+        }
+        else
+            return packet.command == Wire::Command::PasteCancel;
+        target->Receive(RoundTrip(reply));
+        return true;
+    });
+    Wire::Packet offer;
+    offer.command = Wire::Command::Offer;
+    offer.offer = 1;
+    offer.cut = true;
+    offer.files.push_back({L"empty.txt", 0, {}, false});
+    source->Receive(RoundTrip(offer));
+    target->EnablePaste(true);
+    const auto running = [] { return false; };
+    const auto authorize = [] { return true; };
+    const auto denied = [] { return false; };
+
+    CHECK_FILE(target->PasteFrom(source, offer.offer, running, {}, 9, true) == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
+    source->EnableMove(true);
+    CHECK_FILE(target->PasteFrom(source, offer.offer, running, {}, 0, true) == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
+    CHECK_FILE(opened == 0 && commits == 0);
+    CHECK_FILE(target->PasteFrom(source, offer.offer, running, {}, 9, true, authorize) == E_FAIL);
+    CHECK_FILE(opened == 1 && commits == 0);
+    targetResult = S_OK;
+    CHECK_FILE(target->PasteFrom(source, offer.offer, running, {}, 9, true, denied) == MoveIncomplete);
+    CHECK_FILE(opened == 2 && commits == 0);
+    CHECK_FILE(target->PasteFrom(source, offer.offer, running, {}, 9, true, authorize) == MoveIncomplete);
+    CHECK_FILE(opened == 3 && commits == 1 && !source->Offers().empty());
+    moveResult = S_OK;
+    CHECK_FILE(target->PasteFrom(source, offer.offer, running, {}, 9, true, authorize) == S_OK);
+    CHECK_FILE(opened == 4 && commits == 2 && source->Offers().empty());
 }
 
 void TestDirectFileCopy(const ScratchDirectory& scratch)
@@ -850,7 +974,9 @@ int TestClipboardFiles()
     TestDataObject(scratch);
     TestSourceSession(scratch);
     TestRemoteFile(scratch);
+    TestMoveAuthorization(scratch);
     TestPasteRelay(scratch);
+    TestMoveAfterPaste();
     TestDirectFileCopy(scratch);
     TestDataChannel();
     return checks;

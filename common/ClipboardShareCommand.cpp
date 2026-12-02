@@ -8,6 +8,7 @@ namespace {
 
 using namespace Microsoft::WRL;
 constexpr CLSID ShareCopyClass = {0x0f7ed1a4, 0x68e1, 0x4570, {0xa8, 0x88, 0x07, 0xb3, 0x86, 0x9d, 0x83, 0x1b}};
+constexpr CLSID ShareCutClass = {0x34f986f2, 0xe518, 0x4fe8, {0x88, 0x11, 0x12, 0x56, 0xcf, 0x45, 0xa3, 0x09}};
 
 void ReleaseLocalServer()
 {
@@ -15,10 +16,10 @@ void ReleaseLocalServer()
         PostQuitMessage(0);
 }
 
-class CopyCommand final : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IExecuteCommand, IObjectWithSelection> {
+class SelectionCommand final : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IExecuteCommand, IObjectWithSelection> {
 public:
-    CopyCommand() { CoAddRefServerProcess(); }
-    ~CopyCommand() { ReleaseLocalServer(); }
+    explicit SelectionCommand(bool cut) : cut_(cut) { CoAddRefServerProcess(); }
+    ~SelectionCommand() { ReleaseLocalServer(); }
 
     IFACEMETHODIMP SetSelection(IShellItemArray* items) override
     {
@@ -44,7 +45,7 @@ public:
     {
         HRESULT result;
         try {
-            result = Copy();
+            result = ShareSelection();
         }
         catch (const std::bad_alloc&) {
             result = E_OUTOFMEMORY;
@@ -60,7 +61,7 @@ public:
     }
 
 private:
-    HRESULT Copy()
+    HRESULT ShareSelection()
     {
         if (!items_)
             return E_INVALIDARG;
@@ -71,6 +72,7 @@ private:
         if (!count || count > MaxClipboardPaths)
             return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
         ClipboardPaths selection;
+        selection.cut = cut_;
         selection.paths.reserve(count);
         for (DWORD index = 0; index < count; ++index) {
             ComPtr<IShellItem> item;
@@ -90,17 +92,20 @@ private:
     }
 
     ComPtr<IShellItemArray> items_;
+    const bool cut_;
     bool noUI_ = false;
 };
 
 class Factory final : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IClassFactory> {
 public:
+    explicit Factory(bool cut) : cut_(cut) {}
+
     IFACEMETHODIMP CreateInstance(IUnknown* outer, REFIID iid, void** output) override
     {
         if (outer)
             return CLASS_E_NOAGGREGATION;
         activated = true;
-        const auto command = Make<CopyCommand>();
+        const auto command = Make<SelectionCommand>(cut_);
         if (!command)
             return E_OUTOFMEMORY;
         return command.CopyTo(iid, output);
@@ -118,6 +123,9 @@ public:
     }
 
     bool activated = false;
+
+private:
+    const bool cut_;
 };
 
 int RunLocalServer()
@@ -125,10 +133,16 @@ int RunLocalServer()
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
         return 1;
     struct OleScope { ~OleScope() { CoUninitialize(); } } ole;
-    const auto factory = Make<Factory>();
-    DWORD registration = 0;
-    if (!factory || FAILED(CoRegisterClassObject(ShareCopyClass, factory.Get(), CLSCTX_LOCAL_SERVER,
-        REGCLS_MULTIPLEUSE, &registration)))
+    const auto copy = Make<Factory>(false);
+    const auto cut = Make<Factory>(true);
+    struct Registration {
+        DWORD cookie = 0;
+        ~Registration() { if (cookie) CoRevokeClassObject(cookie); }
+    } copyRegistration, cutRegistration;
+    constexpr DWORD flags = REGCLS_MULTIPLEUSE | REGCLS_SUSPENDED;
+    if (!copy || !cut || FAILED(CoRegisterClassObject(ShareCopyClass, copy.Get(), CLSCTX_LOCAL_SERVER, flags,
+        &copyRegistration.cookie)) || FAILED(CoRegisterClassObject(ShareCutClass, cut.Get(), CLSCTX_LOCAL_SERVER, flags,
+        &cutRegistration.cookie)) || FAILED(CoResumeClassObjects()))
         return 1;
     const UINT_PTR timer = SetTimer(nullptr, 0, 15000, nullptr);
     MSG message{};
@@ -136,7 +150,7 @@ int RunLocalServer()
     while ((read = GetMessageW(&message, nullptr, 0, 0)) > 0) {
         if (message.message == WM_TIMER && message.wParam == timer) {
             KillTimer(nullptr, timer);
-            if (!factory->activated)
+            if (!copy->activated && !cut->activated)
                 break;
         }
         TranslateMessage(&message);
@@ -144,7 +158,6 @@ int RunLocalServer()
     }
     if (timer)
         KillTimer(nullptr, timer);
-    CoRevokeClassObject(registration);
     return read == -1 ? 1 : 0;
 }
 

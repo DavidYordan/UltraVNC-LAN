@@ -315,6 +315,11 @@ public:
 		shellPasteEnabled_.store(true);
 	}
 
+	void EnableMove()
+	{
+		moveEnabled_.store(true);
+	}
+
 	void OfferChannel()
 	{
 		if (channelInvitation_ || !ClipboardPermission())
@@ -660,7 +665,7 @@ private:
 				[this](const CandidateFile& file) { return Allowed(file.path); }))
 				continue;
 			Wire::Packet summary;
-			if (session_.Offer(std::move(selection), summary) == S_OK && publish && !Send(summary))
+			if (session_.Offer(std::move(selection), summary, true) == S_OK && publish && !Send(summary))
 				return false;
 		}
 		return true;
@@ -696,20 +701,24 @@ private:
 	bool Process(const ClipboardFiles::Wire::Packet& request)
 	{
 		namespace Wire = ClipboardFiles::Wire;
-		const bool allowed = CanRead(request.command != Wire::Command::Read);
+		const bool move = request.command == Wire::Command::BeginMove || request.command == Wire::Command::FinishMove;
+		const bool allowed = (!move || moveEnabled_.load()) && CanRead(request.command != Wire::Command::Read);
 		if (request.command == Wire::Command::Refresh)
 			return !allowed || Refresh();
 
 		Wire::Packet response;
 		if (!allowed) {
 			session_.Cancel(request.task);
-			response.command = Wire::Command::Failed;
+			response.command = request.command == Wire::Command::FinishMove ? Wire::Command::MoveEnd : Wire::Command::Failed;
 			response.task = request.task;
 			response.request = request.request;
 			response.error = E_ACCESSDENIED;
 		}
-		else if (request.command == Wire::Command::Begin) {
-			response = session_.Begin(request.offer, request.task);
+		else if (request.command == Wire::Command::Begin || request.command == Wire::Command::BeginMove) {
+			response = session_.Begin(request.offer, request.task, request.command == Wire::Command::BeginMove);
+		}
+		else if (request.command == Wire::Command::FinishMove) {
+			response = session_.FinishMove(request.task);
 		}
 		else {
 			response = session_.Read(request);
@@ -784,6 +793,7 @@ private:
 	bool userAvailable_ = false;
 	ULONGLONG nextDesktopCheck_ = 0;
 	std::atomic<bool> shellPasteEnabled_{false};
+	std::atomic<bool> moveEnabled_{false};
 	std::atomic<uint64_t> announcedPaste_{0};
 	std::thread worker_;
 	std::mutex pasteMutex_;
@@ -3702,6 +3712,7 @@ vncClientThread::run(void* arg)
 				bool filePasteRequested = false;
 				bool fileChannelRequested = false;
 				bool fileDestinationRequested = false;
+				bool fileMoveRequested = false;
 				bool serverStateRequested = false;
 #ifdef _Gii
 				BOOL gii_set = FALSE;
@@ -3777,6 +3788,10 @@ vncClientThread::run(void* arg)
 					}
 					if (Swap32IfLE(encoding) == rfbEncodingClipboardDestinationV1) {
 						fileDestinationRequested = true;
+						continue;
+					}
+					if (Swap32IfLE(encoding) == rfbEncodingClipboardMoveV1) {
+						fileMoveRequested = true;
 						continue;
 					}
 
@@ -3989,6 +4004,12 @@ vncClientThread::run(void* arg)
 					m_client->SendServerStateUpdate(rfbClipboardFilesState,
 						m_client->m_fileClipboard ? rfbServerState_Enabled : rfbServerState_Disabled);
 					m_client->m_hasFileClipboard.store(m_client->m_fileClipboard != nullptr);
+					if (fileMoveRequested) {
+						if (m_client->m_fileClipboard)
+							m_client->m_fileClipboard->EnableMove();
+						m_client->SendServerStateUpdate(rfbClipboardMoveState,
+							m_client->m_fileClipboard ? rfbServerState_Enabled : rfbServerState_Disabled);
+					}
 					if (filePasteRequested) {
 						const bool paste = m_client->m_fileClipboard && m_client->m_fileClipboard->EnablePaste();
 						m_client->SendServerStateUpdate(rfbClipboardPasteState,

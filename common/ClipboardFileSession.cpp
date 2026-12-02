@@ -1,5 +1,6 @@
 #include "ClipboardFileSession.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace ClipboardFiles {
@@ -17,7 +18,7 @@ Wire::Packet Failed(uint64_t task, uint32_t request, HRESULT error)
 
 }
 
-HRESULT SourceSession::Offer(Candidate candidate, Wire::Packet& response)
+HRESULT SourceSession::Offer(Candidate candidate, Wire::Packet& response, bool allowMove)
 {
     if (candidate.files.empty() || candidate.files.size() > MaxClipboardPaths)
         return E_INVALIDARG;
@@ -45,7 +46,7 @@ HRESULT SourceSession::Offer(Candidate candidate, Wire::Packet& response)
                 return S_FALSE;
         }
         offer.offer = lastOffer_ + 1;
-        offers_.push_back({offer, std::move(entry)});
+        offers_.push_back({offer, std::move(entry), allowMove && offer.cut});
         lastOffer_ = offer.offer;
         if (offers_.size() > HistoryLimit)
             offers_.pop_front();
@@ -67,7 +68,7 @@ std::vector<Wire::Packet> SourceSession::Offers() const
     return result;
 }
 
-Wire::Packet SourceSession::Begin(uint64_t offer, uint64_t task)
+Wire::Packet SourceSession::Begin(uint64_t offer, uint64_t task, bool move)
 {
     try {
         std::shared_ptr<Candidate> candidate;
@@ -79,6 +80,8 @@ Wire::Packet SourceSession::Begin(uint64_t offer, uint64_t task)
                 return Failed(task, 0, HRESULT_FROM_WIN32(ERROR_BUSY));
             for (const auto& entry : offers_) {
                 if (entry.summary.offer == offer) {
+                    if (move && !entry.allowMove)
+                        return Failed(task, 0, E_ACCESSDENIED);
                     candidate = entry.candidate;
                     break;
                 }
@@ -90,7 +93,7 @@ Wire::Packet SourceSession::Begin(uint64_t offer, uint64_t task)
         }
 
         std::shared_ptr<Source> source;
-        const HRESULT status = OpenSource(*candidate, source);
+        const HRESULT status = OpenSource(*candidate, source, move);
         if (FAILED(status)) {
             Cancel(task);
             return Failed(task, 0, status);
@@ -104,6 +107,10 @@ Wire::Packet SourceSession::Begin(uint64_t offer, uint64_t task)
             const auto entry = tasks_.find(task);
             if (entry == tasks_.end())
                 return Failed(task, 0, HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED));
+            if (move) {
+                entry->second.offer = offer;
+                entry->second.supplied.resize(response.files.size());
+            }
             entry->second.source = std::move(source);
         }
         return response;
@@ -130,6 +137,8 @@ Wire::Packet SourceSession::Read(const Wire::Packet& request)
         source = entry->second.source;
         if (request.file >= source->Files().size() || source->Files()[request.file].directory)
             return Failed(request.task, request.request, E_INVALIDARG);
+        if (entry->second.offer && request.offset != entry->second.supplied[request.file])
+            return Failed(request.task, request.request, E_INVALIDARG);
         entry->second.reading = true;
         entry->second.lastRequest = request.request;
     }
@@ -154,11 +163,46 @@ Wire::Packet SourceSession::Read(const Wire::Packet& request)
         const auto entry = tasks_.find(request.task);
         if (entry == tasks_.end())
             return Failed(request.task, request.request, HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED));
+        if (entry->second.offer && SUCCEEDED(status))
+            entry->second.supplied[request.file] += response.bytes.size();
         entry->second.reading = false;
     }
     if (FAILED(status))
         return Failed(request.task, request.request, status);
     return response;
+}
+
+Wire::Packet SourceSession::FinishMove(uint64_t task)
+{
+    Wire::Packet result;
+    result.command = Wire::Command::MoveEnd;
+    result.task = task;
+    result.error = E_ACCESSDENIED;
+    std::shared_ptr<Source> source;
+    uint64_t offer;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto entry = tasks_.find(task);
+        if (closed_ || entry == tasks_.end() || !entry->second.offer || !entry->second.source || entry->second.reading)
+            return result;
+        const auto& files = entry->second.source->Files();
+        const auto& supplied = entry->second.supplied;
+        for (size_t i = 0; i < files.size(); ++i) {
+            if (!files[i].directory && supplied[i] != files[i].size)
+                return result;
+        }
+        offer = entry->second.offer;
+        source = std::move(entry->second.source);
+        tasks_.erase(entry);
+    }
+    result.error = source->FinishMove();
+    if (result.error == S_OK) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        offers_.erase(std::remove_if(offers_.begin(), offers_.end(), [offer](const Entry& item) {
+            return item.summary.offer == offer;
+        }), offers_.end());
+    }
+    return result;
 }
 
 void SourceSession::Cancel(uint64_t task)

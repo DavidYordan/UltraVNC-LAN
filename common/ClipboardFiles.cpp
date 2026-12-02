@@ -2,13 +2,14 @@
 
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
+#include <wrl/client.h>
 #include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <mutex>
-#include <set>
 #include <utility>
 
 namespace ClipboardFiles {
@@ -194,8 +195,69 @@ HRESULT Inspect(const std::wstring& path, FileIdentity& file)
     return handle ? Identity(handle.Get(), file) : LastError();
 }
 
+HRESULT RenameSource(HANDLE source, const std::wstring& destination)
+{
+    const auto bytes = DWORD(destination.size() * sizeof(wchar_t));
+    const DWORD size = sizeof(FILE_RENAME_INFO) + bytes;
+    std::vector<BYTE> storage(size);
+    auto* rename = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
+    rename->FileNameLength = bytes;
+    memcpy(rename->FileName, destination.data(), bytes);
+    return SetFileInformationByHandle(source, FileRenameInfo, rename, size) ? S_OK : LastError();
+}
+
+struct StagedSource {
+    std::wstring original;
+    std::wstring folder;
+    std::wstring item;
+    Handle directory;
+    bool created = false;
+    bool moved = false;
+
+    ~StagedSource()
+    {
+        directory = Handle();
+        if (moved)
+            MoveFileExW(item.c_str(), original.c_str(), MOVEFILE_WRITE_THROUGH);
+        if (created)
+            RemoveDirectoryW(folder.c_str());
+    }
+};
+
+HRESULT RecycleSources(const std::vector<StagedSource>& staged)
+{
+    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(initialized))
+        return initialized;
+    struct ComScope { ~ComScope() { CoUninitialize(); } } apartment;
+    Microsoft::WRL::ComPtr<IFileOperation> operation;
+    HRESULT status = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&operation));
+    if (FAILED(status))
+        return status;
+    status = operation->SetOperationFlags(FOFX_RECYCLEONDELETE | FOFX_NOCOPYHOOKS | FOFX_EARLYFAILURE |
+        FOF_NO_CONNECTED_ELEMENTS | FOF_NOERRORUI | FOF_SILENT | FOF_NOCONFIRMATION);
+    if (FAILED(status))
+        return status;
+    for (const auto& entry : staged) {
+        Microsoft::WRL::ComPtr<IShellItem> item;
+        // The Shell receives the normal DOS path. Staging and rollback use long paths.
+        status = SHCreateItemFromParsingName(entry.item.c_str() + 4, nullptr, IID_PPV_ARGS(&item));
+        if (SUCCEEDED(status))
+            status = operation->DeleteItem(item.Get(), nullptr);
+        if (FAILED(status))
+            return status;
+    }
+    status = operation->PerformOperations();
+    if (FAILED(status))
+        return status;
+    BOOL aborted = FALSE;
+    status = operation->GetAnyOperationsAborted(&aborted);
+    return SUCCEEDED(status) && aborted ? HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED) : status;
+}
+
 class LocalSource final : public Source {
 public:
+    explicit LocalSource(bool move) : move_(move) {}
     const std::vector<Descriptor>& Files() const override { return files_; }
 
     HRESULT Add(const CandidateFile& candidate)
@@ -207,7 +269,10 @@ public:
         const HRESULT status = LockParents(path, parents);
         if (FAILED(status))
             return status;
-        return AddPath(L"\\\\?\\" + path, path.substr(path.find_last_of(L'\\') + 1), &candidate.identity);
+        const HRESULT added = AddPath(L"\\\\?\\" + path, path.substr(path.find_last_of(L'\\') + 1), &candidate.identity);
+        if (SUCCEEDED(added) && move_)
+            roots_.push_back({std::move(path), candidate.identity});
+        return added;
     }
 
     HRESULT ReadAt(size_t index, uint64_t offset, void* buffer, DWORD size, DWORD& count) override
@@ -222,7 +287,7 @@ public:
         Handle event(requested ? CreateEventW(nullptr, TRUE, FALSE, nullptr) : nullptr);
         if (requested && !event)
             return LastError();
-        const HANDLE file = handles_[index].Get();
+        HANDLE file;
         OVERLAPPED operation = {};
         operation.Offset = static_cast<DWORD>(offset);
         operation.OffsetHigh = static_cast<DWORD>(offset >> 32);
@@ -233,13 +298,16 @@ public:
                 return HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED);
             if (requested == 0)
                 return S_OK;
+            file = handles_[index].Get();
             if (!ReadFile(file, buffer, requested, nullptr, &operation) &&
                 GetLastError() != ERROR_IO_PENDING)
                 return LastError();
+            ++activeReads_;
         }
-        if (!GetOverlappedResult(file, &operation, &count, TRUE))
-            return LastError();
-        return count == requested ? S_OK : STG_E_READFAULT;
+        const HRESULT status = GetOverlappedResult(file, &operation, &count, TRUE) ? S_OK : LastError();
+        std::lock_guard<std::mutex> lock(submission_);
+        --activeReads_;
+        return FAILED(status) ? status : count == requested ? S_OK : STG_E_READFAULT;
     }
 
     void Cancel() override
@@ -252,16 +320,112 @@ public:
         }
     }
 
+    HRESULT FinishMove() override
+    {
+        std::lock_guard<std::mutex> lock(submission_);
+        if (!move_ || cancelled_)
+            return E_ACCESSDENIED;
+        if (activeReads_)
+            return HRESULT_FROM_WIN32(ERROR_BUSY);
+        cancelled_ = true;
+        handles_.clear();
+        try {
+            LocalSource verified(false);
+            for (const auto& root : roots_) {
+                const HRESULT status = verified.Add(root);
+                if (FAILED(status))
+                    return status;
+            }
+            if (!Matches(verified))
+                return HRESULT_FROM_WIN32(ERROR_FILE_INVALID);
+            verified.handles_.clear();
+
+            // Move each confirmed root by its checked handle, on its own volume.
+            // On failure, the staged roots can be restored without replacing a path.
+            std::vector<Handle> parents;
+            std::vector<StagedSource> staged(roots_.size());
+            LocalSource moved(false);
+            for (size_t index = 0; index < roots_.size(); ++index) {
+                const auto& root = roots_[index];
+                auto& item = staged[index];
+                HRESULT status = LockParents(root.path, parents);
+                if (FAILED(status))
+                    return status;
+                item.original = L"\\\\?\\" + root.path;
+                Handle source(CreateFileW(item.original.c_str(), DELETE | FILE_READ_ATTRIBUTES,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, OpenFlags, nullptr));
+                if (!source)
+                    return LastError();
+                FileIdentity actual;
+                status = Identity(source.Get(), actual);
+                if (FAILED(status) || !SameIdentity(root.identity, actual))
+                    return FAILED(status) ? status : HRESULT_FROM_WIN32(ERROR_FILE_INVALID);
+
+                GUID identifier{};
+                wchar_t guid[40]{};
+                status = CoCreateGuid(&identifier);
+                if (FAILED(status) || !StringFromGUID2(identifier, guid, ARRAYSIZE(guid)))
+                    return FAILED(status) ? status : E_UNEXPECTED;
+                const size_t parent = item.original.find_last_of(L'\\');
+                item.folder = item.original.substr(0, parent + 1) + L".ultravnc-lan-move-" + guid;
+                item.item = item.folder + item.original.substr(parent);
+                if (!CreateDirectoryW(item.folder.c_str(), nullptr))
+                    return LastError();
+                item.created = true;
+                status = LockDirectory(item.folder, item.directory);
+                if (FAILED(status))
+                    return status;
+                status = RenameSource(source.Get(), item.item);
+                if (FAILED(status))
+                    return status;
+                item.moved = true;
+                source = Handle();
+                status = moved.Add({item.item.substr(4), root.identity});
+                if (FAILED(status))
+                    return status;
+            }
+            if (!Matches(moved))
+                return HRESULT_FROM_WIN32(ERROR_FILE_INVALID);
+            moved.handles_.clear();
+            for (auto& item : staged)
+                item.directory = Handle();
+            const HRESULT result = RecycleSources(staged);
+            if (result != S_OK)
+                return result;
+            for (auto& item : staged) {
+                if (GetFileAttributesW(item.item.c_str()) != INVALID_FILE_ATTRIBUTES)
+                    return E_FAIL;
+                const DWORD error = GetLastError();
+                if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+                    return HRESULT_FROM_WIN32(error);
+                item.moved = false;
+            }
+            return S_OK;
+        }
+        catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
+        }
+    }
+
 private:
+    bool Matches(const LocalSource& current) const
+    {
+        if (identities_.size() != current.identities_.size())
+            return false;
+        for (const auto& entry : identities_) {
+            const auto found = current.identities_.find(entry.first);
+            if (found == current.identities_.end() || !SameIdentity(entry.second, found->second))
+                return false;
+        }
+        return true;
+    }
+
     HRESULT AddPath(const std::wstring& path, const std::wstring& name, const FileIdentity* expected)
     {
         if (files_.size() >= MaxFileDescriptors)
             return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
         if (!IsDescriptorName(name))
             return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
-        if (!names_.insert(name).second)
-            return HRESULT_FROM_WIN32(ERROR_DUP_NAME);
-
         // Inspect first so a non-directory can be opened for data only after checking its type.
         Handle lookup(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, ShareAll, nullptr,
             OPEN_EXISTING, OpenFlags, nullptr));
@@ -286,6 +450,8 @@ private:
             return status;
         if (!SameIdentity(observed, actual))
             return HRESULT_FROM_WIN32(ERROR_FILE_INVALID);
+        if (!identities_.emplace(name, actual).second)
+            return HRESULT_FROM_WIN32(ERROR_DUP_NAME);
         files_.push_back({name, actual.size, actual.written, actual.directory});
         if (!actual.directory) {
             handles_.push_back(std::move(handle));
@@ -319,8 +485,11 @@ private:
 
     std::vector<Descriptor> files_;
     std::vector<Handle> handles_;
-    std::set<std::wstring, CaseInsensitive> names_;
+    std::map<std::wstring, FileIdentity, CaseInsensitive> identities_;
+    std::vector<CandidateFile> roots_;
     std::mutex submission_;
+    size_t activeReads_ = 0;
+    const bool move_;
     bool cancelled_ = false;
 };
 
@@ -772,13 +941,15 @@ HRESULT CaptureCandidate(const ClipboardPaths& selection, Candidate& candidate)
     }
 }
 
-HRESULT OpenSource(const Candidate& candidate, std::shared_ptr<Source>& source)
+HRESULT OpenSource(const Candidate& candidate, std::shared_ptr<Source>& source, bool move)
 {
     source.reset();
     if (candidate.files.empty() || candidate.files.size() > MaxClipboardPaths)
         return E_INVALIDARG;
+    if (move && !candidate.cut)
+        return E_ACCESSDENIED;
     try {
-        const auto local = std::make_shared<LocalSource>();
+        const auto local = std::make_shared<LocalSource>(move);
         for (const auto& entry : candidate.files) {
             const HRESULT status = local->Add(entry);
             if (FAILED(status))

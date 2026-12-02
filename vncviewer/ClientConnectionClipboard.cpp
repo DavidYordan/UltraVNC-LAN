@@ -58,7 +58,7 @@ void ClientConnection::ShowQueuedFileClipboardPaste()
 
 namespace {
 HRESULT PasteOnViewer(const std::shared_ptr<ClipboardFiles::RemoteSession>& from, uint64_t offer, uint64_t target,
-	const std::function<bool()>& cancelled)
+	const std::function<bool()>& cancelled, bool move, const std::function<bool()>& beginMove)
 {
 	using namespace ClipboardFiles;
 	const HANDLE token = OpenShareUserToken();
@@ -73,8 +73,13 @@ HRESULT PasteOnViewer(const std::shared_ptr<ClipboardFiles::RemoteSession>& from
 	if (FAILED(status))
 		return status;
 	std::shared_ptr<Source> source;
-	status = from->Open(offer, source, cancelled);
-	return FAILED(status) ? status : CopyToDirectory(destination, *source, cancelled);
+	status = from->Open(offer, source, cancelled, move);
+	if (FAILED(status))
+		return status;
+	status = CopyToDirectory(destination, *source, cancelled);
+	if (move && status == S_OK && (!beginMove() || source->FinishMove() != S_OK))
+		return MoveIncomplete;
+	return status;
 }
 
 std::wstring MenuLabel(const std::wstring& label)
@@ -122,12 +127,19 @@ void ClientConnection::ShowFileClipboardPaste()
 	struct ClosePicker { bool& open; ~ClosePicker() { open = false; } } picker{m_clipboardPickerOpen};
 	try {
 		const auto title = PasteText(IDS_FILE_PASTE);
-		if (m_clipboardPasteUi && !m_clipboardPasteUi->finished.load()) {
+		const auto active = m_clipboardPasteUi;
+		if (active && !active->finished.load()) {
+			if (active->phase.load() == ClipboardPasteUi::Phase::Moving) {
+				MessageBoxW(m_hwndMain, PasteText(IDS_FILE_MOVE_IN_PROGRESS).c_str(), title.c_str(), MB_ICONINFORMATION);
+				return;
+			}
 			wchar_t status[512] = {};
-			const auto bytes = std::to_wstring(m_clipboardPasteUi->supplied.load());
+			const auto bytes = std::to_wstring(active->supplied.load());
 			_snwprintf_s(status, _TRUNCATE, PasteText(IDS_FILE_PASTE_ACTIVE).c_str(), bytes.c_str());
-			if (MessageBoxW(m_hwndMain, status, title.c_str(), MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) == IDYES)
-				m_clipboardPasteUi->cancelled.store(true);
+			if (MessageBoxW(m_hwndMain, status, title.c_str(), MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) == IDYES) {
+				auto copying = ClipboardPasteUi::Phase::Copying;
+				active->phase.compare_exchange_strong(copying, ClipboardPasteUi::Phase::Cancelled);
+			}
 			return;
 		}
 		const auto intent = std::atomic_exchange(&m_clipboardPasteIntent, std::shared_ptr<ClipboardPasteIntent>{});
@@ -143,10 +155,12 @@ void ClientConnection::ShowFileClipboardPaste()
 			uint64_t offer;
 			std::wstring summary;
 			bool cut;
+			bool move;
 			uint64_t order;
 		};
 		std::vector<Choice> choices;
 		for (const auto& peer : m_pApp->FileClipboardPeers(local ? nullptr : this, !local)) {
+			const bool canMove = intent && peer.session->CanMove();
 			for (const auto& received : peer.session->ReceivedOffers()) {
 				const auto& offer = received.packet;
 				if (offer.files.empty())
@@ -154,7 +168,7 @@ void ClientConnection::ShowFileClipboardPaste()
 				auto summary = offer.files.front().name;
 				if (offer.files.size() > 1)
 					summary += L" (+" + std::to_wstring(offer.files.size() - 1) + L")";
-				choices.push_back({peer, offer.offer, std::move(summary), offer.cut, received.order});
+				choices.push_back({peer, offer.offer, std::move(summary), offer.cut, canMove && offer.cut, received.order});
 			}
 		}
 		if (choices.empty()) {
@@ -167,8 +181,9 @@ void ClientConnection::ShowFileClipboardPaste()
 		int id = 0;
 		if (intent) {
 			std::vector<std::wstring> labels;
+			const auto moveLabel = PasteText(IDS_FILE_MOVE_LABEL);
 			for (const auto& choice : choices)
-				labels.push_back(MenuLabel(choice.summary + L"\n" + choice.peer.name));
+				labels.push_back(MenuLabel(choice.summary + L"\n" + choice.peer.name + (choice.move ? L"  " + moveLabel : L"")));
 			std::vector<TASKDIALOG_BUTTON> buttons;
 			for (size_t index = 0; index < labels.size(); ++index)
 				buttons.push_back({100 + static_cast<int>(index), labels[index].c_str()});
@@ -209,10 +224,11 @@ void ClientConnection::ShowFileClipboardPaste()
 		if (intent)
 			destination += (local ? L"" : L"\n") + intent->path;
 		std::vector<wchar_t> preview(1024 + destination.size() + choice.summary.size() + choice.peer.name.size());
-		_snwprintf_s(preview.data(), preview.size(), _TRUNCATE, PasteText(IDS_FILE_PASTE_CONFIRM).c_str(),
+		_snwprintf_s(preview.data(), preview.size(), _TRUNCATE,
+			PasteText(choice.move ? IDS_FILE_MOVE_CONFIRM : IDS_FILE_PASTE_CONFIRM).c_str(),
 			choice.summary.c_str(), choice.peer.name.c_str(), destination.c_str());
 		std::wstring question(preview.data());
-		if (choice.cut)
+		if (choice.cut && !choice.move)
 			question += L"\n\n" + PasteText(IDS_FILE_PASTE_CUT);
 		if (MessageBoxW(m_hwndMain, question.c_str(), title.c_str(), MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES)
 			return;
@@ -224,10 +240,16 @@ void ClientConnection::ShowFileClipboardPaste()
 		const auto source = choice.peer.session;
 		const auto offer = choice.offer;
 		const uint64_t destinationId = intent ? intent->destination : 0;
-		std::thread([target, state, source, offer, local, destinationId] {
-			const auto cancelled = [state] { return state->cancelled.load(); };
-			const HRESULT result = local ? PasteOnViewer(source, offer, destinationId, cancelled) :
-				target->PasteFrom(source, offer, cancelled, [state](DWORD amount) { state->supplied.fetch_add(amount); }, destinationId);
+		const bool move = choice.move;
+		std::thread([target, state, source, offer, local, destinationId, move] {
+			const auto cancelled = [state] { return state->phase.load() == ClipboardPasteUi::Phase::Cancelled; };
+			const auto beginMove = [state] {
+				auto copying = ClipboardPasteUi::Phase::Copying;
+				return state->phase.compare_exchange_strong(copying, ClipboardPasteUi::Phase::Moving);
+			};
+			const HRESULT result = local ? PasteOnViewer(source, offer, destinationId, cancelled, move, beginMove) :
+				target->PasteFrom(source, offer, cancelled, [state](DWORD amount) { state->supplied.fetch_add(amount); },
+					destinationId, move, beginMove);
 			state->result.store(result);
 			state->finished.store(true);
 		}).detach();
@@ -250,7 +272,9 @@ void ClientConnection::PollFileClipboardPaste()
 	if (SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED))
 		return;
 	UINT label;
-	if (result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+	if (result == ClipboardFiles::MoveIncomplete)
+		label = IDS_FILE_MOVE_INCOMPLETE;
+	else if (result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
 		label = IDS_FILE_PASTE_TARGET;
 	else if (result == HRESULT_FROM_WIN32(ERROR_RETRY))
 		label = IDS_FILE_PASTE_CHANGED;

@@ -34,6 +34,9 @@ enum class Command : uint8_t {
     ChannelOffer,
     PasteIntent,
     PastePrepareTo,
+    BeginMove,
+    FinishMove,
+    MoveEnd,
 };
 
 struct Header {
