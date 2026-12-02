@@ -55,7 +55,6 @@ SOURCES += \
     winvnc/tabletranstemplate.cpp \
     winvnc/Timer.cpp \
     winvnc/translate.cpp \
-    winvnc/UdpEchoServer.cpp \
     winvnc/UltraVNCService.cpp \
     winvnc/uvncUiAccess.cpp \
     winvnc/videodriver.cpp \
@@ -137,7 +136,6 @@ HEADERS += \
     winvnc/stdhdrs.h \
     winvnc/Timer.h \
     winvnc/translate.h \
-    winvnc/UdpEchoServer.h \
     winvnc/UltraVNCService.h \
     winvnc/uvncUiAccess.h \
     winvnc/videodriver.h \

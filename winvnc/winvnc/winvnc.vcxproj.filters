@@ -44,7 +44,6 @@
     <ClCompile Include="ScSelect.cpp" />
     <ClCompile Include="credentials.cpp" />
     <ClCompile Include="SettingsManager.cpp" />
-    <ClCompile Include="UdpEchoServer.cpp" />
     <ClCompile Include="UltraVNCService.cpp" />
     <ClCompile Include="stdhdrs.cpp" />
     <ClCompile Include="tableinitcmtemplate.cpp" />
@@ -142,7 +141,6 @@
     <ClInclude Include="SettingsManager.h" />
     <ClInclude Include="stdhdrs.h" />
     <ClInclude Include="translate.h" />
-    <ClInclude Include="UdpEchoServer.h" />
     <ClInclude Include="UltraVNCService.h" />
     <ClInclude Include="uvncUiAccess.h" />
     <ClInclude Include="videodriver.h" />

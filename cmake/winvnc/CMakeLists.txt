@@ -47,7 +47,6 @@ set(${PROJECT_NAME}_SOURCES
 	PropertiesDialog.cpp
     ScreenCapture.cpp
     SettingsManager.cpp
-    UdpEchoServer.cpp
     UltraVNCService.cpp
     VirtualDisplay.cpp
     benchmark.cpp

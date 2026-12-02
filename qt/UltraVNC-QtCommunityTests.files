@@ -538,8 +538,6 @@
 ../winvnc/winvnc/SettingsManager.h
 ../winvnc/winvnc/Timer.cpp
 ../winvnc/winvnc/Timer.h
-../winvnc/winvnc/UdpEchoServer.cpp
-../winvnc/winvnc/UdpEchoServer.h
 ../winvnc/winvnc/UltraVNCService.cpp
 ../winvnc/winvnc/UltraVNCService.h
 ../winvnc/winvnc/VirtualDisplay.cpp
