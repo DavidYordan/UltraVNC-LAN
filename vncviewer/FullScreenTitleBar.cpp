@@ -503,11 +503,21 @@ LRESULT CALLBACK CTitleBar::WndProc(HWND hwnd, UINT iMsg,
         break;
 	
 	case WM_MOUSEMOVE:
-			if(TitleBarThis->HideAfterSlide==FALSE)
+			if(!TitleBarThis->windowed_ && TitleBarThis->HideAfterSlide==FALSE)
 			{
 				TitleBarThis->SlideDown=TRUE;
 				::SetTimer(TitleBarThis->m_hWnd, tbScrollTimerID, 20, nullptr);
 			}
+		break;
+
+	case WM_LBUTTONDOWN:
+		if (TitleBarThis->windowed_ && !IsZoomed(TitleBarThis->Parent)) {
+			POINT cursor = {};
+			GetCursorPos(&cursor);
+			ReleaseCapture();
+			SendMessage(TitleBarThis->Parent, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(cursor.x, cursor.y));
+			return 0;
+		}
 		break;
 
 	case WM_LBUTTONDBLCLK:
@@ -518,6 +528,17 @@ LRESULT CALLBACK CTitleBar::WndProc(HWND hwnd, UINT iMsg,
 
 	case WM_RBUTTONDOWN:
 		{
+			if (TitleBarThis->windowed_) {
+				POINT cursor = {};
+				GetCursorPos(&cursor);
+				TitleBarThis->windowedMenuOpen_ = true;
+				const UINT command = TrackPopupMenu(GetSystemMenu(TitleBarThis->Parent, FALSE), TPM_RETURNCMD | TPM_NONOTIFY,
+					cursor.x, cursor.y, 0, TitleBarThis->Parent, nullptr);
+				TitleBarThis->windowedMenuOpen_ = false;
+				if (command)
+					PostMessage(TitleBarThis->Parent, WM_SYSCOMMAND, command, 0);
+				return 0;
+			}
 			HMENU Menu=LoadMenu(TitleBarThis->hInstance,MAKEINTRESOURCE (tbMENUID));
 			HMENU SubMenu=GetSubMenu(Menu,0);;
 
@@ -771,6 +792,8 @@ void CTitleBar::SetText(LPTSTR TextOut)
 
 void CTitleBar::DisplayWindow(BOOL Show, BOOL SetHideFlag)
 {
+	if (windowed_)
+		return;
 	IntAutoHideCounter=0;
 
 	if(Show==TRUE)
@@ -814,6 +837,45 @@ void CTitleBar::DisplayWindow(BOOL Show, BOOL SetHideFlag)
 	}
 }
 
+void CTitleBar::SetWindowed(bool windowed)
+{
+	if (windowed_ == windowed || !m_hWnd)
+		return;
+	windowed_ = windowed;
+	KillTimer(m_hWnd, tbScrollTimerID);
+	KillTimer(m_hWnd, tbAutoScrollTimer);
+	ShowWindow(m_hWnd, SW_HIDE);
+}
+
+void CTitleBar::UpdateWindowedOverlay()
+{
+	if (!windowed_ || windowedMenuOpen_ || !m_hWnd)
+		return;
+	const HWND foreground = GetForegroundWindow();
+	if (!IsWindowVisible(Parent) || IsIconic(Parent) || (foreground != Parent && foreground != m_hWnd)) {
+		if (IsWindowVisible(m_hWnd))
+			ShowWindow(m_hWnd, SW_HIDE);
+		return;
+	}
+	RECT area = {};
+	POINT cursor = {};
+	GetClientRect(Parent, &area);
+	MapWindowPoints(Parent, nullptr, reinterpret_cast<POINT*>(&area), 2);
+	GetCursorPos(&cursor);
+	RECT bar = {};
+	GetWindowRect(m_hWnd, &bar);
+	RECT edge = area;
+	edge.bottom = edge.top + ScaleDpi(8);
+	const bool visible = IsWindowVisible(m_hWnd) != FALSE;
+	if (!AutoHide || PtInRect(&edge, cursor) || (visible && PtInRect(&bar, cursor))) {
+		const int x = area.left + (area.right - area.left - tbWidth) / 2;
+		if (!visible || bar.left != x || bar.top != area.top)
+			SetWindowPos(m_hWnd, HWND_TOP, x, area.top, tbWidth, tbHeigth, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+	} else if (visible) {
+		ShowWindow(m_hWnd, SW_HIDE);
+	}
+}
+
 //***************************************************************************************
 // 7 May 2008 jdp
 void CTitleBar::MoveToMonitor(HMONITOR hMonitor)
@@ -843,6 +905,13 @@ void CTitleBar::MoveToMonitor(HMONITOR hMonitor)
     int x = mi.rcMonitor.left + (  mi.rcMonitor.right-mi.rcMonitor.left)/2-tbWidth/2;
     int y = mi.rcMonitor.top -tbHeigth;
 	MonitorTop = mi.rcMonitor.top;
+	if (windowed_) {
+		RECT area = {};
+		GetClientRect(Parent, &area);
+		MapWindowPoints(Parent, nullptr, reinterpret_cast<POINT*>(&area), 2);
+		x = area.left + (area.right - area.left - tbWidth) / 2;
+		y = area.top;
+	}
 
 	// finally move the window.
 	::SetWindowPos(m_hWnd, 0, x, y, tbWidth, tbHeigth, SWP_NOACTIVATE | SWP_NOZORDER);

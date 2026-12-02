@@ -51,6 +51,8 @@ public:
 
 	void DisplayWindow(BOOL Show, BOOL SetHideFlag=FALSE); //Variable like ShowWindow but it triggers the scrolling feature
     void MoveToMonitor(HMONITOR hmon); // 7 May 2008 jdp
+	void SetWindowed(bool windowed);
+	void UpdateWindowedOverlay();
 
 	//Returns the window - This is stored in the header cause of it size :)
 	HWND GetSafeHwnd()
@@ -130,6 +132,8 @@ private:
 	LPTSTR Text;
 	HFONT Font;
 	int MonitorTop;
+	bool windowed_ = false;
+	bool windowedMenuOpen_ = false;
 
 	void CreateToolTipForRect(HWND hwndParent, HWND hwndTip, LPTSTR text);
 	VNCOptions* m_opts;

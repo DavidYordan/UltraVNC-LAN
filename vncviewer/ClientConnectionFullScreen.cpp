@@ -96,6 +96,7 @@ void ClientConnection::SetFullScreenMode(bool enable)
 void ClientConnection::RealiseFullScreenMode()
 {
 	if (m_opts->m_NoBorder) {
+		TitleBar.SetWindowed(false);
 		BorderlessMode();
 		return;
 	}
@@ -104,6 +105,23 @@ void ClientConnection::RealiseFullScreenMode()
 		m_FullScreen = m_opts->m_FullScreen;
 		m_fScalingDone = false;
 	}
+	if (UsesAdaptiveViewport()) {
+		if (leavingFullScreen)
+			ShowWindow(m_hwndMain, SW_NORMAL);
+		const LONG style = GetWindowLong(m_hwndMain, GWL_STYLE);
+		const LONG windowedStyle = (style & ~(WS_POPUP | WS_CAPTION)) | WS_THICKFRAME;
+		if (windowedStyle != style) {
+			SetWindowLong(m_hwndMain, GWL_STYLE, windowedStyle);
+			SetWindowPos(m_hwndMain, HWND_NOTOPMOST, 0, 0, 0, 0,
+				SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+		}
+		CheckMenuItem(m_hPopupMenuDisplay, ID_FULLSCREEN, MF_BYCOMMAND | MF_UNCHECKED);
+		TitleBar.SetText(m_opts->m_ViewOnly ? m_desktopName_viewonly : m_desktopName);
+		TitleBar.SetWindowed(true);
+		LayoutAdaptiveViewport();
+		return;
+	}
+	TitleBar.SetWindowed(false);
 	HMONITOR hMonitor = ::MonitorFromWindow(m_hwndMain, MONITOR_DEFAULTTONEAREST);
 
 	LONG style = GetWindowLong(m_hwndMain, GWL_STYLE);

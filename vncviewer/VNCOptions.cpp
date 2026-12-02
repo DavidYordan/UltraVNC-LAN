@@ -141,7 +141,7 @@ VNCOptions::VNCOptions()
 	autoDetect = false;
 	m_Use8Bit = rfbPFFullColors; //false;
 	m_ShowToolbar = true;
-	m_fAutoScaling = false;
+	m_fAutoScaling = true;
 	m_fAutoScalingEven = false;
 	m_fAutoScalingLimit = false;
 	m_NoStatus = false;
@@ -161,7 +161,7 @@ VNCOptions::VNCOptions()
 	m_DisableClipboard = false;
 	m_localCursor = DOTCURSOR; // NOCURSOR;
 	m_scaling = false;
-	m_fAutoScaling = false;
+	m_fAutoScaling = true;
 	m_fAutoScalingEven = false;
 	m_fAutoScalingLimit = false;
 	m_scale_num = 100;

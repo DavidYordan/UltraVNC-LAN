@@ -4499,8 +4499,51 @@ void ClientConnection::SizeWindow(bool noPosChange, bool noSizeChange)
 	else
 		ShowWindow(m_hwndTBwin, SW_HIDE);
 
-	if (maximized)
+	if (!LayoutAdaptiveViewport() && maximized)
 		SendMessage(m_hwndMain, WM_SIZE, SIZE_MAXIMIZED, 0);
+}
+
+bool ClientConnection::UsesAdaptiveViewport() const
+{
+	return m_opts->m_fAutoScaling && !m_opts->m_FullScreen && !m_FullScreen &&
+		!m_opts->m_Directx && !m_opts->m_NoBorder && !m_opts->m_showExtend;
+}
+
+bool ClientConnection::LayoutAdaptiveViewport()
+{
+	if (!m_hwndcn || !UsesAdaptiveViewport())
+		return false;
+	if (IsIconic(m_hwndMain))
+		return true;
+
+	ShowWindow(m_hwndTBwin, SW_HIDE);
+	RECT window = {};
+	GetWindowRect(m_hwndMain, &window);
+	m_winwidth = window.right - window.left;
+	m_winheight = window.bottom - window.top;
+	const LONG style = GetWindowLong(m_hwndMain, GWL_STYLE);
+	if (style & (WS_HSCROLL | WS_VSCROLL))
+		ShowScrollBar(m_hwndMain, SB_BOTH, FALSE);
+	RECT client = {};
+	GetClientRect(m_hwndMain, &client);
+	const int remoteWidth = m_si.framebufferWidth;
+	const int remoteHeight = m_si.framebufferHeight;
+	if (remoteWidth <= 0 || remoteHeight <= 0 || client.right <= 0 || client.bottom <= 0)
+		return true;
+
+	const bool widthLimits = static_cast<int64_t>(client.right) * remoteHeight <=
+		static_cast<int64_t>(client.bottom) * remoteWidth;
+	m_opts->m_scale_num = widthLimits ? client.right : client.bottom;
+	m_opts->m_scale_den = widthLimits ? remoteWidth : remoteHeight;
+	m_opts->m_scaling = m_opts->m_scale_num != m_opts->m_scale_den;
+	m_hScrollPos = m_vScrollPos = 0;
+	m_cliwidth = m_hScrollMax = max(1, remoteWidth * m_opts->m_scale_num / m_opts->m_scale_den);
+	m_cliheight = m_vScrollMax = max(1, remoteHeight * m_opts->m_scale_num / m_opts->m_scale_den);
+	SetWindowPos(m_hwndcn, nullptr, (client.right - m_cliwidth) / 2, (client.bottom - m_cliheight) / 2,
+		m_cliwidth, m_cliheight, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+	InvalidateRect(m_hwndMain, nullptr, TRUE);
+	InvalidateRect(m_hwndcn, nullptr, FALSE);
+	return true;
 }
 
 // We keep a local copy of the whole screen. This is not strictly necessary
@@ -8047,17 +8090,26 @@ void ClientConnection::SendMonitorSizes()
 			}
 		}
 		else {
+			int width = m_opts->m_requestedWidth ? m_opts->m_requestedWidth : tdc.monarray[1].width;
+			int height = m_opts->m_requestedHeight ? m_opts->m_requestedHeight : tdc.monarray[1].height;
+			if (m_opts->m_use_virt && (!m_opts->m_requestedWidth || !m_opts->m_requestedHeight)) {
+				MONITORINFO monitor = { sizeof(monitor) };
+				if (GetMonitorInfo(MonitorFromWindow(m_hwndMain, MONITOR_DEFAULTTONEAREST), &monitor)) {
+					if (!m_opts->m_requestedWidth) width = monitor.rcWork.right - monitor.rcWork.left;
+					if (!m_opts->m_requestedHeight) height = monitor.rcWork.bottom - monitor.rcWork.top;
+				}
+			}
 			sdmz.numberOfScreens = 1;
-			sdmz.height = tdc.monarray[0].height;
-			sdmz.width = tdc.monarray[0].width;
+			sdmz.height = Swap16IfLE(height);
+			sdmz.width = Swap16IfLE(width);
 			sdmz.type = rfbSetDesktopSize;
 			WriteExact((char*)&sdmz, sz_rfbSetDesktopSizeMsg);
 			rfbExtDesktopScreen eds;
 			eds.id = Swap32IfLE(1);
 			eds.x = Swap16IfLE(0);
 			eds.y = Swap16IfLE(0); 
-			eds.width = Swap16IfLE(m_opts->m_requestedWidth == 0 ? tdc.monarray[1].width : m_opts->m_requestedWidth);
-			eds.height = Swap16IfLE(m_opts->m_requestedHeight == 0 ? tdc.monarray[1].height : m_opts->m_requestedHeight);
+			eds.width = Swap16IfLE(width);
+			eds.height = Swap16IfLE(height);
 			eds.flags = Swap32IfLE(flag);
 			WriteExact((char*)&eds, sz_rfbExtDesktopScreen);
 
@@ -8354,6 +8406,7 @@ void ClientConnection::GTGBS_CreateDisplay()
 			  m_hInstResDLL,
 			  (LPVOID)this);
 	helper::SafeSetWindowUserData(m_hwndMain, (LONG_PTR)this);
+	SetTimer(m_hwndMain, WindowedOverlayTimer, 50, nullptr);
 	ImmAssociateContext(m_hwndMain, NULL);	
 }
 
@@ -8621,10 +8674,27 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					_this->PollFileClipboardPaste();
 					return 0;
 				}
+					if (wParam == WindowedOverlayTimer) {
+						_this->TitleBar.UpdateWindowedOverlay();
+						return 0;
+					}
 				break;
 			case WM_ACTIVATE:
 				if (LOWORD(wParam) != WA_INACTIVE && _this->m_hwndcn)
 					PostMessageW(_this->m_hwndcn, WM_SHARE_PASTE, 0, 0);
+				break;
+			case WM_GETMINMAXINFO:
+				if (_this->UsesAdaptiveViewport()) {
+					MONITORINFO monitor = { sizeof(monitor) };
+					if (GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+						auto* sizing = reinterpret_cast<MINMAXINFO*>(lParam);
+						sizing->ptMaxPosition.x = monitor.rcWork.left - monitor.rcMonitor.left;
+						sizing->ptMaxPosition.y = monitor.rcWork.top - monitor.rcMonitor.top;
+						sizing->ptMaxSize.x = monitor.rcWork.right - monitor.rcWork.left;
+						sizing->ptMaxSize.y = monitor.rcWork.bottom - monitor.rcWork.top;
+						return 0;
+					}
+				}
 				break;
 
 			case WM_COPYDATA:
@@ -9190,7 +9260,7 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					_this->m_DpiOld = _this->m_Dpi;
 					return 0;
 				case WM_SIZING:
-					if (_this->m_opts->m_Directx) 
+					if (_this->m_opts->m_Directx || _this->UsesAdaptiveViewport())
 						return 0;
 					_this->Scollbar_wm_sizing(wParam, lParam);
 					return 0;
@@ -9423,6 +9493,8 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 				case WM_WINDOWPOSCHANGED:
 				case WM_SIZE:
 					{
+						if (_this->LayoutAdaptiveViewport())
+							break;
                         // Calculate window dimensions
 						RECT rect;
 						RECT Rtb;
@@ -9564,6 +9636,10 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					return 0;
 
 				case tbWM_MINIMIZE:
+					if (_this->UsesAdaptiveViewport()) {
+						SendMessage(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+						return 0;
+					}
 					_this->SetDormant(true);
 					_this->tbWM_Set = true;;
 					GetWindowRect(_this->m_hwndMain, &_this->tbWM_rect);
@@ -9571,6 +9647,10 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					return 0;
 
 				case tbWM_MAXIMIZE:
+					if (_this->UsesAdaptiveViewport()) {
+						SendMessage(hwnd, WM_SYSCOMMAND, IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0);
+						return 0;
+					}
 					_this->SetFullScreenMode(FALSE);
 					_this->restoreScreenPosition();
 					return 0;

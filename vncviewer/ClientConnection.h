@@ -333,6 +333,9 @@ private:
 	bool IsOnlyOneMonitor();
 	void  setTitle();
 	void SizeWindow(bool noPosChange = true, bool noSizeChange = false);
+	bool UsesAdaptiveViewport() const;
+	bool LayoutAdaptiveViewport();
+	static constexpr UINT_PTR WindowedOverlayTimer = 32017;
 	bool ScrollScreen(int dx, int dy, bool absolute = false);
 	void UpdateScrollbars();
 	void AddRemoveScrollbars(HWND hwnd, RECT Rtb);
