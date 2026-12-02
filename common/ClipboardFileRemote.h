@@ -14,11 +14,16 @@ namespace ClipboardFiles {
 class RemoteSession : public std::enable_shared_from_this<RemoteSession> {
 public:
     using Send = std::function<bool(const Wire::Packet&)>;
+    struct ReceivedOffer {
+        Wire::Packet packet;
+        uint64_t order;
+    };
     static std::shared_ptr<RemoteSession> Attach(Send send);
 
     void Receive(Wire::Packet packet);
     bool Refresh();
     std::vector<Wire::Packet> Offers() const;
+    std::vector<ReceivedOffer> ReceivedOffers() const;
     // Call from a worker, away from the window and transport receive threads.
     HRESULT Open(uint64_t offer, std::shared_ptr<Source>& source,
         const std::function<bool()>& cancelled = {});
@@ -64,7 +69,7 @@ private:
     std::mutex sendMutex_;
     std::condition_variable ready_;
     std::map<uint64_t, std::shared_ptr<Task>> tasks_;
-    std::deque<Wire::Packet> offers_;
+    std::deque<ReceivedOffer> offers_;
     std::map<uint64_t, std::shared_ptr<PasteJob>> pastes_;
     uint64_t lastTask_ = 0;
     uint64_t lastPaste_ = 0;

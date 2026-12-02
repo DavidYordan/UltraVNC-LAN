@@ -407,7 +407,12 @@ void TestRemoteFile(const ScratchDirectory& scratch)
         default: return false;
         }
     });
-    CHECK_FILE(remote->Refresh() && remote->Refresh() && remote->Offers().size() == 1);
+    CHECK_FILE(remote->Refresh() && remote->ReceivedOffers().size() == 1);
+    const uint64_t order = remote->ReceivedOffers().front().order;
+    const auto other = RemoteSession::Attach([](const Wire::Packet&) { return true; });
+    other->Receive(summary);
+    CHECK_FILE(other->ReceivedOffers().front().order > order);
+    CHECK_FILE(remote->Refresh() && remote->Offers().size() == 1 && remote->ReceivedOffers().front().order == order);
 
     std::shared_ptr<Source> file;
     std::shared_ptr<Source> independent;

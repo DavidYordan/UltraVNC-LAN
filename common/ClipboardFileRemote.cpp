@@ -65,10 +65,11 @@ void RemoteSession::Receive(Wire::Packet packet)
         return;
     }
     if (packet.command == Wire::Command::Offer) {
+        static std::atomic<uint64_t> nextOrder{0};
         auto position = std::lower_bound(offers_.begin(), offers_.end(), packet.offer,
-            [](const Wire::Packet& entry, uint64_t id) { return entry.offer < id; });
-        if (position == offers_.end() || position->offer != packet.offer)
-            offers_.insert(position, std::move(packet));
+            [](const ReceivedOffer& entry, uint64_t id) { return entry.packet.offer < id; });
+        if (position == offers_.end() || position->packet.offer != packet.offer)
+            offers_.insert(position, {std::move(packet), nextOrder.fetch_add(1, std::memory_order_relaxed) + 1});
         if (offers_.size() > SourceSession::HistoryLimit)
             offers_.pop_front();
         return;
@@ -113,6 +114,16 @@ bool RemoteSession::Refresh()
 }
 
 std::vector<Wire::Packet> RemoteSession::Offers() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<Wire::Packet> packets;
+    packets.reserve(offers_.size());
+    for (const auto& offer : offers_)
+        packets.push_back(offer.packet);
+    return packets;
+}
+
+std::vector<RemoteSession::ReceivedOffer> RemoteSession::ReceivedOffers() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     return {offers_.begin(), offers_.end()};
@@ -320,8 +331,8 @@ HRESULT RemoteSession::Open(uint64_t offer, std::shared_ptr<Source>& source, con
                     return HRESULT_FROM_WIN32(ERROR_BUSY);
                 if (lastTask_ == UINT64_MAX)
                     return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
-                if (std::none_of(offers_.begin(), offers_.end(), [offer](const Wire::Packet& current) {
-                    return current.offer == offer;
+                if (std::none_of(offers_.begin(), offers_.end(), [offer](const ReceivedOffer& current) {
+                    return current.packet.offer == offer;
                 }))
                     return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
                 packet.task = ++lastTask_;

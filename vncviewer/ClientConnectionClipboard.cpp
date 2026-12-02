@@ -16,6 +16,7 @@
 #include "VNCviewerApp.h"
 #include "Exception.h"
 #include "common/ClipboardFileChannel.h"
+#include "common/ClipboardFileSession.h"
 #include <atomic>
 #include <commctrl.h>
 #include <thread>
@@ -91,23 +92,27 @@ void ClientConnection::ShowFileClipboardPaste()
 			uint64_t offer;
 			std::wstring summary;
 			bool cut;
+			uint64_t order;
 		};
 		std::vector<Choice> choices;
 		for (const auto& peer : m_pApp->FileClipboardPeers(this)) {
-			const auto offers = peer.session->Offers();
-			for (auto offer = offers.rbegin(); offer != offers.rend(); ++offer) {
-				if (offer->files.empty())
+			for (const auto& received : peer.session->ReceivedOffers()) {
+				const auto& offer = received.packet;
+				if (offer.files.empty())
 					continue;
-				auto summary = offer->files.front().name;
-				if (offer->files.size() > 1)
-					summary += L" (+" + std::to_wstring(offer->files.size() - 1) + L")";
-				choices.push_back({peer, offer->offer, std::move(summary), offer->cut});
+				auto summary = offer.files.front().name;
+				if (offer.files.size() > 1)
+					summary += L" (+" + std::to_wstring(offer.files.size() - 1) + L")";
+				choices.push_back({peer, offer.offer, std::move(summary), offer.cut, received.order});
 			}
 		}
 		if (choices.empty()) {
 			MessageBoxW(m_hwndMain, PasteText(IDS_FILE_PASTE_EMPTY).c_str(), title.c_str(), MB_ICONINFORMATION);
 			return;
 		}
+		std::sort(choices.begin(), choices.end(), [](const Choice& a, const Choice& b) { return a.order > b.order; });
+		if (choices.size() > ClipboardFiles::SourceSession::HistoryLimit)
+			choices.resize(ClipboardFiles::SourceSession::HistoryLimit);
 		const HMENU popup = CreatePopupMenu();
 		if (!popup)
 			return;
