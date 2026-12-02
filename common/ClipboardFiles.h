@@ -41,6 +41,7 @@ struct Candidate {
     std::vector<CandidateFile> files;
     bool cut = false;
     DWORD sequence = 0;
+    std::wstring sharedRecord;
 };
 
 struct SharedDestination {

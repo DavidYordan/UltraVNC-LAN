@@ -70,6 +70,7 @@ private:
     HRESULT Read(Task& task, size_t index, uint64_t offset, void* buffer, DWORD length, DWORD& count);
     void Cancel(Task& task);
     HRESULT FinishMove(Task& task);
+    void RemoveOffer(uint64_t id);
     HRESULT RelayPaste(PasteJob& job, Source& source, const std::function<bool()>& cancelled,
         const std::function<void(DWORD)>& supplied);
     void EndPaste(PasteJob& job, bool notifyPeer);

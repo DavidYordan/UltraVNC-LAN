@@ -68,6 +68,28 @@ std::vector<Wire::Packet> SourceSession::Offers() const
     return result;
 }
 
+std::vector<Wire::Packet> SourceSession::RemoveOffers(const std::vector<std::wstring>& records)
+{
+    std::vector<Wire::Packet> result;
+    if (records.empty())
+        return result;
+    std::lock_guard<std::mutex> lock(mutex_);
+    result.reserve(offers_.size());
+    for (auto entry = offers_.begin(); entry != offers_.end();) {
+        const auto& record = entry->candidate->sharedRecord;
+        if (record.empty() || std::find(records.begin(), records.end(), record) == records.end()) {
+            ++entry;
+            continue;
+        }
+        Wire::Packet removed;
+        removed.command = Wire::Command::OfferRemoved;
+        removed.offer = entry->summary.offer;
+        result.push_back(std::move(removed));
+        entry = offers_.erase(entry);
+    }
+    return result;
+}
+
 Wire::Packet SourceSession::Begin(uint64_t offer, uint64_t task, bool move)
 {
     try {
@@ -110,6 +132,7 @@ Wire::Packet SourceSession::Begin(uint64_t offer, uint64_t task, bool move)
             if (move) {
                 entry->second.offer = offer;
                 entry->second.supplied.resize(response.files.size());
+                entry->second.sharedRecord = candidate->sharedRecord;
             }
             entry->second.source = std::move(source);
         }
@@ -172,13 +195,16 @@ Wire::Packet SourceSession::Read(const Wire::Packet& request)
     return response;
 }
 
-Wire::Packet SourceSession::FinishMove(uint64_t task)
+Wire::Packet SourceSession::FinishMove(uint64_t task, std::wstring* completedRecord)
 {
+    if (completedRecord)
+        completedRecord->clear();
     Wire::Packet result;
     result.command = Wire::Command::MoveEnd;
     result.task = task;
     result.error = E_ACCESSDENIED;
     std::shared_ptr<Source> source;
+    std::wstring sharedRecord;
     uint64_t offer;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -192,11 +218,14 @@ Wire::Packet SourceSession::FinishMove(uint64_t task)
                 return result;
         }
         offer = entry->second.offer;
+        sharedRecord = std::move(entry->second.sharedRecord);
         source = std::move(entry->second.source);
         tasks_.erase(entry);
     }
     result.error = source->FinishMove();
     if (result.error == S_OK) {
+        if (completedRecord)
+            *completedRecord = std::move(sharedRecord);
         std::lock_guard<std::mutex> lock(mutex_);
         offers_.erase(std::remove_if(offers_.begin(), offers_.end(), [offer](const Entry& item) {
             return item.summary.offer == offer;

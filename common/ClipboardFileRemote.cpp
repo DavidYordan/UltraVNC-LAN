@@ -75,17 +75,18 @@ void RemoteSession::Receive(Wire::Packet packet)
             offers_.pop_front();
         return;
     }
+    if (packet.command == Wire::Command::OfferRemoved) {
+        RemoveOffer(packet.offer);
+        return;
+    }
     const auto found = tasks_.find(packet.task);
     if (found == tasks_.end() || found->second->status != E_PENDING)
         return;
     auto& task = *found->second;
     if (task.finishingMove && packet.command == Wire::Command::MoveEnd) {
         task.status = packet.error == E_PENDING ? E_FAIL : packet.error;
-        if (task.status == S_OK) {
-            offers_.erase(std::remove_if(offers_.begin(), offers_.end(), [&task](const ReceivedOffer& offer) {
-                return offer.packet.offer == task.moveOffer;
-            }), offers_.end());
-        }
+        if (task.status == S_OK)
+            RemoveOffer(task.moveOffer);
     }
     else if (!task.finishingMove && packet.command == Wire::Command::Manifest && task.request == 0) {
         task.files = std::move(packet.files);
@@ -120,6 +121,13 @@ bool RemoteSession::Transmit(const Wire::Packet& packet)
 bool RemoteSession::Refresh()
 {
     return Transmit(Wire::Packet{});
+}
+
+void RemoteSession::RemoveOffer(uint64_t id)
+{
+    offers_.erase(std::remove_if(offers_.begin(), offers_.end(), [id](const ReceivedOffer& offer) {
+        return offer.packet.offer == id;
+    }), offers_.end());
 }
 
 std::vector<Wire::Packet> RemoteSession::Offers() const

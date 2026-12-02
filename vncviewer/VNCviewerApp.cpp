@@ -178,7 +178,10 @@ struct VNCviewerApp::LocalShares {
 		case Wire::Command::Refresh:
 		{
 			std::vector<Candidate> selections;
-			if (ReadSharedSelections(seen, selections) == S_OK) {
+			std::vector<std::wstring> removed;
+			if (SUCCEEDED(ReadSharedSelections(seen, selections, removed))) {
+				for (auto& retired : source.RemoveOffers(removed))
+					remote->Receive(std::move(retired));
 				for (auto& selection : selections) {
 					Wire::Packet offer;
 					if (source.Offer(std::move(selection), offer, true) == S_OK)
@@ -192,8 +195,14 @@ struct VNCviewerApp::LocalShares {
 			remote->Receive(source.Begin(request.offer, request.task, request.command == Wire::Command::BeginMove));
 			return true;
 		case Wire::Command::FinishMove:
-			remote->Receive(source.FinishMove(request.task));
+		{
+			std::wstring completed;
+			auto response = source.FinishMove(request.task, &completed);
+			if (!completed.empty())
+				RemoveSharedSelection(completed);
+			remote->Receive(std::move(response));
 			return true;
+		}
 		case Wire::Command::Read:
 			remote->Receive(source.Read(request));
 			return true;

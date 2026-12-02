@@ -320,6 +320,11 @@ public:
 		moveEnabled_.store(true);
 	}
 
+	void EnableOfferRemoval()
+	{
+		offerRemovalEnabled_.store(true);
+	}
+
 	void OfferChannel()
 	{
 		if (channelInvitation_ || !ClipboardPermission())
@@ -658,8 +663,13 @@ private:
 	{
 		using namespace ClipboardFiles;
 		std::vector<Candidate> selections;
-		if (ReadSharedSelections(seenShares_, selections) != S_OK)
+		std::vector<std::wstring> removed;
+		if (FAILED(ReadSharedSelections(seenShares_, selections, removed)))
 			return true;
+		for (const auto& retired : session_.RemoveOffers(removed)) {
+			if (offerRemovalEnabled_.load() && !Send(retired))
+				return false;
+		}
 		for (auto& selection : selections) {
 			if (!std::all_of(selection.files.begin(), selection.files.end(),
 				[this](const CandidateFile& file) { return Allowed(file.path); }))
@@ -690,7 +700,8 @@ private:
 
 	bool Refresh()
 	{
-		ReadLocalShares(false);
+		if (!ReadLocalShares(false))
+			return false;
 		for (const auto& offer : session_.Offers()) {
 			if (!Send(offer))
 				return false;
@@ -718,7 +729,13 @@ private:
 			response = session_.Begin(request.offer, request.task, request.command == Wire::Command::BeginMove);
 		}
 		else if (request.command == Wire::Command::FinishMove) {
-			response = session_.FinishMove(request.task);
+			std::wstring completed;
+			response = session_.FinishMove(request.task, &completed);
+			if (!completed.empty()) {
+				const HRESULT status = ClipboardFiles::RemoveSharedSelection(completed);
+				if (FAILED(status))
+					vnclog.Print(LL_INTERR, VNCLOG("Failed to remove completed clipboard move from history (0x%08lx)\n"), status);
+			}
 		}
 		else {
 			response = session_.Read(request);
@@ -794,6 +811,7 @@ private:
 	ULONGLONG nextDesktopCheck_ = 0;
 	std::atomic<bool> shellPasteEnabled_{false};
 	std::atomic<bool> moveEnabled_{false};
+	std::atomic<bool> offerRemovalEnabled_{false};
 	std::atomic<uint64_t> announcedPaste_{0};
 	std::thread worker_;
 	std::mutex pasteMutex_;
@@ -3713,6 +3731,7 @@ vncClientThread::run(void* arg)
 				bool fileChannelRequested = false;
 				bool fileDestinationRequested = false;
 				bool fileMoveRequested = false;
+				bool fileOfferRemovalRequested = false;
 				bool serverStateRequested = false;
 #ifdef _Gii
 				BOOL gii_set = FALSE;
@@ -3792,6 +3811,10 @@ vncClientThread::run(void* arg)
 					}
 					if (Swap32IfLE(encoding) == rfbEncodingClipboardMoveV1) {
 						fileMoveRequested = true;
+						continue;
+					}
+					if (Swap32IfLE(encoding) == rfbEncodingClipboardOfferRemovalV1) {
+						fileOfferRemovalRequested = true;
 						continue;
 					}
 
@@ -4004,6 +4027,8 @@ vncClientThread::run(void* arg)
 					m_client->SendServerStateUpdate(rfbClipboardFilesState,
 						m_client->m_fileClipboard ? rfbServerState_Enabled : rfbServerState_Disabled);
 					m_client->m_hasFileClipboard.store(m_client->m_fileClipboard != nullptr);
+					if (fileOfferRemovalRequested && m_client->m_fileClipboard)
+						m_client->m_fileClipboard->EnableOfferRemoval();
 					if (fileMoveRequested) {
 						if (m_client->m_fileClipboard)
 							m_client->m_fileClipboard->EnableMove();

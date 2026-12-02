@@ -227,14 +227,18 @@ HRESULT SaveSharedSelection(const ClipboardPaths& selection)
     }
 }
 
-HRESULT ReadSharedSelections(std::vector<std::wstring>& seen, std::vector<Candidate>& selections)
+HRESULT ReadSharedSelections(std::vector<std::wstring>& seen, std::vector<Candidate>& selections,
+    std::vector<std::wstring>& removed)
 {
     selections.clear();
+    removed.clear();
     try {
         Key key;
         const LSTATUS opened = OpenCatalogue(key, false);
-        if (opened == ERROR_FILE_NOT_FOUND)
+        if (opened == ERROR_FILE_NOT_FOUND) {
+            removed.swap(seen);
             return S_FALSE;
+        }
         if (opened != ERROR_SUCCESS)
             return HRESULT_FROM_WIN32(opened);
 
@@ -242,6 +246,16 @@ HRESULT ReadSharedSelections(std::vector<std::wstring>& seen, std::vector<Candid
         if (names.size() > SharedHistoryLimit)
             names.erase(names.begin(), names.end() - SharedHistoryLimit);
         std::vector<std::wstring> observed;
+        for (const auto& name : seen) {
+            if (std::binary_search(names.begin(), names.end(), name))
+                continue;
+            // Concurrent catalogue updates can shift enumeration indices.
+            DWORD size = 0;
+            if (RegQueryValueExW(key.value, name.c_str(), nullptr, nullptr, nullptr, &size) == ERROR_FILE_NOT_FOUND)
+                removed.push_back(name);
+            else
+                observed.push_back(name);
+        }
         for (const auto& name : names) {
             if (std::find(seen.begin(), seen.end(), name) == seen.end()) {
                 std::vector<BYTE> data;
@@ -250,6 +264,7 @@ HRESULT ReadSharedSelections(std::vector<std::wstring>& seen, std::vector<Candid
                 Candidate selection;
                 if (!DecodeSelection(data, selection))
                     continue;
+                selection.sharedRecord = name;
                 selections.push_back(std::move(selection));
             }
             observed.push_back(name);
@@ -259,6 +274,25 @@ HRESULT ReadSharedSelections(std::vector<std::wstring>& seen, std::vector<Candid
     }
     catch (const std::bad_alloc&) {
         selections.clear();
+        removed.clear();
+        return E_OUTOFMEMORY;
+    }
+}
+
+HRESULT RemoveSharedSelection(const std::wstring& record)
+{
+    if (record.size() != RecordNameLength || record[16] != L'{' || record.back() != L'}' ||
+        record.find(L'\0') != std::wstring::npos)
+        return E_INVALIDARG;
+    try {
+        Key key;
+        const LSTATUS opened = OpenCatalogue(key, true);
+        if (opened != ERROR_SUCCESS)
+            return HRESULT_FROM_WIN32(opened);
+        const LSTATUS removed = RegDeleteValueW(key.value, record.c_str());
+        return removed == ERROR_FILE_NOT_FOUND ? S_FALSE : HRESULT_FROM_WIN32(removed);
+    }
+    catch (const std::bad_alloc&) {
         return E_OUTOFMEMORY;
     }
 }

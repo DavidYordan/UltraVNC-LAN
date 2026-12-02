@@ -16,9 +16,10 @@ public:
     // The candidate is collected under the Windows session's user identity.
     HRESULT Offer(Candidate candidate, Wire::Packet& response, bool allowMove = false);
     std::vector<Wire::Packet> Offers() const;
+    std::vector<Wire::Packet> RemoveOffers(const std::vector<std::wstring>& records);
     Wire::Packet Begin(uint64_t offer, uint64_t task, bool move = false);
     Wire::Packet Read(const Wire::Packet& request);
-    Wire::Packet FinishMove(uint64_t task);
+    Wire::Packet FinishMove(uint64_t task, std::wstring* completedRecord = nullptr);
     void Cancel(uint64_t task);
     void Close();
 
@@ -32,6 +33,7 @@ private:
     struct Task {
         std::shared_ptr<Source> source;
         std::vector<uint64_t> supplied;
+        std::wstring sharedRecord;
         uint64_t offer = 0;
         uint32_t lastRequest = 0;
         bool reading = false;

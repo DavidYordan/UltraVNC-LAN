@@ -380,6 +380,50 @@ void TestSourceSession(const ScratchDirectory& scratch)
     CHECK_FILE(!Wire::ReadHeader(headerBytes, header));
 }
 
+void TestRemovedOffers(const ScratchDirectory& scratch)
+{
+    const auto path = scratch.Path(L"removed-offer.bin");
+    MakeFile(path);
+    Candidate candidate;
+    CHECK_FILE(CaptureCandidate(ClipboardPaths{{path}, false, 0}, candidate) == S_OK);
+    candidate.sharedRecord = L"record-to-remove";
+
+    SourceSession source;
+    Wire::Packet first, second;
+    CHECK_FILE(source.Offer(candidate, first) == S_OK);
+    candidate.sharedRecord = L"unrelated-record";
+    CHECK_FILE(source.Offer(candidate, second) == S_OK);
+    CHECK_FILE(source.Begin(first.offer, 1).command == Wire::Command::Manifest);
+
+    auto remote = RemoteSession::Attach([](const Wire::Packet&) { return true; });
+    remote->Receive(first);
+    remote->Receive(second);
+    const auto removed = source.RemoveOffers({L"record-to-remove"});
+    CHECK_FILE(removed.size() == 1 && removed.front().offer == first.offer);
+    const auto notice = RoundTrip(removed.front());
+    CHECK_FILE(notice.command == Wire::Command::OfferRemoved && notice.offer == first.offer);
+    CHECK_FILE(!Wire::IsSourceRequest(notice.command) && !Wire::IsTargetRequest(notice.command));
+    remote->Receive(notice);
+    const auto remaining = remote->Offers();
+    CHECK_FILE(remaining.size() == 1 && remaining.front().offer == second.offer);
+    CHECK_FILE(source.RemoveOffers({L"record-to-remove"}).empty());
+    CHECK_FILE(source.Begin(first.offer, 2).error == HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+
+    Wire::Packet read;
+    read.command = Wire::Command::Read;
+    read.task = 1;
+    read.request = 1;
+    read.length = static_cast<DWORD>(Contents.size());
+    CHECK_FILE(source.Read(read).bytes == std::vector<BYTE>(Contents.begin(), Contents.end()));
+
+    Wire::Packet invalid;
+    invalid.command = Wire::Command::OfferRemoved;
+    std::vector<BYTE> bytes;
+    CHECK_FILE(!Wire::Encode(invalid, bytes));
+    const Wire::Header header{Wire::Command::OfferRemoved, 8};
+    CHECK_FILE(!Wire::Decode(header, std::vector<BYTE>(8), invalid));
+}
+
 void TestRemoteFile(const ScratchDirectory& scratch)
 {
     const auto path = scratch.Path(L"remote-source.bin");
@@ -452,6 +496,7 @@ void TestMoveAuthorization(const ScratchDirectory& scratch)
     MakeFile(path);
     Candidate candidate;
     CHECK_FILE(CaptureCandidate(ClipboardPaths{{folder}, true, 0}, candidate) == S_OK);
+    candidate.sharedRecord = L"pending-cut";
 
     SourceSession source;
     Wire::Packet offer;
@@ -463,7 +508,8 @@ void TestMoveAuthorization(const ScratchDirectory& scratch)
 
     CHECK_FILE(source.Offer(candidate, offer, true) == S_OK);
     CHECK_FILE(source.Begin(offer.offer, 2, true).command == Wire::Command::Manifest);
-    CHECK_FILE(source.FinishMove(2).error == E_ACCESSDENIED);
+    std::wstring completed = L"previous-cut";
+    CHECK_FILE(source.FinishMove(2, &completed).error == E_ACCESSDENIED && completed.empty());
     Wire::Packet read;
     read.command = Wire::Command::Read;
     read.task = 2;
@@ -484,8 +530,9 @@ void TestMoveAuthorization(const ScratchDirectory& scratch)
     CHECK_FILE(source.Read(read).command == Wire::Command::Data);
     const auto added = folder + L"\\added-after-start.bin";
     MakeFile(added);
-    const auto moved = RoundTrip(source.FinishMove(3));
+    const auto moved = RoundTrip(source.FinishMove(3, &completed));
     CHECK_FILE(moved.command == Wire::Command::MoveEnd && FAILED(moved.error));
+    CHECK_FILE(completed.empty());
     CHECK_FILE(std::filesystem::exists(path) && std::filesystem::exists(added));
 }
 
@@ -973,6 +1020,7 @@ int TestClipboardFiles()
     TestStableSource(scratch);
     TestDataObject(scratch);
     TestSourceSession(scratch);
+    TestRemovedOffers(scratch);
     TestRemoteFile(scratch);
     TestMoveAuthorization(scratch);
     TestPasteRelay(scratch);

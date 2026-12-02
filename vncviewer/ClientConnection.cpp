@@ -4846,6 +4846,7 @@ void ClientConnection::SetFormatAndEncodings()
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardPasteV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardDestinationV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardMoveV1);
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardOfferRemovalV1);
 		if (!m_Is_Listening && m_connectionType == DIRECT_TCP)
 			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardChannelV1);
 	}

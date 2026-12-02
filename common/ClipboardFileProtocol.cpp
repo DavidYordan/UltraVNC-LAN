@@ -116,7 +116,8 @@ bool CheckLength(Command command, size_t length)
     case Command::Data: return length >= 12 && length <= 12 + ChunkBytes;
     case Command::PasteData: return length >= 12 && length <= 12 + ChunkBytes;
     case Command::Cancel:
-    case Command::FinishMove: return length == 8;
+    case Command::FinishMove:
+    case Command::OfferRemoved: return length == 8;
     case Command::Failed: return length == 16;
     case Command::PasteError: return length == 16;
     case Command::PastePrepare:
@@ -170,6 +171,11 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
         packet.cut = cut != 0;
         break;
     }
+    case Command::OfferRemoved:
+        packet.offer = input.Number(8);
+        if (!packet.offer)
+            return false;
+        break;
     case Command::Begin:
     case Command::BeginMove:
         packet.offer = input.Number(8);
@@ -258,6 +264,11 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
         output.Number(packet.offer, 8);
         output.Number(packet.cut, 1);
         output.Files(packet.files);
+        return true;
+    case Command::OfferRemoved:
+        if (!packet.offer)
+            return false;
+        output.Number(packet.offer, 8);
         return true;
     case Command::Begin:
     case Command::BeginMove:

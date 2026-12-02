@@ -6,7 +6,10 @@ namespace ClipboardFiles {
 
 // The catalogue contains references and file identities for this Windows user and session.
 HRESULT SaveSharedSelection(const ClipboardPaths& selection);
-HRESULT ReadSharedSelections(std::vector<std::wstring>& seen, std::vector<Candidate>& selections);
+// Record names removed since the previous successful read are reported separately.
+HRESULT ReadSharedSelections(std::vector<std::wstring>& seen, std::vector<Candidate>& selections,
+    std::vector<std::wstring>& removed);
+HRESULT RemoveSharedSelection(const std::wstring& record);
 
 enum class PasteConsumer { Server, Viewer };
 
