@@ -309,6 +309,11 @@ public:
 		}
 	}
 
+	void EnableShellPaste()
+	{
+		shellPasteEnabled_.store(true);
+	}
+
 	void OfferChannel()
 	{
 		if (channelInvitation_ || !ClipboardPermission())
@@ -461,7 +466,8 @@ private:
 		return pasteCancelled_ || stopPaste_;
 	}
 
-	HRESULT Paste(const ClipboardFiles::ExplorerFolder& folder, ClipboardFiles::Wire::Packet&& request)
+	HRESULT Paste(const ClipboardFiles::ExplorerFolder& folder, const ClipboardFiles::SharedDestination& destination,
+		ClipboardFiles::Wire::Packet&& request)
 	{
 		using namespace ClipboardFiles;
 		auto transport = RemoteSession::Attach([this](const Wire::Packet& frame) {
@@ -482,7 +488,8 @@ private:
 			pasteTransport_ = transport;
 		}
 		const auto cancelled = [this] { return PasteCancelled() || !ClipboardPermission(); };
-		const HRESULT result = PasteIntoExplorer(folder, source, cancelled);
+		const HRESULT result = destination.path.empty() ? PasteIntoExplorer(folder, source, cancelled) :
+			CopyToDirectory(destination, *source, cancelled);
 		transport->Disconnect();
 		{
 			std::lock_guard<std::mutex> lock(pasteMutex_);
@@ -500,6 +507,7 @@ private:
 		const bool asUser = selected && ImpersonateLoggedOnUser(token_);
 		const HRESULT ole = asUser ? OleInitialize(nullptr) : E_ACCESSDENIED;
 		ExplorerFolder folder;
+		SharedDestination destination;
 		uint64_t lastPrepare = 0;
 		uint64_t preparedTask = 0;
 		ULONGLONG expiry = 0;
@@ -526,15 +534,21 @@ private:
 					if (!ClipboardPermission() || !OnUserDesktop() || PasteCancelled()) {
 						reply.error = E_ACCESSDENIED;
 					}
-					else if (request.command == Wire::Command::PastePrepare) {
+					else if (request.command == Wire::Command::PastePrepare || request.command == Wire::Command::PastePrepareTo) {
 						if (request.task <= lastPrepare) {
 							reply.error = E_ACCESSDENIED;
 						}
 						else {
 							lastPrepare = request.task;
 							preparedTask = 0;
-							reply.error = CaptureExplorerFolder(folder);
-							if (SUCCEEDED(reply.error) && !Allowed(folder.path))
+							destination = {};
+							if (request.command == Wire::Command::PastePrepare)
+								reply.error = CaptureExplorerFolder(folder);
+							else if (shellPasteEnabled_.load() && request.destination == announcedPaste_.load())
+								reply.error = ClaimSharedPasteRequest(PasteConsumer::Server, request.destination, destination);
+							else
+								reply.error = HRESULT_FROM_WIN32(ERROR_RETRY);
+							if (SUCCEEDED(reply.error) && !Allowed(destination.path.empty() ? folder.path : destination.path))
 								reply.error = E_ACCESSDENIED;
 							if (SUCCEEDED(reply.error)) {
 								preparedTask = request.task;
@@ -548,7 +562,7 @@ private:
 					}
 					else {
 						preparedTask = 0;
-						reply.error = Paste(folder, std::move(request));
+						reply.error = Paste(folder, destination, std::move(request));
 					}
 				}
 				if (SUCCEEDED(reply.error))
@@ -651,6 +665,23 @@ private:
 		return true;
 	}
 
+	bool AnnounceShellPaste()
+	{
+		using namespace ClipboardFiles;
+		if (!shellPasteEnabled_.load())
+			return true;
+		SharedPasteRequest request;
+		if (ReadSharedPasteRequest(PasteConsumer::Server, request) != S_OK || request.id == announcedPaste_.load() ||
+			!Allowed(request.destination.path))
+			return true;
+		Wire::Packet intent;
+		intent.command = Wire::Command::PasteIntent;
+		intent.destination = request.id;
+		intent.targetPath = std::move(request.destination.path);
+		announcedPaste_.store(request.id);
+		return Send(intent);
+	}
+
 	bool Refresh()
 	{
 		ReadLocalShares(false);
@@ -725,7 +756,7 @@ private:
 				}
 				if (Clock::now() >= nextScan) {
 					nextScan = Clock::now() + std::chrono::seconds(1);
-					if (CanRead(false) && !ReadLocalShares(true)) {
+					if (CanRead(false) && (!ReadLocalShares(true) || !AnnounceShellPaste())) {
 						client_.m_socket->Close();
 						break;
 					}
@@ -751,6 +782,8 @@ private:
 	bool stopping_ = false;
 	bool userAvailable_ = false;
 	ULONGLONG nextDesktopCheck_ = 0;
+	std::atomic<bool> shellPasteEnabled_{false};
+	std::atomic<uint64_t> announcedPaste_{0};
 	std::thread worker_;
 	std::mutex pasteMutex_;
 	std::condition_variable pasteWake_;
@@ -3664,6 +3697,7 @@ vncClientThread::run(void* arg)
 				bool fileClipboardRequested = false;
 				bool filePasteRequested = false;
 				bool fileChannelRequested = false;
+				bool fileDestinationRequested = false;
 				bool serverStateRequested = false;
 #ifdef _Gii
 				BOOL gii_set = FALSE;
@@ -3730,6 +3764,10 @@ vncClientThread::run(void* arg)
 					}
 					if (Swap32IfLE(encoding) == rfbEncodingClipboardChannelV1) {
 						fileChannelRequested = true;
+						continue;
+					}
+					if (Swap32IfLE(encoding) == rfbEncodingClipboardDestinationV1) {
+						fileDestinationRequested = true;
 						continue;
 					}
 
@@ -3930,6 +3968,8 @@ vncClientThread::run(void* arg)
 						const bool paste = m_client->m_fileClipboard && m_client->m_fileClipboard->EnablePaste();
 						m_client->SendServerStateUpdate(rfbClipboardPasteState,
 							paste ? rfbServerState_Enabled : rfbServerState_Disabled);
+						if (paste && fileDestinationRequested)
+							m_client->m_fileClipboard->EnableShellPaste();
 						if (paste && fileChannelRequested && m_client->authAttempted && !m_auth &&
 							!m_client->m_outgoing && !m_socket->IsForwarded())
 							m_client->m_fileClipboard->OfferChannel();

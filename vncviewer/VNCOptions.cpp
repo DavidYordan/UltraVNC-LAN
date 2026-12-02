@@ -193,6 +193,7 @@ VNCOptions::VNCOptions()
 	m_configSpecified = false;
 	m_configFilename[0] = '\0';
 	m_listening = false;
+	m_trayOnly = false;
 	m_listenPort = INCOMING_PORT_OFFSET;
 	m_restricted = false;
 	m_ipv6 = false;
@@ -382,6 +383,7 @@ VNCOptions& VNCOptions::operator=(VNCOptions& s)
 	_tcscpy_s(m_configFilename, 260, s.m_configFilename);
 
 	m_listening = s.m_listening;
+	m_trayOnly = s.m_trayOnly;
 	m_listenPort = s.m_listenPort;
 	m_restricted = s.m_restricted;
 	m_ipv6 = s.m_ipv6;
@@ -524,6 +526,10 @@ void VNCOptions::SetFromCommandLine(LPTSTR szCmdLine) {
 			m_NoStatus = true;
 			ShowUsage();
 			exit(1);
+		}
+		else if (SwitchMatch(args[j], _T("tray")))
+		{
+			m_trayOnly = true;
 		}
 		else if (SwitchMatch(args[j], _T("listen")))
 		{

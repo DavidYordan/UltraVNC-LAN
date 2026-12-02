@@ -72,7 +72,11 @@ Daemon::Daemon(int port, bool ipv6)
 	m_nPort = port;
 
 	// Create a listening socket
-	if (ipv6) {
+	if (!port) {
+		if (m_hmenu)
+			DeleteMenu(GetSubMenu(m_hmenu, 0), ID_LISTEN_MODE, MF_BYCOMMAND);
+	}
+	else if (ipv6) {
 		struct sockaddr_in6 addr6;
 		memset(&addr6, 0, sizeof(addr6));
 		addr6.sin6_family = AF_INET6;
@@ -204,7 +208,7 @@ bool Daemon::SendTrayMsg(DWORD msg)
 	// Phil Money @ Advantig, LLC 7-9-2005
 	// Load icons from main executable, not language DLL
 	extern HINSTANCE hInstance;
-if (GetListenMode()){ 
+if (!m_nPort || GetListenMode()) {
         m_nid.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDR_TRAY));
 	}else{ 
         m_nid.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDR_TRAY_DISABLED)); // Phil Money @ Advantig, LLC 7-9-2005
@@ -215,14 +219,16 @@ if (GetListenMode()){
 	m_nid.uCallbackMessage = WM_TRAYNOTIFY;
 	m_nid.szTip[0] = '\0';
 	// Use resource string as tip if there is one
-	if (LoadString(m_hInstResDLL, IDR_TRAY, m_nid.szTip, _countof(m_nid.szTip))) {
+	if (LoadString(m_hInstResDLL, m_nPort ? IDR_TRAY : IDS_VIEWER_TRAY, m_nid.szTip, _countof(m_nid.szTip))) {
 		m_nid.uFlags |= NIF_TIP;
 	}
 
 	// sf@2003 - Add the port number to the tip
-	TCHAR szTmp[16];
-	_sntprintf_s(szTmp, _countof(szTmp), _TRUNCATE, _T(" - Port:%ld"), m_nPort);
-	_tcscat_s(m_nid.szTip, _countof(m_nid.szTip), szTmp);
+	if (m_nPort) {
+		TCHAR szTmp[16];
+		_sntprintf_s(szTmp, _countof(szTmp), _TRUNCATE, _T(" - Port:%ld"), m_nPort);
+		_tcscat_s(m_nid.szTip, _countof(m_nid.szTip), szTmp);
+	}
 
 	return (bool) (Shell_NotifyIcon(msg, &m_nid) != 0);
 }

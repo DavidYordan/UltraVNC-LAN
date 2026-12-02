@@ -93,6 +93,7 @@ extern const UINT FileTransferSendPacketMessage;
 #define WM_SETSCALING WM_USER+101
 #define WM_SETVIEWONLY WM_USER+102
 #define WM_GETSCALING WM_USER+103
+#define WM_SHARE_PASTE (WM_USER + 104)
 
 
 #define TIGHT_ZLIB_BUFFER_SIZE 512 // Tight encoding
@@ -508,6 +509,7 @@ private:
 
 	// Modif sf@2002 - File Transfer
 	friend class FileTransfer;  
+	friend class VNCviewerApp;
 	friend struct TLSPlugin;
 
 	// Modif sf@2002 - Server Scaling
@@ -531,11 +533,20 @@ private:
 	void ReadFileClipboard();
 	void DisconnectFileClipboard();
 	void ShowFileClipboardPaste();
+	void ShowQueuedFileClipboardPaste();
+	bool QueueFileClipboardPaste(std::shared_ptr<ClipboardFiles::RemoteSession> remote, uint64_t destination, std::wstring path);
 	void PollFileClipboardPaste();
 	void AddFileClipboardButton();
 	std::shared_ptr<ClipboardFiles::RemoteSession> m_remoteFileClipboard;
 	struct FileClipboardChannel;
 	std::shared_ptr<FileClipboardChannel> m_fileClipboardChannel;
+	struct ClipboardPasteIntent {
+		std::shared_ptr<ClipboardFiles::RemoteSession> remote;
+		uint64_t destination;
+		std::wstring path;
+	};
+	std::shared_ptr<ClipboardPasteIntent> m_clipboardPasteIntent;
+	bool m_clipboardPickerOpen = false;
 	struct ClipboardPasteUi {
 		std::atomic<bool> cancelled{false};
 		std::atomic<bool> finished{false};

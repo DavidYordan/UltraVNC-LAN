@@ -1543,6 +1543,7 @@ BEGIN
     IDS_FILE_PASTE_CHANGED  "The target folder or focus changed. Start the paste again."
     IDS_FILE_PASTE_CLIPBOARD "The target clipboard contains a cut selection or a format that cannot be preserved."
     IDS_FILE_PASTE_FAILED   "File paste failed (%08lX)."
+    IDS_VIEWER_TRAY         "UltraVNC-LAN Viewer"
 END
 
 #endif    // English (Neutral) resources

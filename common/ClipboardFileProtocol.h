@@ -11,6 +11,7 @@ constexpr uint8_t Version = 1;
 constexpr size_t HeaderBytes = 8;
 constexpr DWORD ChunkBytes = 64 * 1024;
 constexpr size_t ChannelTicketBytes = 32;
+constexpr size_t MaxTargetPathUnits = 32762;
 constexpr size_t MaxBodyBytes = 8 + 4 + MaxFileDescriptors * (2 + 2 * (MAX_PATH - 1) + 1 + 8 + 8);
 
 enum class Command : uint8_t {
@@ -31,6 +32,8 @@ enum class Command : uint8_t {
     PasteEnd,
     PasteCancel,
     ChannelOffer,
+    PasteIntent,
+    PastePrepareTo,
 };
 
 struct Header {
@@ -51,6 +54,8 @@ struct Packet {
     std::vector<Descriptor> files;
     std::vector<BYTE> bytes;
     std::array<BYTE, ChannelTicketBytes> channelTicket{};
+    uint64_t destination = 0;
+    std::wstring targetPath;
 };
 
 bool ReadHeader(const BYTE (&bytes)[HeaderBytes], Header& header);

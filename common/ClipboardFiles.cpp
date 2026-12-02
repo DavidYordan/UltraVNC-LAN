@@ -145,6 +145,12 @@ bool SameIdentity(const FileIdentity& a, const FileIdentity& b)
         a.size == b.size && a.directory == b.directory;
 }
 
+bool SameDirectory(const FileIdentity& a, const FileIdentity& b)
+{
+    return a.directory && b.directory && a.volume == b.volume &&
+        std::memcmp(&a.id, &b.id, sizeof(a.id)) == 0 && CompareFileTime(&a.created, &b.created) == 0;
+}
+
 constexpr DWORD OpenFlags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
 constexpr DWORD ShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
@@ -872,7 +878,27 @@ HRESULT WriteCopy(const std::wstring& name, Source& source, size_t index, std::v
 
 }
 
-HRESULT CopyToDirectory(const std::wstring& destination, Source& source, const std::function<bool()>& cancelled)
+HRESULT CaptureSharedDestination(std::wstring path, SharedDestination& destination)
+{
+    try {
+        if (!NormalizePath(path, true))
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        FileIdentity identity;
+        const HRESULT status = Inspect(path, identity);
+        if (FAILED(status))
+            return status;
+        if (!identity.directory)
+            return HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+        destination = {std::move(path), identity};
+        return S_OK;
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+}
+
+static HRESULT CopyToDirectory(const std::wstring& destination, const FileIdentity* expected, Source& source,
+    const std::function<bool()>& cancelled)
 {
     try {
         auto target = destination;
@@ -892,6 +918,14 @@ HRESULT CopyToDirectory(const std::wstring& destination, Source& source, const s
         status = LockDirectory(base, directory);
         if (FAILED(status))
             return status;
+        if (expected) {
+            FileIdentity actual;
+            status = Identity(directory.Get(), actual);
+            if (FAILED(status))
+                return status;
+            if (!SameDirectory(*expected, actual))
+                return HRESULT_FROM_WIN32(ERROR_RETRY);
+        }
         if (base.back() != L'\\')
             base += L'\\';
 
@@ -958,6 +992,16 @@ HRESULT CopyToDirectory(const std::wstring& destination, Source& source, const s
     catch (const std::bad_alloc&) {
         return E_OUTOFMEMORY;
     }
+}
+
+HRESULT CopyToDirectory(const std::wstring& destination, Source& source, const std::function<bool()>& cancelled)
+{
+    return CopyToDirectory(destination, nullptr, source, cancelled);
+}
+
+HRESULT CopyToDirectory(const SharedDestination& destination, Source& source, const std::function<bool()>& cancelled)
+{
+    return CopyToDirectory(destination.path, &destination.identity, source, cancelled);
 }
 
 HRESULT CreateDataObject(std::shared_ptr<Source> source, IDataObject** object,

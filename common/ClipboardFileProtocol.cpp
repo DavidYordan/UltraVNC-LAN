@@ -122,8 +122,23 @@ bool CheckLength(Command command, size_t length)
     case Command::PasteCancel: return length == 8;
     case Command::PasteEnd: return length == 12;
     case Command::ChannelOffer: return length == ChannelTicketBytes;
+    case Command::PasteIntent: return length >= 14 && length <= 8 + 2 * MaxTargetPathUnits && length % 2 == 0;
+    case Command::PastePrepareTo: return length == 16;
     }
     return false;
+}
+
+bool SafeTargetLabel(const std::wstring& path)
+{
+    if (path.size() < 3 || path.size() > MaxTargetPathUnits || path[1] != L':' || path[2] != L'\\')
+        return false;
+    if (!((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')))
+        return false;
+    for (wchar_t unit : path) {
+        if (unit < 32)
+            return false;
+    }
+    return true;
 }
 
 bool CheckFiles(const std::vector<Descriptor>& files, size_t maximum, bool rootsOnly)
@@ -208,6 +223,19 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
         for (auto& byte : packet.channelTicket)
             byte = static_cast<BYTE>(input.Number(1));
         break;
+    case Command::PasteIntent:
+        packet.destination = input.Number(8);
+        for (size_t unit = 8; unit < body.size(); unit += 2)
+            packet.targetPath.push_back(static_cast<wchar_t>(input.Number(2)));
+        if (!packet.destination || !SafeTargetLabel(packet.targetPath))
+            return false;
+        break;
+    case Command::PastePrepareTo:
+        packet.task = input.Number(8);
+        packet.destination = input.Number(8);
+        if (!packet.task || !packet.destination)
+            return false;
+        break;
     }
     return input.Done();
 }
@@ -283,6 +311,19 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
         for (auto byte : packet.channelTicket)
             output.Number(byte, 1);
         return true;
+    case Command::PasteIntent:
+        if (!packet.destination || !SafeTargetLabel(packet.targetPath))
+            return false;
+        output.Number(packet.destination, 8);
+        for (const wchar_t unit : packet.targetPath)
+            output.Number(unit, 2);
+        return true;
+    case Command::PastePrepareTo:
+        if (!packet.task || !packet.destination)
+            return false;
+        output.Number(packet.task, 8);
+        output.Number(packet.destination, 8);
+        return true;
     }
     return false;
 }
@@ -297,7 +338,7 @@ bool IsSourceRequest(Command command)
 
 bool IsTargetRequest(Command command)
 {
-    return command == Command::PastePrepare || command == Command::PasteStart ||
+    return command == Command::PastePrepare || command == Command::PastePrepareTo || command == Command::PasteStart ||
         command == Command::PasteData || command == Command::PasteError || command == Command::PasteCancel;
 }
 

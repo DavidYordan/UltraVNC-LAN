@@ -150,17 +150,45 @@ int RunLocalServer()
 
 }
 
-bool RunShareCommand(int& exitCode)
+bool RunShareCommand(PasteConsumer consumer, int& exitCode)
 {
     int count = 0;
     LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!arguments)
         return false;
-    const bool requested = count > 1 && _wcsicmp(arguments[1], L"-share-command") == 0;
-    LocalFree(arguments);
-    if (requested)
+    struct Arguments { LPWSTR* value; ~Arguments() { LocalFree(value); } } memory{arguments};
+    if (count > 1 && _wcsicmp(arguments[1], L"-share-command") == 0) {
         exitCode = RunLocalServer();
-    return requested;
+        return true;
+    }
+    if (count < 2 || _wcsicmp(arguments[1], L"-share-paste-here") != 0)
+        return false;
+    HRESULT status = E_INVALIDARG;
+    try {
+        if (count == 3) {
+            std::wstring folder(arguments[2]);
+            // The installer appends \\. so a drive-root backslash never escapes the closing quote.
+            if (folder.size() > 2 && folder.compare(folder.size() - 2, 2, L"\\.") == 0) {
+                folder.resize(folder.size() - 2);
+                while (folder.size() > 3 && folder.back() == L'\\')
+                    folder.pop_back();
+                if (folder.size() == 2 && folder.back() == L':')
+                    folder.push_back(L'\\');
+                status = SaveSharedPasteRequest(std::move(folder), consumer);
+            }
+        }
+    }
+    catch (const std::bad_alloc&) {
+        status = E_OUTOFMEMORY;
+    }
+    if (FAILED(status)) {
+        const bool chinese = GetUserDefaultUILanguage() == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
+        const wchar_t* message = chinese ? L"\u65e0\u6cd5\u5c06\u6b64\u6587\u4ef6\u5939\u7528\u4f5c\u5171\u4eab\u7c98\u8d34\u7684\u76ee\u6807\u3002" :
+            L"This folder could not be selected as the destination for the shared paste.";
+        MessageBoxW(nullptr, message, L"UltraVNC-LAN", MB_OK | MB_ICONWARNING);
+    }
+    exitCode = SUCCEEDED(status) ? 0 : 1;
+    return true;
 }
 
 }

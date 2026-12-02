@@ -450,7 +450,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PSTR szCmdLine2
 	SetDllDirectory(TEXT(""));
 	SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
 	int shareExit = 0;
-	if (ClipboardFiles::RunShareCommand(shareExit))
+	if (ClipboardFiles::RunShareCommand(ClipboardFiles::PasteConsumer::Server, shareExit))
 		return shareExit;
 	settings = SettingsManager::getInstance();
 
@@ -736,6 +736,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PSTR szCmdLine2
 				return return2(0);
 			}
 
+			if (strcmp(&szCmdLine[i], "-registerservice") == 0)
+				return return2(UltraVNCService::install_service());
 			if (strncmp(&szCmdLine[i], winvncInstallService, strlen(winvncInstallService)) == 0)
 			{
 				// rest of command line service name, if provided.

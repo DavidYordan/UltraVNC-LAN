@@ -71,6 +71,7 @@ VNCviewerApp::VNCviewerApp(HINSTANCE hInstance, LPTSTR szCmdLine) {
 	}
 	vnclog.Print(3, _T("Started and Winsock (v %d) initialised\n"), wsaData.wVersion);
 	LowLevelHook::Initialize(hInstance);
+	m_localPasteTimer = SetTimer(nullptr, 0, 1000, LocalPasteTimer);
 
 }
 
@@ -108,7 +109,7 @@ void VNCviewerApp::DeregisterConnection(ClientConnection *pConn) {
 
 			// No clients left? then we should finish, unless we're in
 			// listening mode.
-			if ((m_clilist[0] == NULL) && (!pApp->m_options.m_listening))
+			if (m_clilist[0] == NULL && !m_options.m_listening && !m_options.m_trayOnly)
 				PostQuitMessage(0);
 
 			return;
@@ -182,10 +183,44 @@ std::shared_ptr<ClipboardFiles::RemoteSession> VNCviewerApp::LocalFileShares()
 	return m_localShares->remote->Refresh() ? m_localShares->remote : nullptr;
 }
 
-std::vector<VNCviewerApp::ClipboardPeer> VNCviewerApp::FileClipboardPeers(const ClientConnection* target)
+void CALLBACK VNCviewerApp::LocalPasteTimer(HWND, UINT, UINT_PTR id, DWORD)
+{
+	if (pApp && pApp->m_localPasteTimer == id) {
+		try { pApp->PollLocalFilePaste(); }
+		catch (const std::bad_alloc&) {}
+	}
+}
+
+void VNCviewerApp::PollLocalFilePaste()
+{
+	using namespace ClipboardFiles;
+	const HANDLE token = OpenShareUserToken();
+	if (!token)
+		return;
+	const bool impersonating = ImpersonateLoggedOnUser(token) != FALSE;
+	CloseHandle(token);
+	if (!impersonating)
+		return;
+	SharedPasteRequest request;
+	const HRESULT found = ReadSharedPasteRequest(PasteConsumer::Viewer, request);
+	RevertToSelf();
+	if (found != S_OK || request.id == m_lastLocalPaste)
+		return;
+
+	omni_mutex_lock lock(m_clilistMutex);
+	for (const auto connection : m_clilist) {
+		if (connection && connection->m_hwndcn && connection->FileClipboardSession() &&
+			connection->QueueFileClipboardPaste(nullptr, request.id, request.destination.path)) {
+			m_lastLocalPaste = request.id;
+			break;
+		}
+	}
+}
+
+std::vector<VNCviewerApp::ClipboardPeer> VNCviewerApp::FileClipboardPeers(const ClientConnection* target, bool includeLocal)
 {
 	std::vector<ClipboardPeer> peers;
-	if (auto local = LocalFileShares()) {
+	if (auto local = includeLocal ? LocalFileShares() : nullptr) {
 		wchar_t computer[MAX_COMPUTERNAME_LENGTH + 1]{};
 		DWORD length = ARRAYSIZE(computer);
 		if (GetComputerNameW(computer, &length))
@@ -220,6 +255,10 @@ bool VNCviewerApp::ManagedClipboard()
 
 
 VNCviewerApp::~VNCviewerApp() {
+	if (m_localPasteTimer) {
+		KillTimer(nullptr, m_localPasteTimer);
+		m_localPasteTimer = 0;
+	}
 	if (m_localShares)
 		m_localShares->remote->Disconnect();
 	LowLevelHook::Release();

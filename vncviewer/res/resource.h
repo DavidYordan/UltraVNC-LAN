@@ -693,6 +693,7 @@
 #define IDS_FILE_PASTE_CHANGED           50420
 #define IDS_FILE_PASTE_CLIPBOARD         50421
 #define IDS_FILE_PASTE_FAILED            50422
+#define IDS_VIEWER_TRAY                  50423
 #define ID_FILE_PASTE                    50992
 
 // Next default values for new objects

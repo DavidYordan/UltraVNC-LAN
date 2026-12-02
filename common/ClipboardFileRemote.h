@@ -32,7 +32,7 @@ public:
     bool CanPaste() const;
     // Runs on a worker. There is only one outstanding read per paste.
     HRESULT PasteFrom(const std::shared_ptr<RemoteSession>& source, uint64_t offer,
-        const std::function<bool()>& cancelled, const std::function<void(DWORD)>& supplied = {});
+        const std::function<bool()>& cancelled, const std::function<void(DWORD)>& supplied = {}, uint64_t destination = 0);
     void Disconnect();
 
 private:

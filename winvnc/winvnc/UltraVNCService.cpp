@@ -31,7 +31,7 @@
 SERVICE_STATUS UltraVNCService::serviceStatus{};
 SERVICE_STATUS_HANDLE UltraVNCService::serviceStatusHandle = NULL;
 char UltraVNCService::service_path[MAX_PATH]{};
-char UltraVNCService::service_name[256] = "uvnc_service";
+char UltraVNCService::service_name[256] = "UltraVNC-LAN";
 char UltraVNCService::app_path[MAX_PATH]{};
 int UltraVNCService::kickrdp = 0;
 PROCESS_INFORMATION  UltraVNCService::ProcessInfo{};

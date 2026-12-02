@@ -8,10 +8,21 @@ namespace ClipboardFiles {
 HRESULT SaveSharedSelection(const ClipboardPaths& selection);
 HRESULT ReadSharedSelections(std::vector<std::wstring>& seen, std::vector<Candidate>& selections);
 
+enum class PasteConsumer { Server, Viewer };
+
+struct SharedPasteRequest {
+    uint64_t id = 0;
+    SharedDestination destination;
+};
+
+HRESULT SaveSharedPasteRequest(std::wstring folder, PasteConsumer consumer);
+HRESULT ReadSharedPasteRequest(PasteConsumer consumer, SharedPasteRequest& request);
+HRESULT ClaimSharedPasteRequest(PasteConsumer consumer, uint64_t id, SharedDestination& destination);
+
 // Returns an impersonation token for the desktop shell. Close it with CloseHandle.
 HANDLE OpenShareUserToken();
 
 // Starts the local COM server only when Explorer activates an installed share verb.
-bool RunShareCommand(int& exitCode);
+bool RunShareCommand(PasteConsumer consumer, int& exitCode);
 
 }

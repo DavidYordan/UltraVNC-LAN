@@ -170,7 +170,7 @@ HRESULT RemoteSession::Bind(uint64_t id, std::vector<Descriptor> files, std::sha
 }
 
 HRESULT RemoteSession::PasteFrom(const std::shared_ptr<RemoteSession>& from, uint64_t offer,
-    const std::function<bool()>& cancelled, const std::function<void(DWORD)>& supplied)
+    const std::function<bool()>& cancelled, const std::function<void(DWORD)>& supplied, uint64_t destination)
 {
     if (!from || from.get() == this || !offer)
         return E_INVALIDARG;
@@ -178,7 +178,8 @@ HRESULT RemoteSession::PasteFrom(const std::shared_ptr<RemoteSession>& from, uin
     try {
         job = std::make_shared<PasteJob>();
         Wire::Packet prepare;
-        prepare.command = Wire::Command::PastePrepare;
+        prepare.command = destination ? Wire::Command::PastePrepareTo : Wire::Command::PastePrepare;
+        prepare.destination = destination;
         bool sent;
         {
             std::lock_guard<std::mutex> send(sendMutex_);

@@ -50,6 +50,7 @@ public:
 
 	// process options
 	bool	m_listening;
+	bool	m_trayOnly;
 	int     m_listenPort;
 	bool	m_connectionSpecified;
 	bool	m_configSpecified;

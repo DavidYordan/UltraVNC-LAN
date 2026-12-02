@@ -37,6 +37,7 @@ LicenseFile=..\LICENSE
 Compression=lzma2
 SolidCompression=yes
 CloseApplicationsFilter=winvnc.exe,vncviewer.exe,vnchooks.dll,vnclang_zh.dll,winvnclang_zh.dll
+CloseApplications=no
 RestartApplications=no
 ChangesAssociations=yes
 #if TargetArch == "x64"
@@ -60,15 +61,27 @@ Name: custom; Description: "{cm:CustomInstall}"; Flags: iscustom
 Name: viewer; Description: "{cm:LanViewer}"; Types: full viewer
 Name: server; Description: "{cm:LanServer}"; Types: full server
 
+[Tasks]
+Name: autostartserver; Description: "{cm:AutoStartServer}"; Components: server
+Name: autostartviewer; Description: "{cm:AutoStartViewer}"; Components: viewer
+
 [CustomMessages]
 en.LanViewer=UltraVNC-LAN Viewer
 en.LanServer=UltraVNC-LAN Server
 en.LanServerSettings=UltraVNC-LAN Server Settings
 en.ShareCopy=UltraVNC-LAN - Share copy
+en.SharePaste=UltraVNC-LAN - Paste shared files here
+en.AutoStartServer=Start the Server automatically when Windows starts
+en.AutoStartViewer=Show the Viewer in the notification area when I sign in
+en.ServiceSetupError=The UltraVNC-LAN service could not be registered.
 zh.LanViewer=UltraVNC-LAN 主控端
 zh.LanServer=UltraVNC-LAN 被控端
 zh.LanServerSettings=UltraVNC-LAN 被控端设置
 zh.ShareCopy=UltraVNC-LAN - 共享复制
+zh.SharePaste=UltraVNC-LAN - 共享粘贴到此处
+zh.AutoStartServer=Windows 启动时自动启动被控端
+zh.AutoStartViewer=登录 Windows 后在通知区域启动主控端
+zh.ServiceSetupError=无法注册 UltraVNC-LAN 服务。
 
 [Files]
 Source: "{#PayloadDir}\vncviewer.exe"; DestDir: "{app}"; Components: viewer; Flags: ignoreversion
@@ -79,6 +92,10 @@ Source: "{#PayloadDir}\languages\winvnclang_zh.dll"; DestDir: "{app}\languages";
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
 [Registry]
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "UltraVNC-LAN Viewer"; ValueData: """{app}\vncviewer.exe"" -tray"; Components: viewer; Tasks: autostartviewer; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste"; ValueType: string; ValueName: "MUIVerb"; ValueData: "{cm:SharePaste}"; Components: viewer or server; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste\command"; ValueType: string; ValueData: """{app}\winvnc.exe"" -share-paste-here ""%V\."""; Components: server
+Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste\command"; ValueType: string; ValueData: """{app}\vncviewer.exe"" -share-paste-here ""%V\."""; Components: viewer and not server
 Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCopy"; ValueType: string; ValueName: "MUIVerb"; ValueData: "{cm:ShareCopy}"; Components: viewer or server; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCopy"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Components: viewer or server
 Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCopy\command"; ValueType: string; ValueName: "DelegateExecute"; ValueData: "{{0F7ED1A4-68E1-4570-A888-07B3869D831B}"; Components: viewer or server
@@ -91,3 +108,63 @@ Root: HKLM64; Subkey: "Software\Classes\CLSID\{{0F7ED1A4-68E1-4570-A888-07B3869D
 Name: "{group}\{cm:LanViewer}"; Filename: "{app}\vncviewer.exe"; WorkingDir: "{app}"; Components: viewer
 Name: "{group}\{cm:LanServer}"; Filename: "{app}\winvnc.exe"; WorkingDir: "{app}"; Components: server
 Name: "{group}\{cm:LanServerSettings}"; Filename: "{app}\winvnc.exe"; WorkingDir: "{app}"; Parameters: "-settings"; Components: server
+
+[UninstallRun]
+Filename: "{sys}\sc.exe"; Parameters: "stop UltraVNC-LAN"; RunOnceId: "StopLanServer"; Flags: runhidden; Check: OwnLanService
+Filename: "{sys}\sc.exe"; Parameters: "delete UltraVNC-LAN"; RunOnceId: "RemoveLanServer"; Flags: runhidden; Check: OwnLanService
+
+[Code]
+const
+  LanServiceKey = 'SYSTEM\CurrentControlSet\Services\UltraVNC-LAN';
+
+function OwnLanService(): Boolean;
+var
+  Path: String;
+begin
+  Result := RegQueryStringValue(HKLM, LanServiceKey, 'ImagePath', Path) and
+    (CompareText(Path, '"' + ExpandConstant('{app}\winvnc.exe') + '" -service') = 0);
+end;
+
+procedure ConfigureServer();
+var
+  Ini, Password: String;
+  ExitCode: Integer;
+begin
+  Ini := ExpandConstant('{commonappdata}\UltraVNC\ultravnc.ini');
+  ForceDirectories(ExtractFileDir(Ini));
+  SetIniString('admin', 'Language', ActiveLanguage(), Ini);
+  SetIniString('admin', 'DisableTrayIcon', '0', Ini);
+  if not WizardIsTaskSelected('autostartserver') then
+    Exit;
+  if not OwnLanService() then begin
+    if RegKeyExists(HKLM, LanServiceKey) or
+      (not Exec(ExpandConstant('{app}\winvnc.exe'), '-registerservice', ExpandConstant('{app}'),
+        SW_HIDE, ewWaitUntilTerminated, ExitCode)) or (ExitCode <> 0) or (not OwnLanService()) then
+      RaiseException(CustomMessage('ServiceSetupError'));
+  end;
+  Exec(ExpandConstant('{sys}\sc.exe'), 'config UltraVNC-LAN start= auto', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'failure UltraVNC-LAN reset= 86400 actions= restart/5000/restart/15000/restart/30000',
+    '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  Password := GetIniString('UltraVNC', 'passwd', '', Ini);
+  if (GetIniInt('admin', 'AuthRequired', 1, 0, 1, Ini) = 1) and
+    ((((Length(Password) = 16) or (Length(Password) = 18)) and (Copy(Password, 1, 16) <> '0000000000000000')) or
+      (GetIniInt('admin', 'MSLogonRequired', 0, 0, 1, Ini) = 1)) then
+    Exec(ExpandConstant('{sys}\sc.exe'), 'start UltraVNC-LAN', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Options: String;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+  if WizardIsComponentSelected('viewer') then begin
+    Options := ExpandConstant('{app}\options.vnc');
+    if not FileExists(Options) then
+      Options := ExpandConstant('{userappdata}\UltraVNC\options.vnc');
+    ForceDirectories(ExtractFileDir(Options));
+    SetIniString('options', 'language', ActiveLanguage(), Options);
+  end;
+  if WizardIsComponentSelected('server') then
+    ConfigureServer();
+end;

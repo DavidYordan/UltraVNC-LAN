@@ -48,13 +48,17 @@ public:
 		std::wstring name;
 		std::shared_ptr<ClipboardFiles::RemoteSession> session;
 	};
-	std::vector<ClipboardPeer> FileClipboardPeers(const ClientConnection* target);
+	std::vector<ClipboardPeer> FileClipboardPeers(const ClientConnection* target, bool includeLocal = true);
 	bool ManagedClipboard();
 	
 	VNCOptions m_options;
 	HINSTANCE  m_instance;
 
 private:
+	static void CALLBACK LocalPasteTimer(HWND, UINT, UINT_PTR, DWORD);
+	void PollLocalFilePaste();
+	UINT_PTR m_localPasteTimer = 0;
+	uint64_t m_lastLocalPaste = 0;
 	struct LocalShares;
 	std::shared_ptr<ClipboardFiles::RemoteSession> LocalFileShares();
 	std::mutex m_localSharesMutex;

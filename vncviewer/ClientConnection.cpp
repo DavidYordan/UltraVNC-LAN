@@ -4732,6 +4732,7 @@ void ClientConnection::SetFormatAndEncodings()
 		!m_opts->m_szUploadLocal[0] && !m_opts->m_szUploadRemote[0]) {
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardFilesV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardPasteV1);
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardDestinationV1);
 		if (!m_Is_Listening && m_connectionType == DIRECT_TCP)
 			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardChannelV1);
 	}
@@ -8613,6 +8614,10 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					return 0;
 				}
 				break;
+			case WM_ACTIVATE:
+				if (LOWORD(wParam) != WA_INACTIVE && _this->m_hwndcn)
+					PostMessageW(_this->m_hwndcn, WM_SHARE_PASTE, 0, 0);
+				break;
 
 			case WM_COPYDATA:
 				PCOPYDATASTRUCT pMyCDS;
@@ -9853,6 +9858,9 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 			case WM_UPDATEREMOTECLIPBOARDCAPS:
 				//adzm 2010-09
 				_this->UpdateRemoteClipboardCaps();
+				return 0;
+			case WM_SHARE_PASTE:
+				_this->ShowQueuedFileClipboardPaste();
 				return 0;
 			case WM_UPDATEREMOTECLIPBOARD:
 				_this->UpdateRemoteClipboard(wParam);

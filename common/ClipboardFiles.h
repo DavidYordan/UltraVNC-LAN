@@ -43,6 +43,11 @@ struct Candidate {
     DWORD sequence = 0;
 };
 
+struct SharedDestination {
+    std::wstring path;
+    FileIdentity identity;
+};
+
 struct Descriptor {
     std::wstring name;
     uint64_t size = 0;
@@ -71,7 +76,9 @@ struct PasteOperation {
 HRESULT ReadClipboardPaths(HWND window, ClipboardPaths& selection);
 HRESULT CaptureCandidate(const ClipboardPaths& selection, Candidate& candidate);
 HRESULT OpenSource(const Candidate& candidate, std::shared_ptr<Source>& source);
+HRESULT CaptureSharedDestination(std::wstring path, SharedDestination& destination);
 HRESULT CopyToDirectory(const std::wstring& destination, Source& source, const std::function<bool()>& cancelled);
+HRESULT CopyToDirectory(const SharedDestination& destination, Source& source, const std::function<bool()>& cancelled);
 
 // Accepts both a local source and a source supplied by a negotiated transfer.
 HRESULT CreateDataObject(std::shared_ptr<Source> source, IDataObject** object,

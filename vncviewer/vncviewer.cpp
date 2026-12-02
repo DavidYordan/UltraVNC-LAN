@@ -349,7 +349,7 @@ static BOOL read_reg_string(HKEY key, LPCTSTR sub_key, LPCTSTR val_name, LPBYTE 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR szCmdLine, int nCmdShow)
 {
 	int shareExit = 0;
-	if (ClipboardFiles::RunShareCommand(shareExit))
+	if (ClipboardFiles::RunShareCommand(ClipboardFiles::PasteConsumer::Viewer, shareExit))
 		return shareExit;
 	HMODULE hUser32 = LoadLibraryEx(_T("user32.dll"), NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
 	HMODULE shcoreDLL = LoadLibraryExW(_T("SHCORE.DLL"), NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -495,9 +495,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR szCmdLin
 	while(g_passwordfailed==true)
 		{
 			g_passwordfailed=false;
-			if (app.m_options.m_connectionSpecified && !app.m_options.m_listening) {
+			if (app.m_options.m_connectionSpecified && !app.m_options.m_listening && !app.m_options.m_trayOnly) {
 				app.NewConnection(false,app.m_options.m_host_options, app.m_options.m_port);
-			} else if (!app.m_options.m_listening) {
+			} else if (!app.m_options.m_listening && !app.m_options.m_trayOnly) {
 				// This one will also read from config file if specified
 				app.NewConnection(false);
 			}

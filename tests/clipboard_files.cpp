@@ -597,7 +597,14 @@ void TestDirectFileCopy(const ScratchDirectory& scratch)
     CHECK_FILE(CopyToDirectory(retry, fragments, [&] { return fragments.reads != 0; }) ==
         HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED));
     CHECK_FILE(std::filesystem::is_empty(retry));
-    CHECK_FILE(CopyToDirectory(retry, fragments, active) == S_OK);
+    SharedDestination selected;
+    CHECK_FILE(CaptureSharedDestination(retry, selected) == S_OK);
+    CHECK_FILE(CopyToDirectory(selected, fragments, active) == S_OK);
+    const auto moved = scratch.Path(L"direct-moved");
+    CHECK_FILE(MoveFileW(retry.c_str(), moved.c_str()));
+    CHECK_FILE(CreateDirectoryW(retry.c_str(), nullptr));
+    CHECK_FILE(CopyToDirectory(selected, fragments, active) == HRESULT_FROM_WIN32(ERROR_RETRY));
+    CHECK_FILE(std::filesystem::is_empty(retry));
 }
 
 void TestDataChannel()

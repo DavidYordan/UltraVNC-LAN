@@ -43,11 +43,11 @@ VNCviewerApp32::VNCviewerApp32(HINSTANCE hInstance, LPTSTR szCmdLine) :
 
 	// Start listening daemons if requested
 	
-	if (m_options.m_listening) {
+	if (m_options.m_listening || m_options.m_trayOnly) {
 		vnclog.Print(3, _T("In listening mode - staring daemons\n"));
 		
 		try {
-			m_pdaemon = new Daemon(m_options.m_listenPort, m_options.m_ipv6);
+			m_pdaemon = new Daemon(m_options.m_trayOnly ? 0 : m_options.m_listenPort, m_options.m_ipv6);
 		} catch (WarningException &e) {
 			wchar_t msg[1024];
 			swprintf_s(msg, 1024, L"%s (%s)\n\r%s", sz_A3, e.GetInfo(), sz_A4);

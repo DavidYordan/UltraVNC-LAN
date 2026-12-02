@@ -1512,6 +1512,7 @@ BEGIN
     IDS_FILE_PASTE_CHANGED  "目标文件夹或焦点已变化，请重新发起粘贴。"
     IDS_FILE_PASTE_CLIPBOARD "目标剪贴板有剪切记录或当前无法保留的格式。"
     IDS_FILE_PASTE_FAILED   "文件粘贴失败（%08lX）。"
+    IDS_VIEWER_TRAY         "UltraVNC-LAN 主控端"
 END
 
 #endif    // Chinese (Simplified, PRC) resources
