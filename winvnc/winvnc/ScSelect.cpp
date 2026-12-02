@@ -30,8 +30,6 @@ namespace ScSelect {
 	wchar_t		TextCButton[150] = L"";
 	wchar_t		TextRMiddle[150] = L"";
 	wchar_t		TextTitle[150] = L"";
-	wchar_t		Webpage[150] = L"";
-	bool		bWebpage = false;
 	wchar_t		Balloon1Title[150] = L"";
 	wchar_t		Balloon2Title[150] = L"";
 	wchar_t		Balloon1A[150] = L"";
@@ -205,7 +203,7 @@ namespace ScSelect {
 		{
 			LPNMHDR some_item = (LPNMHDR)lParam;
 
-			if ((some_item->idFrom == IDC_CONNECT || some_item->idFrom == IDC_CLOSE || some_item->idFrom == IDC_HELPWEB)&& some_item->code == NM_CUSTOMDRAW)
+			if ((some_item->idFrom == IDC_CONNECT || some_item->idFrom == IDC_CLOSE)&& some_item->code == NM_CUSTOMDRAW)
 			{
 				LPNMCUSTOMDRAW item = (LPNMCUSTOMDRAW)some_item;
 
@@ -366,9 +364,6 @@ namespace ScSelect {
 				HWND logo = GetDlgItem(hWnd, IDC_LOGO);
 				if (hImage) SendMessageW(logo, STM_SETIMAGE, (WPARAM)IMAGE_BITMAP, (LPARAM)(HANDLE)hImage);
 				char myline[150];
-				bWebpage = false;
-				EnableWindow(GetDlgItem(hWnd, IDC_HELPWEB), false);
-				ShowWindow(GetDlgItem(hWnd, IDC_HELPWEB), SW_HIDE);
 				while (fgets(myline, sizeof(myline), fid)) {
 					int j = 0;
 					if (strncmp(myline, "[END]", strlen("[END]")) == 0)
@@ -428,9 +423,6 @@ namespace ScSelect {
 					if (strncmp(myline, "[TEXTBUTTON]", strlen("[TEXTBUTTON]")) == 0) {
 						fgets(myline, sizeof(myline), fid);
 						toUnicode(TextButton, myline);
-						ShowWindow(GetDlgItem(hWnd, IDC_HELPWEB), SW_SHOW);
-						EnableWindow(GetDlgItem(hWnd, IDC_HELPWEB), true);
-						SendDlgItemMessageW(hWnd, IDC_HELPWEB, WM_SETTEXT, 0, (LONG)TextButton);
 					}
 
 					if (strncmp(myline, "[TEXTCLOSEBUTTON]", strlen("[TEXTCLOSEBUTTON]")) == 0) {
@@ -451,11 +443,6 @@ namespace ScSelect {
 						SetWindowTextW(hWnd, TextTitle);
 					}
 
-					if (strncmp(myline, "[WEBPAGE]", strlen("[WEBPAGE]")) == 0) {
-						fgets(myline, sizeof(myline), fid);
-						toUnicode(Webpage, myline);
-						bWebpage = true;
-					}
 
 					if (strncmp(myline, "[BALLOON1TITLE]", strlen("[BALLOON1TITLE]")) == 0) {
 						fgets(myline, sizeof(myline), fid);
@@ -539,10 +526,6 @@ namespace ScSelect {
 				EndDialog(hWnd, 0); // kill dialog
 				PostMessage(hWnd, WM_QUIT, 0, 0);				
 				exit(0);
-			case IDC_HELPWEB:
-				if (bWebpage)
-					ShellExecuteW(GetDesktopWindow(), L"open", Webpage, L"", 0, SW_SHOWNORMAL);
-				break;
 			case IDC_CONNECT:
 				connectRemote(hWnd, defaultbrush, hotbrush, selectbrush);
 				break;

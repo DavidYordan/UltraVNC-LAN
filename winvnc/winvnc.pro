@@ -28,7 +28,6 @@ SOURCES += \
     winvnc/benchmark.cpp \
     winvnc/buildtime.cpp \
     winvnc/cadthread.cpp \
-    winvnc/CloudDialog.cpp \
     winvnc/CpuUsage.cpp \
     winvnc/credentials.cpp \
     winvnc/DeskdupEngine.cpp \
@@ -54,7 +53,6 @@ SOURCES += \
     winvnc/tableinitcmtemplate.cpp \
     winvnc/tableinittctemplate.cpp \
     winvnc/tabletranstemplate.cpp \
-    winvnc/TextChat.cpp \
     winvnc/Timer.cpp \
     winvnc/translate.cpp \
     winvnc/UdpEchoServer.cpp \
@@ -110,7 +108,6 @@ HEADERS += \
     vnchooks/SharedData.h \
     vnchooks/VNCHooks.h \
     winvnc/cadthread.h \
-    winvnc/CloudDialog.h \
     winvnc/CpuUsage.h \
     winvnc/credentials.h \
     winvnc/DeskdupEngine.h \
@@ -138,7 +135,6 @@ HEADERS += \
     winvnc/ScSelect.h \
     winvnc/SettingsManager.h \
     winvnc/stdhdrs.h \
-    winvnc/TextChat.h \
     winvnc/Timer.h \
     winvnc/translate.h \
     winvnc/UdpEchoServer.h \

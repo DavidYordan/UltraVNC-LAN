@@ -73,7 +73,6 @@ VNCLog::VNCLog()
     , m_level(0)
     , hlogfile(NULL)
     , m_append(false)
-	, m_video(false)
     , m_lastLogTime(0)
 {
 	strcpy_s(m_filename,"");
@@ -306,13 +305,4 @@ char *VNCLog::GetPath()
 	}
 	
 	return m_path;
-}
-
-void VNCLog::ClearAviConfig()
-{
-	char WORKDIR[MAX_PATH];
-	strcpy_s(WORKDIR,m_path);
-	strcat_s(WORKDIR,"\\");
-	strcat_s(WORKDIR,"codec.cfg");
-	DeleteFile(WORKDIR);
 }

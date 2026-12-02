@@ -11,7 +11,6 @@
 
 #include "stdhdrs.h"
 #include "vncviewer.h"
-#include "../common/Hyperlinks.h"
 #include "UltraVNCHelperFunctions.h"
 
 HBITMAP
@@ -120,10 +119,9 @@ static LRESULT CALLBACK AboutDlgProc(HWND hwnd, UINT iMsg,
             convertToISO8601(buildtime, isoTime, sizeof(isoTime));
             { wchar_t _wt[20]; MultiByteToWideChar(CP_UTF8,0,isoTime,-1,_wt,20); SetDlgItemTextW(hwnd, IDC_BUILDTIME, _wt); }
 
-            ConvertStaticToHyperlink(hwnd, IDC_UVNCCOM);
             char version[50]{};
             char title[256]{};
-            strcpy_s(title, "UltraVNC Viewer -");
+            strcpy_s(title, "UltraVNC-LAN Viewer -");
             strcat_s(title, GetVersionFromResource(version));
             { wchar_t _wtitle[256]; MultiByteToWideChar(CP_UTF8,0,title,-1,_wtitle,256); SetDlgItemTextW(hwnd, IDC_UVVERSION, _wtitle); }
 
@@ -140,9 +138,6 @@ static LRESULT CALLBACK AboutDlgProc(HWND hwnd, UINT iMsg,
 		if (LOWORD(wParam) == IDOK) {
 			EndDialog(hwnd, TRUE);
 		}
-        if (LOWORD(wParam) == IDC_UVNCCOM) {
-            ShellExecute(GetDesktopWindow(), _T("open"), _T("https://uvnc.com/"), _T(""), 0, SW_SHOWNORMAL);
-        }
 
 	}
 	return FALSE;

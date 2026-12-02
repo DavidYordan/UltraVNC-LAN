@@ -1,0 +1,429 @@
+#include "ClipboardFileRemote.h"
+#include "ClipboardFileSession.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <utility>
+
+namespace ClipboardFiles {
+namespace {
+
+constexpr HRESULT Disconnected = HRESULT_FROM_WIN32(ERROR_CONNECTION_ABORTED);
+constexpr HRESULT Cancelled = HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED);
+constexpr HRESULT Timeout = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+
+}
+
+class RemoteSession::RemoteFile final : public Source {
+public:
+    RemoteFile(std::shared_ptr<RemoteSession> owner, std::shared_ptr<Task> task)
+        : owner_(std::move(owner)), task_(std::move(task)) {}
+    ~RemoteFile() override { Cancel(); }
+
+    const std::vector<Descriptor>& Files() const override { return task_->files; }
+    HRESULT ReadAt(size_t index, uint64_t offset, void* buffer, DWORD length, DWORD& count) override
+    {
+        return owner_->Read(*task_, index, offset, buffer, length, count);
+    }
+    void Cancel() override { owner_->Cancel(*task_); }
+
+private:
+    std::shared_ptr<RemoteSession> owner_;
+    std::shared_ptr<Task> task_;
+};
+
+std::shared_ptr<RemoteSession> RemoteSession::Attach(Send send)
+{
+    return std::shared_ptr<RemoteSession>(new RemoteSession(std::move(send)));
+}
+
+void RemoteSession::Receive(Wire::Packet packet)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!connected_)
+        return;
+    if (packet.command == Wire::Command::PasteReady || packet.command == Wire::Command::PasteRead ||
+        packet.command == Wire::Command::PasteEnd) {
+        const auto found = pastes_.find(packet.task);
+        if (found == pastes_.end() || found->second->finished)
+            return;
+        auto& paste = *found->second;
+        if (packet.command == Wire::Command::PasteReady && !paste.running) {
+            paste.prepared = true;
+        }
+        else if (packet.command == Wire::Command::PasteRead && paste.running &&
+            packet.request > paste.lastRequest && !paste.read.task) {
+            paste.lastRequest = packet.request;
+            paste.read = std::move(packet);
+        }
+        else if (packet.command == Wire::Command::PasteEnd) {
+            paste.status = packet.error;
+            paste.finished = true;
+        }
+        ready_.notify_all();
+        return;
+    }
+    if (packet.command == Wire::Command::Offer) {
+        auto position = std::lower_bound(offers_.begin(), offers_.end(), packet.offer,
+            [](const Wire::Packet& entry, uint64_t id) { return entry.offer < id; });
+        if (position == offers_.end() || position->offer != packet.offer)
+            offers_.insert(position, std::move(packet));
+        if (offers_.size() > SourceSession::HistoryLimit)
+            offers_.pop_front();
+        return;
+    }
+    const auto found = tasks_.find(packet.task);
+    if (found == tasks_.end() || found->second->status != E_PENDING)
+        return;
+    auto& task = *found->second;
+    if (packet.command == Wire::Command::Manifest && task.request == 0) {
+        task.files = std::move(packet.files);
+        task.status = S_OK;
+    }
+    else if (packet.command == Wire::Command::Data && task.request != 0 && task.request == packet.request) {
+        task.chunk = std::move(packet.bytes);
+        task.status = S_OK;
+    }
+    else if (packet.command == Wire::Command::Failed && task.request == packet.request) {
+        task.status = packet.error == E_PENDING ? E_FAIL : packet.error;
+    }
+    ready_.notify_all();
+}
+
+bool RemoteSession::Transmit(const Wire::Packet& packet)
+{
+    std::lock_guard<std::mutex> send(sendMutex_);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!connected_)
+            return false;
+    }
+    try {
+        return send_ && send_(packet);
+    }
+    catch (...) {
+        return false;
+    }
+}
+
+bool RemoteSession::Refresh()
+{
+    return Transmit(Wire::Packet{});
+}
+
+std::vector<Wire::Packet> RemoteSession::Offers() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return {offers_.begin(), offers_.end()};
+}
+
+void RemoteSession::EnablePaste(bool enabled)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    pasteEnabled_ = enabled;
+}
+
+bool RemoteSession::CanPaste() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return connected_ && pasteEnabled_;
+}
+
+HRESULT RemoteSession::Bind(uint64_t id, std::vector<Descriptor> files, std::shared_ptr<Source>& source)
+{
+    source.reset();
+    if (!id || files.empty() || files.size() > MaxFileDescriptors)
+        return E_INVALIDARG;
+    std::shared_ptr<Task> task;
+    try {
+        task = std::make_shared<Task>();
+        task->id = id;
+        task->files = std::move(files);
+        task->status = S_OK;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!connected_)
+                return Disconnected;
+            if (tasks_.size() >= SourceSession::TaskLimit || !tasks_.emplace(id, task).second)
+                return HRESULT_FROM_WIN32(ERROR_BUSY);
+        }
+        source = std::make_shared<RemoteFile>(shared_from_this(), task);
+        return S_OK;
+    }
+    catch (const std::bad_alloc&) {
+        if (task)
+            Cancel(*task);
+        return E_OUTOFMEMORY;
+    }
+}
+
+HRESULT RemoteSession::PasteFrom(const std::shared_ptr<RemoteSession>& from, uint64_t offer,
+    const std::function<bool()>& cancelled, const std::function<void(DWORD)>& supplied)
+{
+    if (!from || from.get() == this || !offer)
+        return E_INVALIDARG;
+    std::shared_ptr<PasteJob> job;
+    try {
+        job = std::make_shared<PasteJob>();
+        Wire::Packet prepare;
+        prepare.command = Wire::Command::PastePrepare;
+        bool sent;
+        {
+            std::lock_guard<std::mutex> send(sendMutex_);
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (!connected_)
+                    return Disconnected;
+                if (!pasteEnabled_)
+                    return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+                if (pastes_.size() >= SourceSession::TaskLimit)
+                    return HRESULT_FROM_WIN32(ERROR_BUSY);
+                if (lastPaste_ == UINT64_MAX)
+                    return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
+                job->id = ++lastPaste_;
+                prepare.task = job->id;
+                pastes_.emplace(job->id, job);
+            }
+            sent = send_ && send_(prepare);
+        }
+        HRESULT status = sent ? S_OK : Disconnected;
+        if (SUCCEEDED(status)) {
+            std::unique_lock<std::mutex> lock(mutex_);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            while (!job->prepared && !job->finished && !cancelled() && std::chrono::steady_clock::now() < deadline)
+                ready_.wait_for(lock, std::chrono::milliseconds(100));
+            if (job->finished)
+                status = job->status == S_OK ? E_UNEXPECTED : job->status;
+            else if (cancelled())
+                status = Cancelled;
+            else if (!job->prepared)
+                status = Timeout;
+        }
+        std::shared_ptr<Source> source;
+        if (SUCCEEDED(status))
+            status = from->Open(offer, source);
+        if (SUCCEEDED(status) && cancelled())
+            status = Cancelled;
+        if (SUCCEEDED(status)) {
+            Wire::Packet start;
+            start.command = Wire::Command::PasteStart;
+            start.task = job->id;
+            start.files = source->Files();
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (job->finished)
+                    status = job->status == S_OK ? E_UNEXPECTED : job->status;
+                else
+                    job->running = true;
+            }
+            if (SUCCEEDED(status))
+                status = Transmit(start) ? RelayPaste(*job, *source, cancelled, supplied) : Disconnected;
+        }
+        EndPaste(*job, FAILED(status));
+        return status;
+    }
+    catch (const std::bad_alloc&) {
+        if (job)
+            EndPaste(*job, true);
+        return E_OUTOFMEMORY;
+    }
+    catch (...) {
+        if (job)
+            EndPaste(*job, true);
+        return E_FAIL;
+    }
+}
+
+HRESULT RemoteSession::RelayPaste(PasteJob& job, Source& source, const std::function<bool()>& cancelled,
+    const std::function<void(DWORD)>& supplied)
+{
+    while (!cancelled()) {
+        Wire::Packet request;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            ready_.wait_for(lock, std::chrono::milliseconds(100),
+                [&job] { return job.finished || job.read.task != 0; });
+            if (job.finished)
+                return job.status;
+            if (!job.read.task)
+                continue;
+            request = std::move(job.read);
+            job.read = {};
+        }
+        Wire::Packet response;
+        response.command = Wire::Command::PasteData;
+        response.task = job.id;
+        response.request = request.request;
+        response.bytes.resize(request.length);
+        DWORD count = 0;
+        const HRESULT status = source.ReadAt(request.file, request.offset, response.bytes.data(), request.length, count);
+        if (FAILED(status) || count != request.length) {
+            response.command = Wire::Command::PasteError;
+            response.error = FAILED(status) ? status : STG_E_READFAULT;
+            response.bytes.clear();
+        }
+        if (!Transmit(response))
+            return Disconnected;
+        if (supplied && response.command == Wire::Command::PasteData)
+            supplied(count);
+    }
+    return Cancelled;
+}
+
+void RemoteSession::EndPaste(PasteJob& job, bool notifyPeer)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!pastes_.erase(job.id) || job.finished)
+            return;
+    }
+    if (notifyPeer) {
+        Wire::Packet cancel;
+        cancel.command = Wire::Command::PasteCancel;
+        cancel.task = job.id;
+        Transmit(cancel);
+    }
+}
+
+HRESULT RemoteSession::Open(uint64_t offer, std::shared_ptr<Source>& source)
+{
+    source.reset();
+    std::shared_ptr<Task> task;
+    try {
+        task = std::make_shared<Task>();
+        Wire::Packet packet;
+        packet.command = Wire::Command::Begin;
+        packet.offer = offer;
+        bool sent = false;
+        {
+            // Assign and send task IDs in order, including concurrent confirmations.
+            std::lock_guard<std::mutex> send(sendMutex_);
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (!connected_)
+                    return Disconnected;
+                if (tasks_.size() >= SourceSession::TaskLimit)
+                    return HRESULT_FROM_WIN32(ERROR_BUSY);
+                if (lastTask_ == UINT64_MAX)
+                    return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
+                if (std::none_of(offers_.begin(), offers_.end(), [offer](const Wire::Packet& current) {
+                    return current.offer == offer;
+                }))
+                    return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+                packet.task = ++lastTask_;
+                task->id = packet.task;
+                tasks_.emplace(task->id, task);
+            }
+            sent = send_ && send_(packet);
+        }
+        const HRESULT status = sent ? Wait(*task) : Disconnected;
+        if (FAILED(status)) {
+            Cancel(*task);
+            return status;
+        }
+        source = std::make_shared<RemoteFile>(shared_from_this(), task);
+        return S_OK;
+    }
+    catch (const std::bad_alloc&) {
+        if (task)
+            Cancel(*task);
+        return E_OUTOFMEMORY;
+    }
+    catch (...) {
+        if (task)
+            Cancel(*task);
+        return E_FAIL;
+    }
+}
+
+HRESULT RemoteSession::Wait(Task& task)
+{
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (!ready_.wait_for(lock, std::chrono::seconds(20), [&task] { return task.status != E_PENDING; }))
+        return Timeout;
+    return task.status;
+}
+
+HRESULT RemoteSession::Read(Task& task, size_t index, uint64_t offset, void* buffer, DWORD length, DWORD& count)
+{
+    count = 0;
+    if (index >= task.files.size() || task.files[index].directory || length > MaxReadBytes)
+        return E_INVALIDARG;
+    if (length && !buffer)
+        return E_POINTER;
+    const auto size = task.files[index].size;
+    const auto requested = offset >= size ? 0 : static_cast<DWORD>(
+        (std::min)(size - offset, uint64_t((std::min)(length, Wire::ChunkBytes))));
+    std::lock_guard<std::mutex> read(task.readMutex);
+    Wire::Packet packet;
+    packet.command = Wire::Command::Read;
+    packet.task = task.id;
+    packet.file = static_cast<uint32_t>(index);
+    packet.offset = offset;
+    packet.length = requested;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!connected_)
+            return Disconnected;
+        if (!tasks_.count(task.id))
+            return Cancelled;
+        if (!requested)
+            return S_OK;
+        if (task.request == UINT32_MAX)
+            return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
+        packet.request = ++task.request;
+        task.status = E_PENDING;
+    }
+    const HRESULT status = Transmit(packet) ? Wait(task) : Disconnected;
+    if (FAILED(status)) {
+        Cancel(task);
+        return status;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (FAILED(task.status))
+        return task.status;
+    if (task.chunk.size() != requested)
+        return STG_E_READFAULT;
+    memcpy(buffer, task.chunk.data(), requested);
+    task.chunk.clear();
+    count = requested;
+    return S_OK;
+}
+
+void RemoteSession::Cancel(Task& task)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!tasks_.erase(task.id))
+            return;
+        task.status = Cancelled;
+        ready_.notify_all();
+    }
+    Wire::Packet packet;
+    packet.command = Wire::Command::Cancel;
+    packet.task = task.id;
+    Transmit(packet);
+}
+
+void RemoteSession::Disconnect()
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        connected_ = false;
+        offers_.clear();
+        for (auto& entry : tasks_)
+            entry.second->status = Disconnected;
+        tasks_.clear();
+        for (auto& entry : pastes_) {
+            entry.second->status = Disconnected;
+            entry.second->finished = true;
+        }
+        pastes_.clear();
+        ready_.notify_all();
+    }
+    std::lock_guard<std::mutex> send(sendMutex_);
+    send_ = nullptr;
+}
+
+}

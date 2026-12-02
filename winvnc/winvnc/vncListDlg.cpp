@@ -99,11 +99,6 @@ BOOL CALLBACK vncListDlg::DialogProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM
 			}
 			else EnableWindow(GetDlgItem(hwnd, IDC_KILL_B), true);
 
-			// Allow Text Chat if one client only
-			/*
-			EnableWindow(GetDlgItem(hwnd, IDC_TEXTCHAT_B),
-				         _this->m_pServer->AuthClientCount() == 1 ? TRUE : FALSE);
-			*/
 			return TRUE;
 		}
 
@@ -133,21 +128,6 @@ BOOL CALLBACK vncListDlg::DialogProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM
 			}
 			break;
 
-		case IDC_TEXTCHAT_B:
-			{
-			HWND hList = GetDlgItem(hwnd, IDC_VIEWERS_LISTBOX);
-			LRESULT nSelected = SendMessage(hList, LB_GETCURSEL, 0, 0);
-			if (nSelected != LB_ERR)
-			{
-				char szClient[128];
-				if (SendMessage(hList, LB_GETTEXT, nSelected, (LPARAM)szClient) > 0)
-					_this->m_pServer->TextChatClient(szClient);
-			}
-			//EndDialog(hwnd, TRUE);
-			//_this->m_dlgvisible = FALSE;
-			return TRUE;
-			}
-			break;		
 		}
 		break;
 

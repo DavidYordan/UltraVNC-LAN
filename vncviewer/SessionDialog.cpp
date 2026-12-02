@@ -16,6 +16,7 @@
 #include "SessionDialog.h"
 #include "Exception.h"
 #include "common/win32_helpers.h"
+#include "common/LanguageResources.h"
 #include <shlobj.h>
 #include <sys/stat.h>
 #include <direct.h>
@@ -119,9 +120,6 @@ SessionDialog::SessionDialog(VNCOptions* pOpt, ClientConnection* pCC, CDSMPlugin
 	listening = m_pOpt->m_listening;
 	oldplugin = m_pOpt->m_oldplugin;
 
-	_tcscpy_s(folder, _countof(folder), m_pOpt->m_document_folder);
-	_tcscpy_s(prefix, _countof(prefix), m_pOpt->m_prefix);
-	_tcscpy_s(imageFormat, _countof(imageFormat), m_pOpt->m_imageFormat);
 
 	scaling = m_pOpt->m_scaling;
 
@@ -381,13 +379,11 @@ BOOL CALLBACK SessDlgProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 		}
 		case IDC_LANGUAGE_COMBO:
 			if (HIWORD(wParam) == CBN_SELCHANGE) {
-				HWND hLangCombo = GetDlgItem(hwnd, IDC_LANGUAGE_COMBO);
-				int selIdx = SendMessage(hLangCombo, CB_GETCURSEL, 0, 0);
-				if (selIdx != CB_ERR) {
-					wchar_t* langCode = (wchar_t*)SendMessage(hLangCombo, CB_GETITEMDATA, selIdx, 0);
-					if (langCode) {
-						_this->SwitchLanguage(langCode);
-					}
+				HWND combo = GetDlgItem(hwnd, IDC_LANGUAGE_COMBO);
+				const LRESULT selection = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+				if (selection != CB_ERR) {
+					const bool chinese = SendMessageW(combo, CB_GETITEMDATA, selection, 0) == TRUE;
+					_this->SwitchLanguage(chinese ? L"zh" : L"en");
 				}
 			}
 			break;
@@ -402,15 +398,6 @@ BOOL CALLBACK SessDlgProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	case WM_CLOSE:
 		return FALSE;*/
 	case WM_DESTROY:
-		// Free language combobox item data
-		if (GetDlgItem(hwnd, IDC_LANGUAGE_COMBO)) {
-			HWND hLangCombo = GetDlgItem(hwnd, IDC_LANGUAGE_COMBO);
-			int langCount = (int)SendMessage(hLangCombo, CB_GETCOUNT, 0, 0);
-			for (int i = 0; i < langCount; i++) {
-				wchar_t* langCode = (wchar_t*)SendMessage(hLangCombo, CB_GETITEMDATA, i, 0);
-				if (langCode) free(langCode);
-			}
-		}
 		EndDialog(hwnd, FALSE);
 		KillTimer(hwnd, 100);
 		KillTimer(hwnd, 101);
@@ -684,9 +671,6 @@ bool SessionDialog::connect(HWND hwnd)
 	_tcscpy_s(m_pOpt->m_szDSMPluginFilename, _countof(m_pOpt->m_szDSMPluginFilename), szDSMPluginFilename);
 	m_pOpt->m_listening = listening;
 	m_pOpt->m_oldplugin = oldplugin;
-	_tcscpy_s(m_pOpt->m_document_folder, _countof(m_pOpt->m_document_folder), folder);
-	_tcscpy_s(m_pOpt->m_prefix, _countof(m_pOpt->m_prefix), prefix);
-	_tcscpy_s(m_pOpt->m_imageFormat, _countof(m_pOpt->m_imageFormat), imageFormat);
 	m_pOpt->m_scaling = scaling;
 	m_pOpt->m_keepAliveInterval = keepAliveInterval;
 #ifdef _Gii
@@ -822,86 +806,9 @@ void SessionDialog::ModeSwitch(HWND hwnd, WPARAM wParam)
 
 void SessionDialog::InitLanguage(HWND hwnd)
 {
-	HWND hLanguageCombo = GetDlgItem(hwnd, IDC_LANGUAGE_COMBO);
-	if (!hLanguageCombo) return;
-
-	SendMessage(hLanguageCombo, CB_RESETCONTENT, 0, 0);
-
-	// Add English (default - no DLL needed)
-	int idx = SendMessageW(hLanguageCombo, CB_ADDSTRING, 0, (LPARAM)_T("English"));
-	SendMessage(hLanguageCombo, CB_SETITEMDATA, idx, (LPARAM)_wcsdup(L"en"));
-
-	// Get viewer executable path
-	wchar_t exePath[MAX_PATH];
-	wchar_t languagesPath[MAX_PATH];
-	wchar_t dllPath[MAX_PATH];
-	
-	if (GetModuleFileNameW(NULL, exePath, MAX_PATH)) {
-		wchar_t* lastSlash = wcsrchr(exePath, L'\\');
-		if (lastSlash) {
-			*lastSlash = L'\0';
-			swprintf_s(languagesPath, _countof(languagesPath), L"%s\\languages\\vnclang_*.dll", exePath);
-
-			WIN32_FIND_DATAW findData;
-			HANDLE hFind = FindFirstFileW(languagesPath, &findData);
-			
-			if (hFind != INVALID_HANDLE_VALUE) {
-				do {
-					// Extract language code from filename (vnclang_XX.dll)
-					wchar_t* underscore = wcsstr(findData.cFileName, L"_");
-					wchar_t* dot = wcsstr(findData.cFileName, L".");
-					
-					if (underscore && dot && dot > underscore) {
-						wchar_t langCode[8] = {0};
-						size_t len = min(static_cast<size_t>(dot - underscore - 1), static_cast<size_t>(7));
-						wcsncpy_s(langCode, _countof(langCode), underscore + 1, len);
-						
-						// Build full path to DLL
-						swprintf_s(dllPath, _countof(dllPath), L"%s\\languages\\%s", exePath, findData.cFileName);
-						
-						// Load DLL temporarily to read language name
-						HMODULE hLangDll = LoadLibraryExW(dllPath, NULL, LOAD_LIBRARY_AS_DATAFILE);
-						TCHAR displayName[64] = {0};
-						
-						if (hLangDll) {
-							// Try to load IDS_LANGUAGE_NAME string resource from DLL
-							if (LoadStringW(hLangDll, IDS_LANGUAGE_NAME, displayName, sizeof(displayName)/sizeof(TCHAR)) > 0) {
-								// Successfully loaded language name from DLL
-								int idx = SendMessageW(hLanguageCombo, CB_ADDSTRING, 0, (LPARAM)displayName);
-								SendMessage(hLanguageCombo, CB_SETITEMDATA, idx, (LPARAM)_wcsdup(langCode));
-							}
-							else {
-								// Fallback: use language code if string not found
-								swprintf_s(displayName, _countof(displayName), L"Language (%s)", langCode);
-								int idx = SendMessageW(hLanguageCombo, CB_ADDSTRING, 0, (LPARAM)displayName);
-								SendMessage(hLanguageCombo, CB_SETITEMDATA, idx, (LPARAM)_wcsdup(langCode));
-							}
-							FreeLibrary(hLangDll);
-						}
-						else {
-							// DLL couldn't be loaded, use code as fallback
-							swprintf_s(displayName, _countof(displayName), L"Language (%s)", langCode);
-							int idx = SendMessageW(hLanguageCombo, CB_ADDSTRING, 0, (LPARAM)displayName);
-							SendMessage(hLanguageCombo, CB_SETITEMDATA, idx, (LPARAM)_wcsdup(langCode));
-						}
-					}
-				} while (FindNextFileW(hFind, &findData));
-				FindClose(hFind);
-			}
-		}
-	}
-
-	// Select current language
-	int count = SendMessage(hLanguageCombo, CB_GETCOUNT, 0, 0);
-	for (int i = 0; i < count; i++) {
-		wchar_t* langCode = (wchar_t*)SendMessage(hLanguageCombo, CB_GETITEMDATA, i, 0);
-		if (langCode && _wcsicmp(langCode, m_pOpt->m_language) == 0) {
-			SendMessage(hLanguageCombo, CB_SETCURSEL, i, 0);
-			return;
-		}
-	}
-	
-	SendMessage(hLanguageCombo, CB_SETCURSEL, 0, 0);
+	HWND combo = GetDlgItem(hwnd, IDC_LANGUAGE_COMBO);
+	if (combo)
+		InitializeLanguageCombo(combo, L"vnclang_zh.dll", _wcsicmp(m_pOpt->m_language, L"zh") == 0);
 }
 
 void SessionDialog::SwitchLanguage(const wchar_t* langCode)

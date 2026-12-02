@@ -98,7 +98,6 @@ public:
 	void setDebugMode(BOOL value) { m_pref_DebugMode = value; };
 
 	BOOL getDebugLevel() { return m_pref_DebugLevel; };
-	BOOL getAvilog() { return m_pref_Avilog; };
 	char* getDebugPath() { return m_pref_DebugPath; };
 	BOOL getAllowLoopback() { return m_pref_AllowLoopback; };
 	BOOL getAuthRequired() { return m_pref_AuthRequired; };
@@ -263,11 +262,7 @@ public:
 	void setLocdom3(BOOL value) { m_pref_locdom3 = value; };
 	BOOL getLocdom3() { return m_pref_locdom3; };
 
-	void setCloudEnabled(BOOL value) { m_pref_cloudEnabled = value; };
-	BOOL getCloudEnabled() { return m_pref_cloudEnabled; };
 
-	void setCloudServer(TCHAR* value) { strcpy_s(m_pref_cloudServer, value); };
-	TCHAR* getCloudServer() { return m_pref_cloudServer; };
 
 
 	// Whether or not to allow connections from the local machine
@@ -372,7 +367,6 @@ private:
 	BOOL m_pref_DebugMode;
 	char m_pref_DebugPath[512];
 	BOOL m_pref_DebugLevel;
-	BOOL m_pref_Avilog;
 	BOOL m_pref_UseIpv6;
 	unsigned int G_SENDBUFFER_EX;
 	char logfile[MAX_PATH];
@@ -409,9 +403,7 @@ private:
 	BOOL m_pref_locdom2;
 	BOOL m_pref_locdom3;
 
-	TCHAR m_pref_cloudServer[MAX_HOST_NAME_LEN];
 	char m_pref_alternateShell[1024];
-	bool m_pref_cloudEnabled;
 	bool m_pref_AllowUserSettingsWithPassword;
 	bool showAllLogs = false;
 	bool showSettings = false;

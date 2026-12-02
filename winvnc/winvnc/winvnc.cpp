@@ -23,6 +23,7 @@
 // Custom headers
 #include "vsocket.h"
 #include "winvnc.h"
+#include "common/LanguageResources.h"
 #include "vncserver.h"
 #include "vncmenu.h"
 #include "vncinsthandler.h"
@@ -466,44 +467,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PSTR szCmdLine2
 	}
 	extractConfig(szCmdLine2);
 
-	// Load language DLL early - before any localization strings are used
-	{
-		char szCurrentDir_vnclangdll[MAX_PATH];
-		char savedLanguage[16] = "en";  // Default to English
-		
-		// Try to read language from the config file (already determined by extractConfig)
-		GetPrivateProfileStringA("admin", "Language", "en", savedLanguage, sizeof(savedLanguage), configFile);
-		
-		// Load appropriate language DLL based on saved preference
-		hInstResDLL = hInstance;  // Default to English (embedded resources)
-		
-		if (_stricmp(savedLanguage, "en") != 0) {
-			// Try to load language DLL from languages subfolder first
-			sprintf_s(szCurrentDir_vnclangdll, "%s\\languages\\winvnclang_%s.dll", winvncFolder, savedLanguage);
-			HMODULE hLangDLL = LoadLibrary(szCurrentDir_vnclangdll);
-			
-			if (hLangDLL) {
-				hInstResDLL = hLangDLL;
-			} else {
-				// Fallback: try root folder
-				sprintf_s(szCurrentDir_vnclangdll, "%s\\winvnclang_%s.dll", winvncFolder, savedLanguage);
-				hLangDLL = LoadLibrary(szCurrentDir_vnclangdll);
-				if (hLangDLL) {
-					hInstResDLL = hLangDLL;
-				} else {
-					// Fallback: try old single language DLL (vnclang_server.dll)
-					sprintf_s(szCurrentDir_vnclangdll, "%s\\vnclang_server.dll", winvncFolder);
-					hLangDLL = LoadLibrary(szCurrentDir_vnclangdll);
-					if (hLangDLL) {
-						hInstResDLL = hLangDLL;
-					}
-				}
-			}
-		}
-		
-		// Load all messages from resource file
-		Load_Localization(hInstResDLL);
-	}
+	char savedLanguage[16] = "en";
+	GetPrivateProfileStringA("admin", "Language", "en", savedLanguage, sizeof(savedLanguage), configFile);
+	hInstResDLL = _stricmp(savedLanguage, "zh") == 0
+		? LoadSimplifiedChineseResources(L"winvnclang_zh.dll") : nullptr;
+	if (!hInstResDLL)
+		hInstResDLL = hInstance;
+	Load_Localization(hInstResDLL);
 
 	InitCommonControls();
 	INITCOMMONCONTROLSEX icex;
@@ -633,60 +603,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PSTR szCmdLine2
 					PostMessage(hservwnd, WM_COMMAND, ID_CLOSE_SILENT, 0);
 					PostMessage(hservwnd, WM_CLOSE, 0, 0);
 				}
-				return return2(0);
-			}
-
-			if (strncmp(&szCmdLine[i], winvncopenhomepage, strlen(winvncopenhomepage)) == 0)
-			{
-				Open_homepage();
-				return return2(0);
-			}
-
-			if (strncmp(&szCmdLine[i], winvncopenforum, strlen(winvncopenforum)) == 0)
-			{
-				Open_forum();
-				return return2(0);
-			}
-
-			if (strncmp(&szCmdLine[i], winvncopengithub, strlen(winvncopengithub)) == 0)
-			{
-				Open_github();
-				return return2(0);
-			}
-
-			if (strncmp(&szCmdLine[i], winvncopenmastodon, strlen(winvncopenmastodon)) == 0)
-			{
-				Open_mastodon();
-				return return2(0);
-			}
-
-			if (strncmp(&szCmdLine[i], winvncopenbluesky, strlen(winvncopenbluesky)) == 0)
-			{
-				Open_bluesky();
-				return return2(0);
-			}
-
-			if (strncmp(&szCmdLine[i], winvncopenfacebook, strlen(winvncopenfacebook)) == 0)
-			{
-				Open_facebook();
-				return return2(0);
-			}
-
-			if (strncmp(&szCmdLine[i], winvncopenxtwitter, strlen(winvncopenxtwitter)) == 0)
-			{
-				Open_xtwitter();
-				return return2(0);
-			}
-
-			if (strncmp(&szCmdLine[i], winvncopenreddit, strlen(winvncopenreddit)) == 0)
-			{
-				Open_reddit();
-				return return2(0);
-			}
-
-			if (strncmp(&szCmdLine[i], winvncopenopenhub, strlen(winvncopenopenhub)) == 0)
-			{
-				Open_openhub();
 				return return2(0);
 			}
 
@@ -1440,7 +1356,6 @@ int WinVNCAppMain()
 	vnclog.SetLevel(settings->getDebugLevel());
 	vnclog.SetMode(settings->getDebugMode());
 	vnclog.SetFile();
-	vnclog.SetVideo(settings->getAvilog());
 
 	vnclog.Print(-1, VNCLOG("WinVNCAPPMain-----Application started\n"));
 #ifdef CRASH_ENABLED

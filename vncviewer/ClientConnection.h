@@ -39,7 +39,6 @@ extern "C"
 #endif
 }
 #include "FileTransfer.h" // sf@2002
-#include "TextChat.h" // sf@2002
 //#include "bmpflasher.h"
 #include "MRU.h"
 // #include <DSMPlugin/DSMPlugin.h> // sf@2002
@@ -48,6 +47,7 @@ extern "C"
 #include <DSMPlugin/DSMPlugin.h>
 
 #include "FullScreenTitleBar.h" //Added by: Lars Werner (http://lars.werner.no)
+#include "common/ClipboardFileRemote.h"
 
 // adzm - 2010-07 - Extended clipboard
 #include "common/Clipboard.h"
@@ -65,6 +65,7 @@ extern "C"
 #include "vnctouch.h"
 #define TOUCH_REGISTER_TIMER 1014
 #define TOUCH_SLEEP_TIMER 1015
+#define CLIPBOARD_PASTE_TIMER 1018
 class vnctouch;
 #endif
 extern const UINT FileTransferSendPacketMessage;
@@ -154,7 +155,9 @@ public:
 	void CloseWindows();
 	void Run();
 	void KillThread();
+	void UpdateRemoteInputTarget();
 	void SuspendThread();
+	std::shared_ptr<ClipboardFiles::RemoteSession> FileClipboardSession() const;
 
 	// Helper to centralize QuietException throwing with bridge cleanup
 	void QuietException_helper(const wchar_t* info);
@@ -505,7 +508,6 @@ private:
 
 	// Modif sf@2002 - File Transfer
 	friend class FileTransfer;  
-	friend class TextChat;  
 	friend struct TLSPlugin;
 
 	// Modif sf@2002 - Server Scaling
@@ -525,6 +527,20 @@ private:
 
     // 21 March 2008 jdp
     void ReadServerState(ULONG_PTR wheelGeneration);
+	void SetFileClipboardSupport(bool enabled);
+	void ReadFileClipboard();
+	void DisconnectFileClipboard();
+	void ShowFileClipboardPaste();
+	void PollFileClipboardPaste();
+	void AddFileClipboardButton();
+	std::shared_ptr<ClipboardFiles::RemoteSession> m_remoteFileClipboard;
+	struct ClipboardPasteUi {
+		std::atomic<bool> cancelled{false};
+		std::atomic<bool> finished{false};
+		std::atomic<HRESULT> result{E_PENDING};
+		std::atomic<uint64_t> supplied{0};
+	};
+	std::shared_ptr<ClipboardPasteUi> m_clipboardPasteUi;
 	// Utilities
 	void ReadMonitorInfo();
 
@@ -607,7 +623,6 @@ private:
 	KeyMapJap *m_keymapJap;
 
 	FileTransfer *m_pFileTransfer; // Modif sf@2002 - File Transfer
-	TextChat *m_pTextChat;			// Modif sf@2002 - Text Chat
 	int m_nServerScale; 	       // Modif sf@2002 - Server Scaling
 
 	int m_reconnectcounter;
@@ -879,7 +894,6 @@ public:
 	HANDLE rcth;
 	void ReadExact(char *buf, int bytes);
 	bool new_ultra_server;
-	bool m_supportsUnicodeTextChat;  // Server confirmed Unicode chat support via rfbServerState
 	void Save_Latest_Connection();	
 	bool tbWM_Set;
 	RECT tbWM_rect;

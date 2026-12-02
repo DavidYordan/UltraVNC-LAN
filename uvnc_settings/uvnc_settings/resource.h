@@ -52,9 +52,7 @@
 #define IDC_DACCEPT                     1033
 #define IDC_DRefuseOnly                 1034
 #define IDC_LOG                         1035
-#define IDC_VIDEO                       1036
 #define IDC_EDIT_PATH                   1037
-#define IDC_CLEAR                       1038
 #define IDC_POLL_FULLSCREEN             1039
 #define IDC_POLL_FOREGROUND             1040
 #define IDC_CONSOLE_ONLY                1041

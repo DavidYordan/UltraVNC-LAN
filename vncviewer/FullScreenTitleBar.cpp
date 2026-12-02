@@ -62,14 +62,10 @@ CTitleBar::CTitleBar()
 	Maximize = nullptr;
 	Minimize = nullptr;
 	Screen = nullptr;
-	Photo = nullptr;
 	SwitchMonitor = nullptr;
 	ScreenTip = nullptr;
-	PhotoTip = nullptr;
 	SwitchMonitorTip = nullptr;
 	MonitorTop = 0;	
-	Chat = nullptr;
-	ChatTip = nullptr;
 	FT = nullptr;
 	FTTip = nullptr;
 }
@@ -93,14 +89,10 @@ CTitleBar::~CTitleBar()
 	if (Minimize) DestroyWindow(Minimize);
 	if (m_hWnd) DestroyWindow(m_hWnd);
 	if (Screen) DestroyWindow(Screen);
-	if (Photo) DestroyWindow(Photo);
 	if (SwitchMonitor) DestroyWindow(SwitchMonitor);
 	if (ScreenTip) DestroyWindow(ScreenTip);
-	if (PhotoTip) DestroyWindow(PhotoTip);
 	if (SwitchMonitorTip) DestroyWindow(SwitchMonitorTip);
 
-	if (Chat) DestroyWindow(Chat);
-	if (ChatTip) DestroyWindow(ChatTip);
 	if (FT) DestroyWindow(FT);
 	if (FTTip) DestroyWindow(FTTip);
 
@@ -267,37 +259,19 @@ void CTitleBar::CreateDisplay()
 				nullptr);
 	CreateToolTipForRect(Screen, ScreenTip, _T("Scaling: Fit to screen, 1:1"));
 
-	Photo=CreateWindow(_T("BUTTON"),
-				_T("Photo"),
-				WS_CHILD | WS_VISIBLE | BS_NOTIFY | BS_OWNERDRAW,
-                tbLeftSpace + (tbcxPicture*2) +(tbButtonSpace*2), tbTopSpace, tbcxPicture, tbcyPicture, m_hWnd,
-				(HMENU)tbIDC_PHOTO,
-                hInstance,
-				nullptr);
-	CreateToolTipForRect(Photo, PhotoTip, _T("Screenshot, double click for settings"));
-
 	SwitchMonitor=CreateWindow(_T("STATIC"),
 				_T("SwitchMonitor"),
 				WS_CHILD | WS_VISIBLE | SS_NOTIFY | SS_OWNERDRAW,
-                tbLeftSpace + (tbcxPicture*3) +(tbButtonSpace*3), tbTopSpace, tbcxPicture, tbcyPicture, m_hWnd,
+                tbLeftSpace + (tbcxPicture*2) +(tbButtonSpace*2), tbTopSpace, tbcxPicture, tbcyPicture, m_hWnd,
 				(HMENU)tbIDC_SWITCHMONITOR,
                 hInstance,
 				nullptr);
 	CreateToolTipForRect(SwitchMonitor, SwitchMonitorTip, _T("Switch monitor"));
 
-	Chat = CreateWindow(_T("STATIC"),
-		_T("Chat"),
-		WS_CHILD | WS_VISIBLE | SS_NOTIFY | SS_OWNERDRAW,
-		tbLeftSpace + (tbcxPicture * 4) + (tbButtonSpace * 4), tbTopSpace, tbcxPicture, tbcyPicture, m_hWnd,
-		(HMENU)tbIDC_CHAT,
-		hInstance,
-		nullptr);
-	CreateToolTipForRect(Chat, ChatTip, _T("Start Chat"));
-
 	FT = CreateWindow(_T("STATIC"),
 		_T("FT"),
 		WS_CHILD | WS_VISIBLE | SS_NOTIFY | SS_OWNERDRAW,
-		tbLeftSpace + (tbcxPicture * 5) + (tbButtonSpace * 5), tbTopSpace, tbcxPicture, tbcyPicture, m_hWnd,
+		tbLeftSpace + (tbcxPicture * 3) + (tbButtonSpace * 3), tbTopSpace, tbcxPicture, tbcyPicture, m_hWnd,
 		(HMENU)tbIDC_FT,
 		hInstance,
 		nullptr);
@@ -394,13 +368,9 @@ LRESULT CALLBACK CTitleBar::WndProc(HWND hwnd, UINT iMsg,
 				else
 					hbrOld=SelectObject(hdcMem, TitleBarThis->hNoScaleScreen); 
 			}
-			if(lpdis->CtlID==tbIDC_PHOTO)
-					hbrOld=SelectObject(hdcMem, TitleBarThis->hPhoto); 
 			if(lpdis->CtlID==tbIDC_SWITCHMONITOR)
 					hbrOld=SelectObject(hdcMem, TitleBarThis->hSwitchMonitor); 
 
-			if (lpdis->CtlID == tbIDC_CHAT)
-				hbrOld = SelectObject(hdcMem, TitleBarThis->hChat);
 
 			if (lpdis->CtlID == tbIDC_FT)
 				hbrOld = SelectObject(hdcMem, TitleBarThis->hFT);
@@ -481,16 +451,9 @@ LRESULT CALLBACK CTitleBar::WndProc(HWND hwnd, UINT iMsg,
 					else
 						::SendMessage(TitleBarThis->Parent, tbWM_FITSCREEN, 0, 0);
 				}
-				if(LOWORD(wParam) == tbIDC_PHOTO)
-					if (TitleBarThis->Fit == TRUE)
-						::SendMessage(TitleBarThis->Parent, tbWM_PHOTO, 0, 0);
-					else
-						yesUVNCMessageBox(m_hInstResDLL, TitleBarThis->Parent, _T("Function only supported in 1:1 mode"), _T("UltraVNC Viewer - Snapshot"), MB_ICONINFORMATION);
 				if(LOWORD(wParam) == tbIDC_SWITCHMONITOR)
 					::SendMessage(TitleBarThis->Parent, tbWM_SWITCHMONITOR, 0, 0);
 
-				if (LOWORD(wParam) == tbIDC_CHAT)
-					::SendMessage(TitleBarThis->Parent, tbWM_CHAT, 0, 0);
 				if (LOWORD(wParam) == tbIDC_FT)
 					::SendMessage(TitleBarThis->Parent, tbWM_FT, 0, 0);
 			}
@@ -693,9 +656,7 @@ void CTitleBar::LoadPictures()
 	hPinDown=LoadBitmap(hInstance, MAKEINTRESOURCE(IDB_PINDOWN));
 	hFitScreen=LoadBitmap(hInstance, MAKEINTRESOURCE(IDB_FITSCREEN));
 	hNoScaleScreen=LoadBitmap(hInstance, MAKEINTRESOURCE(IDB_NOSCALE));
-	hPhoto=LoadBitmap(hInstance, MAKEINTRESOURCE(IDB_PHOTO));
 	hSwitchMonitor=LoadBitmap(hInstance, MAKEINTRESOURCE(IDB_SWITCHMONITOR));
-	hChat = LoadBitmap(hInstance, MAKEINTRESOURCE(IDB_CHAT));
 	hFT = LoadBitmap(hInstance, MAKEINTRESOURCE(IDB_FT));
 }
 
@@ -709,9 +670,7 @@ void CTitleBar::FreePictures()
 	DeleteObject(hPinDown);
 	DeleteObject(hFitScreen);
 	DeleteObject(hNoScaleScreen);
-	DeleteObject(hPhoto);
 	DeleteObject(hSwitchMonitor);
-	DeleteObject(hChat);
 	DeleteObject(hFT);
 }
 
@@ -893,10 +852,8 @@ void CTitleBar::MoveToMonitor(HMONITOR hMonitor)
 	::SetWindowPos(Maximize,0, tbWidth - tbRightSpace - (tbcxPicture * 2) - (tbButtonSpace * 1), tbTopSpace, tbcxPicture, tbcyPicture, SWP_NOACTIVATE | SWP_NOZORDER);
 	::SetWindowPos(Minimize, 0, tbWidth - tbRightSpace - (tbcxPicture * 3) - (tbButtonSpace * 2), tbTopSpace, tbcxPicture, tbcyPicture, SWP_NOACTIVATE | SWP_NOZORDER);
 	::SetWindowPos(Screen, 0, tbLeftSpace + (tbcxPicture * 1) + (tbButtonSpace * 1), tbTopSpace, tbcxPicture, tbcyPicture, SWP_NOACTIVATE | SWP_NOZORDER);
-	::SetWindowPos(Photo, 0, tbLeftSpace + (tbcxPicture * 2) + (tbButtonSpace * 2), tbTopSpace, tbcxPicture, tbcyPicture, SWP_NOACTIVATE | SWP_NOZORDER);
-	::SetWindowPos(SwitchMonitor, 0, tbLeftSpace + (tbcxPicture * 3) + (tbButtonSpace * 3), tbTopSpace, tbcxPicture, tbcyPicture, SWP_NOACTIVATE | SWP_NOZORDER);
-	::SetWindowPos(Chat, 0, tbLeftSpace + (tbcxPicture * 4) + (tbButtonSpace * 4), tbTopSpace, tbcxPicture, tbcyPicture, SWP_NOACTIVATE | SWP_NOZORDER);
-	::SetWindowPos(FT, 0, tbLeftSpace + (tbcxPicture * 5) + (tbButtonSpace * 5), tbTopSpace, tbcxPicture, tbcyPicture, SWP_NOACTIVATE | SWP_NOZORDER);
+	::SetWindowPos(SwitchMonitor, 0, tbLeftSpace + (tbcxPicture * 2) + (tbButtonSpace * 2), tbTopSpace, tbcxPicture, tbcyPicture, SWP_NOACTIVATE | SWP_NOZORDER);
+	::SetWindowPos(FT, 0, tbLeftSpace + (tbcxPicture * 3) + (tbButtonSpace * 3), tbTopSpace, tbcxPicture, tbcyPicture, SWP_NOACTIVATE | SWP_NOZORDER);
 	::SetWindowPos(Pin, 0, tbLeftSpace, tbTopSpace, tbcxPicture, tbcyPicture, SWP_NOACTIVATE | SWP_NOZORDER);
 
 	// after DPI change, Set region to window so it is non rectangular

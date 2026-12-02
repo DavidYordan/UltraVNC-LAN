@@ -30,7 +30,6 @@
 #define IDD_ABOUT                       124
 #define IDD_ACCEPT_CONN                 125
 #define IDD_AUTH_DIALOG                 126
-#define IDD_DIALOGCLOUD                 127
 #define IDD_DOMAIN                      128
 #define IDD_LIST_DLG                    129
 #define IDD_LOGON                       130
@@ -38,7 +37,6 @@
 #define IDD_OUTGOING_CONN               132
 #define IDD_PASSWORD                    133
 #define IDD_PATHS                       134
-#define IDD_TEXTCHAT_DLG                137
 #define IDD_USER_NAME                   138
 #if defined(SC_20)
 	#define IDR_DLL1                    176
@@ -71,7 +69,6 @@
 #define IDC_STARTLOG                    1019
 #define IDC_CHECKIP                     1020
 #define IDC_CAPTION_STATIC              1021
-#define IDC_CHATAREA_EDIT               1022
 #define IDC_CHECKBRIDGE                 1023
 #define IDC_PRIM                        1024
 #define IDC_ALLOWUSERSSETTINGS          1025
@@ -80,7 +77,6 @@
 #define IDC_CHECK3                      1028
 #define IDC_CHECK4                      1029
 #define IDC_CHECK5                      1030
-#define IDC_CHECKCLOUD                  1031
 #define IDC_CHECKDRIVER                 1032
 #define IDC_CHECKG1D                    1033
 #define IDC_CHECKG1L                    1034
@@ -88,13 +84,9 @@
 #define IDC_CHECKG2L                    1036
 #define IDC_CHECKG3D                    1037
 #define IDC_CHECKG3L                    1038
-#define IDC_CLEAR                       1039
 #define IDC_CLEAR_B                     1040
 #define IDC_CLIENTTEXT                  1041
 #define IDC_CLOSE                       1042
-#define IDC_CLOUDCODE                   1043
-#define IDC_CLOUDSERVER                 1044
-#define IDC_CLOUDSTATUS                 1045
 #define IDC_COLLABO                     1046
 #define IDC_COMBO1                      1047
 #define IDC_CONNECT                     1048
@@ -241,7 +233,6 @@
 #define IDC_SLIDERFPS                   1187
 #define IDC_SPECDISPLAY                 1188
 #define IDC_SPECPORT                    1189
-#define IDC_STARTCLOUD                  1190
 #define IDC_STARTREP                    1191
 #define IDC_STATICELEVATED              1192
 #define IDC_STATICFPS                   1193
@@ -253,7 +244,6 @@
 #define IDC_STATIC_TEXT1                1199
 #define IDC_STATUS                      1200
 #define IDC_TEXTBOTTOM                  1201
-#define IDC_TEXTCHAT_B                  1202
 #define IDC_TEXTMIDDLE                  1203
 #define IDC_TEXTRICHTTOP                1204
 #define IDC_TEXTRIGHTBOTTOM             1205
@@ -265,7 +255,6 @@
 #define IDC_UNICODE_INPUTS              1211
 #define IDC_UPDATE_BORDER               1212
 #define IDC_VERSION                     1213
-#define IDC_VIDEO                       1214
 #define IDC_VIEWERS_LISTBOX             1215
 #define IDC_VIEWERS_LISTBOX2            1216
 #define IDC_VIRTUAL                     1217
@@ -401,7 +390,6 @@
 #define ID_CADERRORFILE                 32779
 #define ID_CADPERMISSION                32780
 #define ID_CANNOT_EDIT_DEFAULT_PREFS    32781
-#define ID_CHAT_WITH_S_ULTRAVNC         32782
 #define ID_CLOSE                        32783
 #define ID_CLOSE_SERVICE                32784
 #define ID_CURRENT_USER_PROP            32785
@@ -416,7 +404,6 @@
 #define ID_KILLCLIENTS                  32794
 #define ID_LISTCLIENTS                  32795
 #define ID_MB1                          32796
-#define ID_MENU_CLOUDCONNECT            32797
 #define ID_NO_CURRENT_USER_ERR          32798
 #define ID_NO_EXIST_INST                32799
 #define ID_NO_OVERRIDE_ERR              32800
@@ -453,13 +440,11 @@
 #define ID_SERV_SUCCESS_REG             32831
 #define ID_SERV_SUCCESS_UNREG           32832
 #define ID_START_SERVICE                32833
-#define ID_TRAY_CLOUDCONNECT            32834
 #define ID_TRAY_DELETESOFTWARECAD       32835
 #define ID_TRAY_ENABLESOFTWARECAD       32836
 #define ID_TRAY_FORCEREBOOT             32837
 #define ID_TRAY_REBOOTINSAFEMODE        32838
 #define ID_TRAY_VISITUSONLINE           32839
-#define ID_ULTRAVNC_TEXTCHAT            32840
 #define ID_ULTRAVNC_WARNING             32841
 #define ID_UNABLE_INST                  32842
 #define ID_UNABLE_PROC_MSLOGON          32843
@@ -525,6 +510,17 @@
 #define IDS_DRIVER_ACCESS_OK            32903
 #define IDS_DRIVER_ACCESS_DENIED        32904
 #define IDS_LANGUAGE_NAME               32905
+#define IDS_SETTINGS_TAB_SECURITY         32906
+#define IDS_SETTINGS_TAB_CONNECTION       32907
+#define IDS_SETTINGS_TAB_INPUT            32908
+#define IDS_SETTINGS_TAB_MISC             32909
+#define IDS_SETTINGS_TAB_NOTIFICATIONS    32910
+#define IDS_SETTINGS_TAB_NETWORK          32911
+#define IDS_SETTINGS_TAB_RULES            32912
+#define IDS_SETTINGS_TAB_CAPTURE          32913
+#define IDS_SETTINGS_TAB_LOG              32914
+#define IDS_SETTINGS_TAB_ADMINISTRATION   32915
+#define IDS_SETTINGS_TAB_SERVICE          32916
 
 // Next default values for new objects
 // 
@@ -532,7 +528,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_3D_CONTROLS                     1
 #define _APS_NEXT_RESOURCE_VALUE        211
-#define _APS_NEXT_COMMAND_VALUE         32906
+#define _APS_NEXT_COMMAND_VALUE         32917
 #define _APS_NEXT_CONTROL_VALUE         1356
 #define _APS_NEXT_SYMED_VALUE           101
 #endif

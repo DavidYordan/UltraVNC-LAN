@@ -75,6 +75,15 @@
     <ClCompile Include="..\common\Clipboard.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\common\ClipboardFiles.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\common\ClipboardFileProtocol.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\common\ClipboardFileRemote.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="Daemon.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -126,13 +135,7 @@
     <ClCompile Include="..\common\UltraVncZ.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="TextChat.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="stdhdrs.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="Snapshot.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SessionDialogTabs.cpp">
@@ -207,6 +210,15 @@
       <Filter>header</Filter>
     </ClInclude>
     <ClInclude Include="..\common\Clipboard.h">
+      <Filter>header</Filter>
+    </ClInclude>
+    <ClInclude Include="..\common\ClipboardFiles.h">
+      <Filter>header</Filter>
+    </ClInclude>
+    <ClInclude Include="..\common\ClipboardFileProtocol.h">
+      <Filter>header</Filter>
+    </ClInclude>
+    <ClInclude Include="..\common\ClipboardFileRemote.h">
       <Filter>header</Filter>
     </ClInclude>
     <ClInclude Include="Daemon.h">
@@ -288,9 +300,6 @@
       <Filter>header</Filter>
     </ClInclude>
     <ClInclude Include="stdhdrs.h">
-      <Filter>header</Filter>
-    </ClInclude>
-    <ClInclude Include="TextChat.h">
       <Filter>header</Filter>
     </ClInclude>
     <ClInclude Include="SessionDialog.h">

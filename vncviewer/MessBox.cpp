@@ -38,9 +38,6 @@ static LRESULT CALLBACK MessageDlgProc(HWND hwnd, UINT iMsg,
 		if (LOWORD(wParam) == IDOK) {
 			EndDialog(hwnd, TRUE);
 		}
-		if (LOWORD(wParam) == IDC_BUTTON1) {
-			ShellExecute(GetDesktopWindow(), "open", "http://sponsor.uvnc.com/index.html", "", 0, SW_SHOWNORMAL);
-		}
 	}
 	return FALSE;
 }

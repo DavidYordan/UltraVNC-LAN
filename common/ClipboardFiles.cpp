@@ -1,0 +1,816 @@
+#include "ClipboardFiles.h"
+
+#include <shellapi.h>
+#include <shlobj.h>
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <mutex>
+#include <set>
+#include <utility>
+
+namespace ClipboardFiles {
+namespace {
+
+class Handle {
+public:
+    explicit Handle(HANDLE value = INVALID_HANDLE_VALUE) : value_(value) {}
+    Handle(Handle&& other) noexcept : value_(other.value_) { other.value_ = INVALID_HANDLE_VALUE; }
+    Handle& operator=(Handle&& other) noexcept
+    {
+        if (this != &other) {
+            Close();
+            value_ = other.value_;
+            other.value_ = INVALID_HANDLE_VALUE;
+        }
+        return *this;
+    }
+    ~Handle() { Close(); }
+    Handle(const Handle&) = delete;
+    Handle& operator=(const Handle&) = delete;
+
+    HANDLE Get() const { return value_; }
+    explicit operator bool() const { return value_ != INVALID_HANDLE_VALUE && value_ != nullptr; }
+
+private:
+    void Close() { if (*this) CloseHandle(value_); }
+    HANDLE value_;
+};
+
+class ClipboardLock {
+public:
+    explicit ClipboardLock(HWND window) : open_(OpenClipboard(window) != FALSE) {}
+    ~ClipboardLock() { if (open_) CloseClipboard(); }
+    explicit operator bool() const { return open_; }
+private:
+    bool open_;
+};
+
+struct CaseInsensitive {
+    bool operator()(const std::wstring& a, const std::wstring& b) const
+    {
+        return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+    }
+};
+
+HRESULT LastError()
+{
+    const DWORD error = GetLastError();
+    return error ? HRESULT_FROM_WIN32(error) : E_FAIL;
+}
+
+bool IsNamePart(const std::wstring& part)
+{
+    if (part.empty() || part.back() == L'.' || part.back() == L' ')
+        return false;
+    if (part.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos ||
+        std::any_of(part.begin(), part.end(), [](wchar_t ch) { return ch < 32; }))
+        return false;
+
+    auto stem = part.substr(0, part.find(L'.'));
+    const size_t last = stem.find_last_not_of(L' ');
+    if (last != std::wstring::npos)
+        stem.resize(last + 1);
+    const auto reserved = [&stem](const wchar_t* name) {
+        return CompareStringOrdinal(stem.c_str(), -1, name, -1, TRUE) == CSTR_EQUAL;
+    };
+    if (reserved(L"CON") || reserved(L"PRN") || reserved(L"AUX") || reserved(L"NUL") ||
+        reserved(L"CONIN$") || reserved(L"CONOUT$"))
+        return false;
+    if (stem.size() == 4 && wcschr(L"123456789\u00b9\u00b2\u00b3", stem[3])) {
+        stem.pop_back();
+        return !reserved(L"COM") && !reserved(L"LPT");
+    }
+    return true;
+}
+
+bool ValidPathParts(const std::wstring& path, size_t from)
+{
+    while (from < path.size()) {
+        const size_t end = path.find(L'\\', from);
+        if (!IsNamePart(path.substr(from, end == std::wstring::npos ? end : end - from)))
+            return false;
+        if (end == std::wstring::npos)
+            return true;
+        from = end + 1;
+    }
+    return false;
+}
+
+bool NormalizePath(std::wstring& path)
+{
+    if (path.compare(0, 4, L"\\\\?\\") == 0)
+        path.erase(0, 4);
+    if (path.size() < 4 || path.size() > 32762 || path[1] != L':' || path[2] != L'\\' ||
+        !((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) ||
+        !ValidPathParts(path, 3))
+        return false;
+    const UINT driveType = GetDriveTypeW(path.substr(0, 3).c_str());
+    return driveType == DRIVE_FIXED || driveType == DRIVE_REMOVABLE || driveType == DRIVE_RAMDISK;
+}
+
+HRESULT Identity(HANDLE handle, FileIdentity& identity)
+{
+    BY_HANDLE_FILE_INFORMATION attributes = {};
+    FILE_ID_INFO file = {};
+    if (!GetFileInformationByHandle(handle, &attributes))
+        return LastError();
+    if (attributes.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE))
+        return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    if (!GetFileInformationByHandleEx(handle, FileIdInfo, &file, sizeof(file))) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_INVALID_FUNCTION && error != ERROR_NOT_SUPPORTED && error != ERROR_INVALID_PARAMETER)
+            return HRESULT_FROM_WIN32(error);
+        const ULONGLONG index = (ULONGLONG(attributes.nFileIndexHigh) << 32) | attributes.nFileIndexLow;
+        if (!index)
+            return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        file.VolumeSerialNumber = attributes.dwVolumeSerialNumber;
+        memcpy(file.FileId.Identifier, &index, sizeof(index));
+    }
+    identity.volume = file.VolumeSerialNumber;
+    identity.id = file.FileId;
+    identity.created = attributes.ftCreationTime;
+    identity.written = attributes.ftLastWriteTime;
+    identity.size = (uint64_t(attributes.nFileSizeHigh) << 32) | attributes.nFileSizeLow;
+    identity.directory = (attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    return S_OK;
+}
+
+bool SameIdentity(const FileIdentity& a, const FileIdentity& b)
+{
+    return a.volume == b.volume && std::memcmp(&a.id, &b.id, sizeof(a.id)) == 0 &&
+        CompareFileTime(&a.created, &b.created) == 0 && CompareFileTime(&a.written, &b.written) == 0 &&
+        a.size == b.size && a.directory == b.directory;
+}
+
+constexpr DWORD OpenFlags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
+constexpr DWORD ShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+// Keep ancestors open while resolving the path. A directory opened this way is not
+// shared for deletion, so its name cannot be swapped while the child is being opened.
+HRESULT LockParents(const std::wstring& path, std::vector<Handle>& parents)
+{
+    const std::wstring extended = L"\\\\?\\" + path;
+    for (size_t end = path.find(L'\\', 3); end != std::wstring::npos; end = path.find(L'\\', end + 1)) {
+        Handle parent(CreateFileW(extended.substr(0, end + 4).c_str(), FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, OpenFlags, nullptr));
+        if (!parent)
+            return LastError();
+        FILE_ATTRIBUTE_TAG_INFO tag = {};
+        if (!GetFileInformationByHandleEx(parent.Get(), FileAttributeTagInfo, &tag, sizeof(tag)))
+            return LastError();
+        if ((tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+            !(tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+            return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        parents.push_back(std::move(parent));
+    }
+    return S_OK;
+}
+
+HRESULT Inspect(const std::wstring& path, FileIdentity& file)
+{
+    std::vector<Handle> parents;
+    const HRESULT status = LockParents(path, parents);
+    if (FAILED(status))
+        return status;
+    const std::wstring extended = L"\\\\?\\" + path;
+    Handle handle(CreateFileW(extended.c_str(), FILE_READ_ATTRIBUTES, ShareAll, nullptr,
+        OPEN_EXISTING, OpenFlags, nullptr));
+    return handle ? Identity(handle.Get(), file) : LastError();
+}
+
+class LocalSource final : public Source {
+public:
+    const std::vector<Descriptor>& Files() const override { return files_; }
+
+    HRESULT Add(const CandidateFile& candidate)
+    {
+        std::wstring path = candidate.path;
+        if (!NormalizePath(path))
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        std::vector<Handle> parents;
+        const HRESULT status = LockParents(path, parents);
+        if (FAILED(status))
+            return status;
+        return AddPath(L"\\\\?\\" + path, path.substr(path.find_last_of(L'\\') + 1), &candidate.identity);
+    }
+
+    HRESULT ReadAt(size_t index, uint64_t offset, void* buffer, DWORD size, DWORD& count) override
+    {
+        count = 0;
+        if (index >= files_.size() || files_[index].directory || size > MaxReadBytes)
+            return E_INVALIDARG;
+        if (size && !buffer)
+            return E_POINTER;
+        const uint64_t length = files_[index].size;
+        const DWORD requested = offset >= length ? 0 : static_cast<DWORD>((std::min)(length - offset, uint64_t(size)));
+        Handle event(requested ? CreateEventW(nullptr, TRUE, FALSE, nullptr) : nullptr);
+        if (requested && !event)
+            return LastError();
+        const HANDLE file = handles_[index].Get();
+        OVERLAPPED operation = {};
+        operation.Offset = static_cast<DWORD>(offset);
+        operation.OffsetHigh = static_cast<DWORD>(offset >> 32);
+        operation.hEvent = event.Get();
+        {
+            std::lock_guard<std::mutex> lock(submission_);
+            if (cancelled_)
+                return HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED);
+            if (requested == 0)
+                return S_OK;
+            if (!ReadFile(file, buffer, requested, nullptr, &operation) &&
+                GetLastError() != ERROR_IO_PENDING)
+                return LastError();
+        }
+        if (!GetOverlappedResult(file, &operation, &count, TRUE))
+            return LastError();
+        return count == requested ? S_OK : STG_E_READFAULT;
+    }
+
+    void Cancel() override
+    {
+        std::lock_guard<std::mutex> lock(submission_);
+        cancelled_ = true;
+        for (const auto& handle : handles_) {
+            if (handle)
+                CancelIoEx(handle.Get(), nullptr);
+        }
+    }
+
+private:
+    HRESULT AddPath(const std::wstring& path, const std::wstring& name, const FileIdentity* expected)
+    {
+        if (files_.size() >= MaxFileDescriptors)
+            return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+        if (!IsDescriptorName(name))
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        if (!names_.insert(name).second)
+            return HRESULT_FROM_WIN32(ERROR_DUP_NAME);
+
+        // Inspect first so a non-directory can be opened for data only after checking its type.
+        Handle lookup(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, ShareAll, nullptr,
+            OPEN_EXISTING, OpenFlags, nullptr));
+        if (!lookup)
+            return LastError();
+        FileIdentity observed;
+        HRESULT status = Identity(lookup.Get(), observed);
+        if (FAILED(status))
+            return status;
+        if (expected && !SameIdentity(*expected, observed))
+            return HRESULT_FROM_WIN32(ERROR_FILE_INVALID);
+
+        const DWORD access = observed.directory ? FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES : GENERIC_READ;
+        const DWORD sharing = observed.directory ? FILE_SHARE_READ | FILE_SHARE_WRITE : FILE_SHARE_READ | FILE_SHARE_DELETE;
+        const DWORD flags = observed.directory ? OpenFlags : OpenFlags | FILE_FLAG_OVERLAPPED;
+        Handle handle(CreateFileW(path.c_str(), access, sharing, nullptr, OPEN_EXISTING, flags, nullptr));
+        if (!handle)
+            return LastError();
+        FileIdentity actual;
+        status = Identity(handle.Get(), actual);
+        if (FAILED(status))
+            return status;
+        if (!SameIdentity(observed, actual))
+            return HRESULT_FROM_WIN32(ERROR_FILE_INVALID);
+        files_.push_back({name, actual.size, actual.written, actual.directory});
+        if (!actual.directory) {
+            handles_.push_back(std::move(handle));
+            return S_OK;
+        }
+        handles_.emplace_back();
+        return AddChildren(path, name);
+    }
+
+    HRESULT AddChildren(const std::wstring& path, const std::wstring& name)
+    {
+        WIN32_FIND_DATAW item = {};
+        const HANDLE search = FindFirstFileW((path + L"\\*").c_str(), &item);
+        if (search == INVALID_HANDLE_VALUE)
+            return GetLastError() == ERROR_FILE_NOT_FOUND ? S_OK : LastError();
+        struct SearchCloser {
+            HANDLE search;
+            ~SearchCloser() { FindClose(search); }
+        } closer{search};
+        do {
+            if (wcscmp(item.cFileName, L".") == 0 || wcscmp(item.cFileName, L"..") == 0)
+                continue;
+            if (item.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+                return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+            const HRESULT status = AddPath(path + L"\\" + item.cFileName, name + L"\\" + item.cFileName, nullptr);
+            if (FAILED(status))
+                return status;
+        } while (FindNextFileW(search, &item));
+        return GetLastError() == ERROR_NO_MORE_FILES ? S_OK : LastError();
+    }
+
+    std::vector<Descriptor> files_;
+    std::vector<Handle> handles_;
+    std::set<std::wstring, CaseInsensitive> names_;
+    std::mutex submission_;
+    bool cancelled_ = false;
+};
+
+class FileStream final : public IStream {
+public:
+    FileStream(std::shared_ptr<Source> source, size_t index, uint64_t position = 0)
+        : source_(std::move(source)), index_(index), position_(position) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override
+    {
+        if (!result)
+            return E_POINTER;
+        *result = nullptr;
+        if (iid != IID_IUnknown && iid != IID_IStream && iid != IID_ISequentialStream)
+            return E_NOINTERFACE;
+        *result = static_cast<IStream*>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG remaining = --references_;
+        if (!remaining)
+            delete this;
+        return remaining;
+    }
+
+    HRESULT STDMETHODCALLTYPE Read(void* buffer, ULONG requested, ULONG* read) override
+    {
+        if (read)
+            *read = 0;
+        if (requested && !buffer)
+            return STG_E_INVALIDPOINTER;
+        std::lock_guard<std::mutex> lock(cursor_);
+        ULONG total = 0;
+        auto bytes = static_cast<BYTE*>(buffer);
+        while (total < requested) {
+            const DWORD chunk = (std::min)(requested - total, MaxReadBytes);
+            DWORD count = 0;
+            const HRESULT status = source_->ReadAt(index_, position_, bytes + total, chunk, count);
+            if (FAILED(status))
+                return status;
+            if (count > chunk || count > (std::numeric_limits<uint64_t>::max)() - position_)
+                return STG_E_READFAULT;
+            position_ += count;
+            total += count;
+            if (read)
+                *read = total;
+            if (!count)
+                break;
+        }
+        return total == requested ? S_OK : S_FALSE;
+    }
+
+    HRESULT STDMETHODCALLTYPE Seek(LARGE_INTEGER movement, DWORD origin, ULARGE_INTEGER* newPosition) override
+    {
+        std::lock_guard<std::mutex> lock(cursor_);
+        uint64_t base = 0;
+        switch (origin) {
+        case STREAM_SEEK_SET: break;
+        case STREAM_SEEK_CUR: base = position_; break;
+        case STREAM_SEEK_END: base = source_->Files()[index_].size; break;
+        default: return STG_E_INVALIDFUNCTION;
+        }
+        if (movement.QuadPart >= 0) {
+            const auto forward = static_cast<uint64_t>(movement.QuadPart);
+            if (forward > (std::numeric_limits<uint64_t>::max)() - base)
+                return STG_E_INVALIDFUNCTION;
+            position_ = base + forward;
+        }
+        else {
+            const auto backward = static_cast<uint64_t>(-(movement.QuadPart + 1)) + 1;
+            if (backward > base)
+                return STG_E_INVALIDFUNCTION;
+            position_ = base - backward;
+        }
+        if (newPosition)
+            newPosition->QuadPart = position_;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE Stat(STATSTG* stat, DWORD flags) override
+    {
+        if (!stat)
+            return STG_E_INVALIDPOINTER;
+        *stat = {};
+        if (flags != STATFLAG_DEFAULT && flags != STATFLAG_NONAME)
+            return STG_E_INVALIDFLAG;
+        const auto& file = source_->Files()[index_];
+        if (flags != STATFLAG_NONAME) {
+            const size_t bytes = (file.name.size() + 1) * sizeof(wchar_t);
+            stat->pwcsName = static_cast<wchar_t*>(CoTaskMemAlloc(bytes));
+            if (!stat->pwcsName)
+                return E_OUTOFMEMORY;
+            memcpy(stat->pwcsName, file.name.c_str(), bytes);
+        }
+        stat->type = STGTY_STREAM;
+        stat->grfMode = STGM_READ;
+        stat->cbSize.QuadPart = file.size;
+        stat->mtime = file.written;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE Clone(IStream** stream) override
+    {
+        if (!stream)
+            return E_POINTER;
+        std::lock_guard<std::mutex> lock(cursor_);
+        *stream = new (std::nothrow) FileStream(source_, index_, position_);
+        return *stream ? S_OK : E_OUTOFMEMORY;
+    }
+
+    HRESULT STDMETHODCALLTYPE CopyTo(IStream* destination, ULARGE_INTEGER length, ULARGE_INTEGER* read,
+        ULARGE_INTEGER* written) override
+    {
+        if (read)
+            read->QuadPart = 0;
+        if (written)
+            written->QuadPart = 0;
+        if (!destination)
+            return STG_E_INVALIDPOINTER;
+        BYTE buffer[64 * 1024];
+        while (length.QuadPart) {
+            const ULONG request = static_cast<ULONG>((std::min)(length.QuadPart, ULONGLONG(sizeof(buffer))));
+            ULONG received = 0;
+            const HRESULT result = Read(buffer, request, &received);
+            if (read)
+                read->QuadPart += received;
+            if (FAILED(result))
+                return result;
+            if (received) {
+                ULONG sent = 0;
+                const HRESULT status = destination->Write(buffer, received, &sent);
+                if (written)
+                    written->QuadPart += sent;
+                if (FAILED(status))
+                    return status;
+                if (sent != received)
+                    return STG_E_WRITEFAULT;
+            }
+            length.QuadPart -= received;
+            if (received < request)
+                return S_FALSE;
+        }
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE Write(const void*, ULONG, ULONG* written) override
+    {
+        if (written)
+            *written = 0;
+        return STG_E_ACCESSDENIED;
+    }
+    HRESULT STDMETHODCALLTYPE SetSize(ULARGE_INTEGER) override { return STG_E_ACCESSDENIED; }
+    HRESULT STDMETHODCALLTYPE Commit(DWORD) override { return STG_E_ACCESSDENIED; }
+    HRESULT STDMETHODCALLTYPE Revert() override { return STG_E_INVALIDFUNCTION; }
+    HRESULT STDMETHODCALLTYPE LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return STG_E_INVALIDFUNCTION; }
+    HRESULT STDMETHODCALLTYPE UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return STG_E_INVALIDFUNCTION; }
+
+private:
+    std::atomic<ULONG> references_{1};
+    std::shared_ptr<Source> source_;
+    size_t index_;
+    std::mutex cursor_;
+    uint64_t position_;
+};
+
+class FileDataObject final : public IDataObject, public IDataObjectAsyncCapability {
+public:
+    FileDataObject(std::shared_ptr<Source> source, CLIPFORMAT descriptors, CLIPFORMAT contents,
+        CLIPFORMAT dropEffect, std::shared_ptr<PasteOperation> operation)
+        : source_(std::move(source)), operation_(std::move(operation)),
+          descriptors_(descriptors), contents_(contents), dropEffect_(dropEffect) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override
+    {
+        if (!result)
+            return E_POINTER;
+        *result = nullptr;
+        if (iid == IID_IUnknown || iid == IID_IDataObject)
+            *result = static_cast<IDataObject*>(this);
+        else if (iid == __uuidof(IDataObjectAsyncCapability))
+            *result = static_cast<IDataObjectAsyncCapability*>(this);
+        else
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG remaining = --references_;
+        if (!remaining)
+            delete this;
+        return remaining;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetData(FORMATETC* format, STGMEDIUM* medium) override
+    {
+        if (!medium)
+            return E_POINTER;
+        *medium = {};
+        const HRESULT status = ValidateFormat(format, false);
+        if (FAILED(status))
+            return status;
+        if (format->cfFormat == contents_) {
+            medium->pstm = new (std::nothrow) FileStream(source_, static_cast<size_t>(format->lindex));
+            if (!medium->pstm)
+                return E_OUTOFMEMORY;
+            medium->tymed = TYMED_ISTREAM;
+            return S_OK;
+        }
+        const auto& files = source_->Files();
+        const bool descriptors = format->cfFormat == descriptors_;
+        const size_t bytes = descriptors ? FIELD_OFFSET(FILEGROUPDESCRIPTORW, fgd) +
+            files.size() * sizeof(FILEDESCRIPTORW) : sizeof(DWORD);
+        HGLOBAL global = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
+        if (!global)
+            return E_OUTOFMEMORY;
+        void* data = GlobalLock(global);
+        if (!data) {
+            GlobalFree(global);
+            return STG_E_MEDIUMFULL;
+        }
+        if (descriptors) {
+            auto group = static_cast<FILEGROUPDESCRIPTORW*>(data);
+            group->cItems = static_cast<UINT>(files.size());
+            auto entry = reinterpret_cast<FILEDESCRIPTORW*>(static_cast<BYTE*>(data) + FIELD_OFFSET(FILEGROUPDESCRIPTORW, fgd));
+            for (const auto& file : files) {
+                entry->dwFlags = static_cast<DWORD>(FD_ATTRIBUTES | FD_WRITESTIME | FD_PROGRESSUI | FD_UNICODE);
+                entry->dwFileAttributes = file.directory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+                entry->ftLastWriteTime = file.written;
+                if (!file.directory) {
+                    entry->dwFlags |= FD_FILESIZE;
+                    entry->nFileSizeHigh = static_cast<DWORD>(file.size >> 32);
+                    entry->nFileSizeLow = static_cast<DWORD>(file.size);
+                }
+                memcpy(entry->cFileName, file.name.c_str(), (file.name.size() + 1) * sizeof(wchar_t));
+                ++entry;
+            }
+        }
+        else {
+            *static_cast<DWORD*>(data) = DROPEFFECT_COPY;
+        }
+        GlobalUnlock(global);
+        medium->tymed = TYMED_HGLOBAL;
+        medium->hGlobal = global;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC* format) override { return ValidateFormat(format, true); }
+    HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD direction, IEnumFORMATETC** result) override
+    {
+        if (!result)
+            return E_POINTER;
+        *result = nullptr;
+        if (direction != DATADIR_GET)
+            return E_NOTIMPL;
+        const FORMATETC formats[] = {
+            {descriptors_, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL},
+            {contents_, nullptr, DVASPECT_CONTENT, -1, TYMED_ISTREAM},
+            {dropEffect_, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL},
+        };
+        return SHCreateStdEnumFmtEtc(ARRAYSIZE(formats), formats, result);
+    }
+
+    HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC*, STGMEDIUM*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC*, FORMATETC* output) override
+    {
+        if (!output)
+            return E_POINTER;
+        output->ptd = nullptr;
+        return DATA_S_SAMEFORMATETC;
+    }
+    HRESULT STDMETHODCALLTYPE SetData(FORMATETC*, STGMEDIUM*, BOOL) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override { return OLE_E_ADVISENOTSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA** result) override
+    {
+        if (!result)
+            return E_POINTER;
+        *result = nullptr;
+        return OLE_E_ADVISENOTSUPPORTED;
+    }
+
+    HRESULT STDMETHODCALLTYPE SetAsyncMode(BOOL enabled) override
+    {
+        async_ = enabled != FALSE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetAsyncMode(BOOL* enabled) override
+    {
+        if (!enabled)
+            return E_POINTER;
+        *enabled = async_ ? TRUE : FALSE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE StartOperation(IBindCtx*) override
+    {
+        ++operations_;
+        if (operation_)
+            operation_->started.store(true);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE InOperation(BOOL* active) override
+    {
+        if (!active)
+            return E_POINTER;
+        *active = operations_ ? TRUE : FALSE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE EndOperation(HRESULT result, IBindCtx*, DWORD) override
+    {
+        auto count = operations_.load();
+        while (count != 0 && !operations_.compare_exchange_weak(count, count - 1)) {}
+        if (count == 1 && operation_) {
+            operation_->result.store(result);
+            operation_->finished.store(true);
+        }
+        return count ? S_OK : E_UNEXPECTED;
+    }
+
+private:
+    HRESULT ValidateFormat(const FORMATETC* format, bool query) const
+    {
+        if (!format)
+            return E_POINTER;
+        if (format->dwAspect != DVASPECT_CONTENT)
+            return DV_E_DVASPECT;
+        if (format->ptd)
+            return DV_E_DVTARGETDEVICE;
+        if (format->cfFormat == contents_) {
+            if (!(format->tymed & TYMED_ISTREAM))
+                return DV_E_TYMED;
+            if (query && format->lindex == -1)
+                return S_OK;
+            const auto index = static_cast<size_t>(format->lindex);
+            return index < source_->Files().size() && !source_->Files()[index].directory ? S_OK : DV_E_LINDEX;
+        }
+        if (format->cfFormat != descriptors_ && format->cfFormat != dropEffect_)
+            return DV_E_FORMATETC;
+        if (!(format->tymed & TYMED_HGLOBAL))
+            return DV_E_TYMED;
+        return format->lindex == -1 ? S_OK : DV_E_LINDEX;
+    }
+
+    std::atomic<ULONG> references_{1};
+    std::atomic<bool> async_{true};
+    std::atomic<unsigned> operations_{0};
+    std::shared_ptr<Source> source_;
+    std::shared_ptr<PasteOperation> operation_;
+    CLIPFORMAT descriptors_;
+    CLIPFORMAT contents_;
+    CLIPFORMAT dropEffect_;
+};
+
+}
+
+bool IsDescriptorName(const std::wstring& name)
+{
+    return name.size() < MAX_PATH && ValidPathParts(name, 0);
+}
+
+HRESULT ReadClipboardPaths(HWND window, ClipboardPaths& selection)
+{
+    selection = {};
+    try {
+        ClipboardPaths result;
+        {
+            const ClipboardLock clipboard(window);
+            if (!clipboard)
+                return LastError();
+            if (!IsClipboardFormatAvailable(CF_HDROP))
+                return S_FALSE;
+            const HDROP files = static_cast<HDROP>(GetClipboardData(CF_HDROP));
+            if (!files)
+                return LastError();
+            const UINT count = DragQueryFileW(files, 0xFFFFFFFF, nullptr, 0);
+            if (!count)
+                return S_FALSE;
+            if (count > MaxClipboardPaths)
+                return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+            result.paths.reserve(count);
+            size_t units = 0;
+            for (UINT index = 0; index < count; ++index) {
+                const UINT length = DragQueryFileW(files, index, nullptr, 0);
+                if (!length || length > 32766)
+                    return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+                units += length;
+                if (units > MaxClipboardPathUnits)
+                    return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+                std::wstring path(length + 1, L'\0');
+                if (DragQueryFileW(files, index, &path[0], length + 1) != length)
+                    return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+                path.resize(length);
+                result.paths.push_back(std::move(path));
+            }
+            const UINT format = RegisterClipboardFormatW(L"Preferred DropEffect");
+            HGLOBAL effect = format ? GetClipboardData(format) : nullptr;
+            if (effect && GlobalSize(effect) >= sizeof(DWORD)) {
+                const auto value = static_cast<const DWORD*>(GlobalLock(effect));
+                if (value) {
+                    result.cut = (*value & DROPEFFECT_MOVE) != 0;
+                    GlobalUnlock(effect);
+                }
+            }
+            result.sequence = GetClipboardSequenceNumber();
+        }
+        selection = std::move(result);
+        return S_OK;
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+}
+
+HRESULT CaptureCandidate(const ClipboardPaths& selection, Candidate& candidate)
+{
+    candidate = {};
+    if (selection.paths.empty())
+        return S_FALSE;
+    if (selection.paths.size() > MaxClipboardPaths)
+        return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+    try {
+        Candidate result;
+        result.cut = selection.cut;
+        result.sequence = selection.sequence;
+        result.files.reserve(selection.paths.size());
+        size_t units = 0;
+        for (const auto& selected : selection.paths) {
+            if (selected.size() > MaxClipboardPathUnits - units)
+                return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+            units += selected.size();
+            auto path = selected;
+            if (!NormalizePath(path))
+                return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+            FileIdentity file;
+            const HRESULT status = Inspect(path, file);
+            if (FAILED(status))
+                return status;
+            result.files.push_back({std::move(path), file});
+        }
+        candidate = std::move(result);
+        return S_OK;
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+}
+
+HRESULT OpenSource(const Candidate& candidate, std::shared_ptr<Source>& source)
+{
+    source.reset();
+    if (candidate.files.empty() || candidate.files.size() > MaxClipboardPaths)
+        return E_INVALIDARG;
+    try {
+        const auto local = std::make_shared<LocalSource>();
+        for (const auto& entry : candidate.files) {
+            const HRESULT status = local->Add(entry);
+            if (FAILED(status))
+                return status;
+        }
+        source = local;
+        return S_OK;
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+}
+
+HRESULT CreateDataObject(std::shared_ptr<Source> source, IDataObject** object,
+    std::shared_ptr<PasteOperation> operation)
+{
+    if (!object)
+        return E_POINTER;
+    *object = nullptr;
+    if (!source || source->Files().empty() || source->Files().size() > MaxFileDescriptors)
+        return E_INVALIDARG;
+    try {
+        std::map<std::wstring, bool, CaseInsensitive> names;
+        for (const auto& file : source->Files()) {
+            if (!IsDescriptorName(file.name) || (!file.directory && file.size > INT64_MAX) ||
+                !names.emplace(file.name, file.directory).second)
+                return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+            const auto separator = file.name.find_last_of(L'\\');
+            if (separator != std::wstring::npos) {
+                const auto parent = names.find(file.name.substr(0, separator));
+                if (parent == names.end() || !parent->second)
+                    return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+            }
+        }
+        const auto descriptors = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileGroupDescriptorW"));
+        const auto contents = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileContents"));
+        const auto effect = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"Preferred DropEffect"));
+        if (!descriptors || !contents || !effect)
+            return LastError();
+        *object = new FileDataObject(std::move(source), descriptors, contents, effect, std::move(operation));
+        return S_OK;
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+}
+
+}

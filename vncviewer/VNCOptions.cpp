@@ -20,7 +20,6 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <direct.h>
-#include "Snapshot.h"
 #include "UltraVNCHelperFunctions.h"
 using namespace helper;
 extern HINSTANCE m_hInstResDLL;
@@ -222,9 +221,6 @@ VNCOptions::VNCOptions()
 	m_requestedHeight = 0;
 
 	m_szDSMPluginFilename[0] = '\0';
-	setDefaultDocumentPath();
-	_tcscpy_s(m_prefix, _countof(m_prefix), _T("ultravnc_"));
-	_tcscpy_s(m_imageFormat, _countof(m_imageFormat), _T(".jpeg"));
 
 #ifdef _Gii
 	m_giiEnable = false;
@@ -300,23 +296,6 @@ TCHAR* VNCOptions::getDefaultOptionsFileName()
 	return m_optionfile;
 }
 
-void VNCOptions::setDefaultDocumentPath()
-{
-	const TCHAR* APPDIR = _T("UltraVNC");
-	if (SHGetFolderPathW(0, CSIDL_PERSONAL, NULL, SHGFP_TYPE_CURRENT, m_document_folder) == S_OK) {
-		wcscat_s(m_document_folder, MAX_PATH, L"\\");
-		wcscat_s(m_document_folder, MAX_PATH, APPDIR);
-
-	}
-	else {
-		wchar_t* tempvar = _wgetenv(L"TEMP");
-		if (tempvar)
-			_tcscpy_s(m_document_folder, MAX_PATH, tempvar);
-		else
-			_tcscpy_s(m_document_folder, MAX_PATH, _T(""));
-	}
-}
-
 VNCOptions& VNCOptions::operator=(VNCOptions& s)
 {
 	if (&s == this) {
@@ -368,9 +347,6 @@ VNCOptions& VNCOptions::operator=(VNCOptions& s)
 	m_saved_scaling = s.m_saved_scaling;
 
 	_tcscpy_s(m_szDSMPluginFilename, 260, s.m_szDSMPluginFilename);
-	_tcscpy_s(m_document_folder, MAX_PATH, s.m_document_folder);
-	_tcscpy_s(m_prefix, 56, s.m_prefix);
-	_tcscpy_s(m_imageFormat, 56, s.m_imageFormat);
 
 	_tcscpy_s(m_host_options, MAX_HOST_NAME_LEN, s.m_host_options);
 	m_port = s.m_port;
@@ -1233,9 +1209,6 @@ void VNCOptions::SaveOptions(const wchar_t* fname)
 	saveInt(L"requestedHeight", m_requestedHeight, fname);
 
 	WritePrivateProfileStringW(L"options", L"DSMPlugin", m_szDSMPluginFilename, fname);
-	WritePrivateProfileStringW(L"options", L"folder", m_document_folder, fname);
-	WritePrivateProfileStringW(L"options", L"prefix", m_prefix, fname);
-	WritePrivateProfileStringW(L"options", L"imageFormat", m_imageFormat, fname);
 	WritePrivateProfileStringW(L"options", L"InfoMsg", m_InfoMsg, fname);
 	WritePrivateProfileStringW(L"options", L"language", m_language, fname);
 
@@ -1332,10 +1305,9 @@ void VNCOptions::LoadOptions(const wchar_t* fname)
 
 	{
 		GetPrivateProfileStringW(L"options", L"DSMPlugin", L"NoPlugin", m_szDSMPluginFilename, MAX_PATH, fname);
-		GetPrivateProfileStringW(L"options", L"folder", m_document_folder, m_document_folder, MAX_PATH, fname);
-		GetPrivateProfileStringW(L"options", L"prefix", m_prefix, m_prefix, 56, fname);
-		GetPrivateProfileStringW(L"options", L"imageFormat", m_imageFormat, m_imageFormat, 56, fname);
-		GetPrivateProfileStringW(L"options", L"language", L"en", m_language, 32, fname);
+		GetPrivateProfileStringW(L"options", L"language", L"en", m_language, _countof(m_language), fname);
+		if (_wcsicmp(m_language, L"zh") != 0)
+			wcscpy_s(m_language, L"en");
 		GetPrivateProfileStringW(L"options", L"InfoMsg", m_InfoMsg, m_InfoMsg, _countof(m_InfoMsg), fname);
 	}
 	if (!g_disable_sponsor) g_disable_sponsor = readInt(L"sponsor", g_disable_sponsor, fname) != 0;

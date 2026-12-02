@@ -58,9 +58,7 @@ SOURCES += \
     SessionDialog.cpp \
     sessiondialogLoadSave.cpp \
     SessionDialogTabs.cpp \
-    Snapshot.cpp \
     stdhdrs.cpp \
-    TextChat.cpp \
     UltraVNCHerperFunctions.cpp \
     vncauth.c \
     VNCOptions.cpp \
@@ -97,9 +95,7 @@ HEADERS += \
     multimon.h \
     rfb.h \
     SessionDialog.h \
-    Snapshot.h \
     stdhdrs.h \
-    TextChat.h \
     UltraVNCHelperFunctions.h \
     vncauth.h \
     VNCOptions.h \

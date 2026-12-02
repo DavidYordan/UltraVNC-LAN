@@ -34,7 +34,6 @@
 #include "DeskdupEngine.h"
 
 #include "mmsystem.h" // sf@2002
-#include "TextChat.h" // sf@2002
 #include "vncdesktopthread.h"
 #include "common/win32_helpers.h"
 #include <algorithm>
@@ -436,9 +435,6 @@ vncDesktop::vncDesktop()
 {
 	m_server = NULL;
 	m_thread = NULL;
-#ifdef AVILOG
-	AviGen = NULL;
-#endif
 	m_Black_window_active = false;
 	m_captureROP = SRCCOPY;
 	m_hwnd = NULL;
@@ -475,8 +471,6 @@ vncDesktop::vncDesktop()
 	m_nGridCycle = 0;
 
 	// sf@2002 - Text Chat - No more used for now
-	// m_fTextChatRunning = false;
-	// m_pCurrentTextChat = NULL;
 
 	// Modif rdv@2002 - v1.1.x - VideoDriver
 	m_screenCapture = NULL;
@@ -790,25 +784,6 @@ vncDesktop::Startup()
 	// Initialise the buffer object
 	if (!m_buffer.SetDesktop(this))
 		return ERROR_DESKTOP_OUT_OF_MEMORY;
-#ifdef AVILOG
-	if (vnclog.GetVideo()) {
-		SYSTEMTIME lt;
-		GetLocalTime(&lt);
-		char str[MAX_PATH + 32]; // 29 January 2008 jdp 
-		_snprintf_s(str, sizeof str, "%02d_%02d_%02d_%02d_%02d", lt.wMonth, lt.wDay, lt.wHour, lt.wMinute, lt.wSecond);
-		strcat_s(str, "_vnc.avi");
-		AviGen = new CAVIGenerator(str, "c:\\temp", &m_bminfo.bmi.bmiHeader, 5);
-		HRESULT hr;
-		hr = AviGen->InitEngine();
-		if (FAILED(hr))
-		{
-			AviGen->ReleaseEngine();
-			delete AviGen;
-			AviGen = NULL;
-		}
-
-	}
-#endif
 	// Everything is ok, so return success
 	return 0;
 }
@@ -817,14 +792,6 @@ vncDesktop::Startup()
 BOOL
 vncDesktop::Shutdown()
 {
-#ifdef AVILOG
-	if (AviGen)
-	{
-		AviGen->ReleaseEngine();
-		delete AviGen;
-		AviGen = NULL;
-	}
-#endif	
 	ShutdownInitWindowthread();
 
 	RECT rect{};

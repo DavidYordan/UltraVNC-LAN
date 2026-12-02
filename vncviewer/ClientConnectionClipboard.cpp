@@ -13,10 +13,232 @@
 #include "stdhdrs.h"
 #include "vncviewer.h"
 #include "ClientConnection.h"
+#include "VNCviewerApp.h"
 #include "Exception.h"
+#include <atomic>
+#include <commctrl.h>
+#include <thread>
 extern char sz_C1[64];
 extern char sz_C2[64];
 extern char sz_C3[64];
+
+namespace {
+std::wstring PasteText(UINT id)
+{
+	wchar_t value[512] = {};
+	if (!LoadStringW(m_hInstResDLL, id, value, ARRAYSIZE(value)))
+		LoadStringW(GetModuleHandleW(nullptr), id, value, ARRAYSIZE(value));
+	return value;
+}
+
+std::wstring MenuLabel(const std::wstring& label)
+{
+	std::wstring result;
+	for (const auto ch : label) {
+		if (ch == L'&')
+			result += L'&';
+		result += ch;
+	}
+	return result;
+}
+}
+
+std::shared_ptr<ClipboardFiles::RemoteSession> ClientConnection::FileClipboardSession() const
+{
+	return std::atomic_load(&m_remoteFileClipboard);
+}
+
+void ClientConnection::AddFileClipboardButton()
+{
+	const auto target = FileClipboardSession();
+	if (!m_hwndTB || !target || !target->CanPaste() || m_opts->m_restricted)
+		return;
+	wchar_t label[128] = {};
+	const auto text = PasteText(IDS_FILE_PASTE);
+	wcsncpy_s(label, text.c_str(), _TRUNCATE);
+	const auto index = SendMessageW(m_hwndTB, TB_ADDSTRINGW, 0, reinterpret_cast<LPARAM>(label));
+	if (index < 0)
+		return;
+	TBBUTTON button = {};
+	button.iBitmap = I_IMAGENONE;
+	button.idCommand = ID_FILE_PASTE;
+	button.fsState = TBSTATE_ENABLED;
+	button.fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+	button.iString = index;
+	SendMessage(m_hwndTB, TB_ADDBUTTONS, 1, reinterpret_cast<LPARAM>(&button));
+}
+
+void ClientConnection::ShowFileClipboardPaste()
+{
+	try {
+		const auto title = PasteText(IDS_FILE_PASTE);
+		if (m_clipboardPasteUi && !m_clipboardPasteUi->finished.load()) {
+			wchar_t status[512] = {};
+			const auto bytes = std::to_wstring(m_clipboardPasteUi->supplied.load());
+			_snwprintf_s(status, _TRUNCATE, PasteText(IDS_FILE_PASTE_ACTIVE).c_str(), bytes.c_str());
+			if (MessageBoxW(m_hwndMain, status, title.c_str(), MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) == IDYES)
+				m_clipboardPasteUi->cancelled.store(true);
+			return;
+		}
+		const auto target = FileClipboardSession();
+		if (!target || !target->CanPaste() || m_opts->m_ViewOnly || m_opts->m_DisableClipboard) {
+			MessageBoxW(m_hwndMain, PasteText(IDS_FILE_PASTE_UNAVAILABLE).c_str(), title.c_str(), MB_ICONINFORMATION);
+			return;
+		}
+		struct Choice {
+			VNCviewerApp::ClipboardPeer peer;
+			uint64_t offer;
+			std::wstring summary;
+			bool cut;
+		};
+		std::vector<Choice> choices;
+		for (const auto& peer : m_pApp->FileClipboardPeers(this)) {
+			const auto offers = peer.session->Offers();
+			for (auto offer = offers.rbegin(); offer != offers.rend(); ++offer) {
+				if (offer->files.empty())
+					continue;
+				auto summary = offer->files.front().name;
+				if (offer->files.size() > 1)
+					summary += L" (+" + std::to_wstring(offer->files.size() - 1) + L")";
+				choices.push_back({peer, offer->offer, std::move(summary), offer->cut});
+			}
+		}
+		if (choices.empty()) {
+			MessageBoxW(m_hwndMain, PasteText(IDS_FILE_PASTE_EMPTY).c_str(), title.c_str(), MB_ICONINFORMATION);
+			return;
+		}
+		const HMENU popup = CreatePopupMenu();
+		if (!popup)
+			return;
+		struct MenuScope { HMENU menu; ~MenuScope() { DestroyMenu(menu); } } menu{popup};
+		for (size_t i = 0; i < choices.size(); ++i) {
+			const auto label = MenuLabel(choices[i].peer.name + L"  " + choices[i].summary);
+			AppendMenuW(popup, MF_STRING, i + 1, label.c_str());
+		}
+		POINT cursor = {};
+		GetCursorPos(&cursor);
+		const auto id = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+			cursor.x, cursor.y, 0, m_hwndMain, nullptr);
+		if (id < 1 || static_cast<size_t>(id) > choices.size())
+			return;
+		const auto& choice = choices[id - 1];
+		auto destination = std::wstring(m_host);
+		if (m_port > 0)
+			destination += L":" + std::to_wstring(m_port);
+		wchar_t preview[1024] = {};
+		_snwprintf_s(preview, _TRUNCATE, PasteText(IDS_FILE_PASTE_CONFIRM).c_str(),
+			choice.summary.c_str(), choice.peer.name.c_str(), destination.c_str());
+		std::wstring question = preview;
+		if (choice.cut)
+			question += L"\n\n" + PasteText(IDS_FILE_PASTE_CUT);
+		if (MessageBoxW(m_hwndMain, question.c_str(), title.c_str(), MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+			return;
+
+		if (!SetTimer(m_hwndMain, CLIPBOARD_PASTE_TIMER, 250, nullptr))
+			return;
+		m_clipboardPasteUi = std::make_shared<ClipboardPasteUi>();
+		const auto state = m_clipboardPasteUi;
+		const auto source = choice.peer.session;
+		const auto offer = choice.offer;
+		std::thread([target, state, source, offer] {
+			const HRESULT result = target->PasteFrom(source, offer, [state] { return state->cancelled.load(); },
+				[state](DWORD amount) { state->supplied.fetch_add(amount); });
+			state->result.store(result);
+			state->finished.store(true);
+		}).detach();
+	}
+	catch (const std::exception&) {
+		KillTimer(m_hwndMain, CLIPBOARD_PASTE_TIMER);
+		m_clipboardPasteUi.reset();
+	}
+}
+
+void ClientConnection::PollFileClipboardPaste()
+{
+	if (!m_clipboardPasteUi || !m_clipboardPasteUi->finished.load())
+		return;
+	const HRESULT result = m_clipboardPasteUi->result.load();
+	m_clipboardPasteUi.reset();
+	KillTimer(m_hwndMain, CLIPBOARD_PASTE_TIMER);
+	if (SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED))
+		return;
+	UINT label;
+	if (result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+		label = IDS_FILE_PASTE_TARGET;
+	else if (result == HRESULT_FROM_WIN32(ERROR_RETRY))
+		label = IDS_FILE_PASTE_CHANGED;
+	else if (result == DV_E_FORMATETC)
+		label = IDS_FILE_PASTE_CLIPBOARD;
+	else
+		label = IDS_FILE_PASTE_FAILED;
+	wchar_t message[512] = {};
+	if (label == IDS_FILE_PASTE_FAILED)
+		_snwprintf_s(message, _TRUNCATE, PasteText(label).c_str(), static_cast<unsigned long>(result));
+	else
+		wcsncpy_s(message, PasteText(label).c_str(), _TRUNCATE);
+	MessageBoxW(m_hwndMain, message, PasteText(IDS_FILE_PASTE).c_str(), MB_ICONWARNING);
+}
+
+void ClientConnection::SetFileClipboardSupport(bool enabled)
+{
+	if (!enabled || !m_running || m_bKillThread || m_fUsePlugin ||
+		m_opts->m_ViewOnly || m_opts->m_DisableClipboard) {
+		DisconnectFileClipboard();
+		return;
+	}
+	if (std::atomic_load(&m_remoteFileClipboard))
+		return;
+	try {
+		const auto transport = ClipboardFiles::RemoteSession::Attach([this](const ClipboardFiles::Wire::Packet& packet) {
+			if (!m_running || m_bKillThread || m_sock == INVALID_SOCKET)
+				return false;
+			if ((m_opts->m_ViewOnly || m_opts->m_DisableClipboard) && packet.command != ClipboardFiles::Wire::Command::Cancel)
+				return false;
+			std::vector<BYTE> frame;
+			if (!ClipboardFiles::Wire::Encode(packet, frame))
+				return false;
+			return Write(reinterpret_cast<char*>(frame.data()), static_cast<int>(frame.size()), false);
+		});
+		std::atomic_store(&m_remoteFileClipboard, transport);
+		if (!transport->Refresh())
+			DisconnectFileClipboard();
+	}
+	catch (const std::bad_alloc&) {
+		DisconnectFileClipboard();
+	}
+}
+
+void ClientConnection::ReadFileClipboard()
+{
+	namespace Wire = ClipboardFiles::Wire;
+	const auto transport = std::atomic_load(&m_remoteFileClipboard);
+	Wire::Header header;
+	BYTE bytes[Wire::HeaderBytes] = {rfbClipboardFiles};
+	ReadExact(reinterpret_cast<char*>(bytes + 1), sizeof(bytes) - 1);
+	if (m_nTO != 1 || !Wire::ReadHeader(bytes, header) ||
+		Wire::IsSourceRequest(header.command) || Wire::IsTargetRequest(header.command))
+		throw ErrorException(L"Invalid file clipboard response.");
+	try {
+		std::vector<BYTE> body(header.bodySize);
+		ReadExact(reinterpret_cast<char*>(body.data()), static_cast<int>(body.size()));
+		Wire::Packet packet;
+		if (!Wire::Decode(header, body, packet))
+			throw ErrorException(L"Invalid file clipboard data.");
+		if (transport && !m_opts->m_ViewOnly && !m_opts->m_DisableClipboard)
+			transport->Receive(std::move(packet));
+	}
+	catch (const std::bad_alloc&) {
+		throw ErrorException(L"Unable to receive file clipboard data.");
+	}
+}
+
+void ClientConnection::DisconnectFileClipboard()
+{
+	const auto transport = std::atomic_exchange(&m_remoteFileClipboard,
+		std::shared_ptr<ClipboardFiles::RemoteSession>{});
+	if (transport)
+		transport->Disconnect();
+}
 
 // This file contains the code for getting text from, and putting text into
 // the Windows clipboard.
@@ -55,7 +277,7 @@ void ClientConnection::ProcessLocalClipboardChange()
 	/*} else if (!m_initialClipboardSeen) {
 		vnclog.Print(2, _T("Don't send initial clipboard!\n"));
 		m_initialClipboardSeen = true;*/
-	} else if (!m_opts->m_DisableClipboard && !m_opts->m_ViewOnly) {
+	} else if (!m_opts->m_DisableClipboard && !m_opts->m_ViewOnly && !m_pApp->ManagedClipboard()) {
 		UpdateRemoteClipboard();
 	}
 	// Pass the message to the next window in clipboard viewer chain
@@ -73,6 +295,8 @@ void ClientConnection::ProcessLocalClipboardChange()
 // adzm - 2010-07 - Extended clipboard
 void ClientConnection::UpdateRemoteClipboard(CARD32 overrideFlags)
 {			
+	if (m_pApp->ManagedClipboard())
+		return;
 	// The clipboard should not be modified by more than one thread at once
 	omni_mutex_lock l(m_clipMutex);
 	
@@ -208,6 +432,8 @@ void ClientConnection::UpdateRemoteClipboardCaps(bool bSavePreferences)
 
 void ClientConnection::RequestRemoteClipboard(CARD32 formats, bool automatic)
 {
+	if (m_pApp->ManagedClipboard())
+		return;
 	omni_mutex_lock l(m_clipMutex);
 	if (!m_clipboard.settings.m_bSupportsEx || m_opts->m_DisableClipboard || m_opts->m_ViewOnly || !m_running ||
 		(m_pFileTransfer && (m_pFileTransfer->m_fFileTransferRunning || m_pFileTransfer->m_fFileUploadRunning || m_pFileTransfer->m_fFileDownloadRunning)))
@@ -237,7 +463,7 @@ void ClientConnection::RequestRemoteClipboard(CARD32 formats, bool automatic)
 // adzm - 2010-07 - Extended clipboard
 void ClientConnection::UpdateLocalClipboard(char *buf, int len)
 {	
-	if (m_opts->m_DisableClipboard || m_opts->m_ViewOnly)
+	if (m_opts->m_DisableClipboard || m_opts->m_ViewOnly || m_pApp->ManagedClipboard())
 		return;
 
 	// Copy to wincontents replacing LF with CR-LF

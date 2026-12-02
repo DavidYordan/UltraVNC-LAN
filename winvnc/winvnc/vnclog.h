@@ -57,11 +57,8 @@ public:
 	void SetLevel(int level);
 	int  GetLevel() const { return m_level; };
 
-	void SetVideo(bool enable) { m_video = enable; };
-	bool GetVideo() { return m_video; };
 	void SetPath(char path[512]);
 	char* GetPath();
-	void ClearAviConfig();
 
 	// Change the logging mode
 	void SetMode(int mode);
@@ -85,7 +82,6 @@ private:
 	HANDLE hlogfile;
 	char m_filename[512];
 	bool m_append;
-	bool m_video;
 	char m_path[MAX_PATH];
 
 	time_t m_lastLogTime;

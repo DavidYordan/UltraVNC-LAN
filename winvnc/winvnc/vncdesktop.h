@@ -38,10 +38,6 @@ class vncServer;
 #include "DeskdupEngine.h"
 #include <list>
 #include <set>
-#include "TextChat.h"
-#ifdef AVILOG
-#include "avilog/avilog/AVIGenerator.h"
-#endif
 #include "common/Clipboard.h"
 #include "IPC.h"
 #include <map>
@@ -304,8 +300,6 @@ protected:
 	int          m_nGridCycle;   // Cycle index for grid shifting
 
 	// sf@2002 - Text Chat - No more used for now
-	// bool m_fTextChatRunning;
-	// TextChat* m_pCurrentTextChat;
 
 	// DATA
 
@@ -432,9 +426,6 @@ protected:
 	bool requested_all_monitor;
 
 	bool m_bIsInputDisabledByClient; // 28 March 2008 jdp
-	#ifdef AVILOG
-	CAVIGenerator *AviGen;
-	#endif
 
 private:
 	HDESK m_input_desktop;

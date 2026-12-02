@@ -9,7 +9,7 @@
 //
 // Generated from the TEXTINCLUDE 2 resource.
 //
-#include "afxres.h"
+#include "winres.h"
 #pragma code_page(65001)
 
 /////////////////////////////////////////////////////////////////////////////
@@ -80,13 +80,11 @@ IDB_FITSCREEN           BITMAP                  "stat/1op1.bmp"
 
 IDB_NOSCALE             BITMAP                  "stat/full.bmp"
 
-IDB_PHOTO               BITMAP                  "stat/photo.bmp"
 
 IDB_SWITCHMONITOR       BITMAP                  "stat/switch.bmp"
 
 IDB_EXPAND              BITMAP                  "down.bmp"
 
-IDB_CHAT                BITMAP                  "stat\\chat.bmp"
 
 IDB_FT                  BITMAP                  "stat\\FT.bmp"
 
@@ -104,7 +102,7 @@ END
 
 2 TEXTINCLUDE 
 BEGIN
-    "#include ""afxres.h""\r\n"
+    "#include ""winres.h""\r\n"
     "#pragma code_page(65001)\r\n"
     "\0"
 END
@@ -175,7 +173,7 @@ END
 
 IDD_OPTIONDIALOG DIALOGEX 0, 0, 335, 253
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_FIXEDSYS | DS_CENTERMOUSE | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Viewer - Connection Settings"
+CAPTION "UltraVNC-LAN Viewer - Connection Settings"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     CONTROL         "Auto-select best settings",IDC_AUTODETECT,"Button",BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP,10,12,136,12
@@ -257,7 +255,7 @@ END
 IDD_FILETRANSFER_DLG DIALOGEX 0, 0, 555, 414
 STYLE DS_SYSMODAL | DS_SETFONT | DS_SETFOREGROUND | DS_3DLOOK | DS_CENTER | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
 EXSTYLE WS_EX_TOPMOST
-CAPTION "UltraVNC Viewer - File Transfer"
+CAPTION "UltraVNC-LAN Viewer - File Transfer"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     LTEXT           "History",IDC_HS_STATIC,4,378,26,8
@@ -298,7 +296,7 @@ END
 
 IDD_SESSION_DLG DIALOGEX 0, 0, 290, 278
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Viewer - (VERSION)"
+CAPTION "UltraVNC-LAN Viewer - (VERSION)"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     COMBOBOX        IDC_HOSTNAME_EDIT,96,25,125,66,CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
@@ -317,7 +315,7 @@ BEGIN
     PUSHBUTTON      "Save",IDC_SAVE,221,261,60,13
     COMBOBOX        IDC_LANGUAGE_COMBO,9,262,60,80,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT           "Computer:",IDC_LINE1,43,26,48,8
-    CTEXT           "UltraVNC Viewer",IDC_LOGO,39,4,212,8,SS_CENTERIMAGE
+    CTEXT           "UltraVNC-LAN Viewer",IDC_LOGO,39,4,212,8,SS_CENTERIMAGE
     LTEXT           "Repeater:",IDC_LINE2,43,41,48,8
     CONTROL         "",IDC_DEFAULTBOX,"Static",SS_BLACKFRAME | SS_REALSIZEIMAGE,4,0,286,75
     CONTROL         IDB_VNC64,IDC_STATIC,"Static",SS_BITMAP | SS_CENTERIMAGE | SS_REALSIZEIMAGE,7,5,32,28
@@ -325,7 +323,7 @@ END
 
 IDD_SERVINFO_DLG DIALOGEX 0, 0, 224, 170
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Viewer - RFB Server information"
+CAPTION "UltraVNC-LAN Viewer - RFB Server information"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,167,149,50,14
@@ -335,7 +333,7 @@ END
 IDD_AUTH_DIALOG DIALOGEX 101, 66, 214, 80
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_TOPMOST
-CAPTION "UltraVNC Viewer - Authentication"
+CAPTION "UltraVNC-LAN Viewer - Authentication"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     EDITTEXT        IDD_USER_NAME,90,7,117,14,ES_AUTOHSCROLL
@@ -351,7 +349,7 @@ END
 IDD_AUTH_DIALOG2 DIALOGEX 101, 66, 214, 140
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_TOPMOST
-CAPTION "UltraVNC Viewer - Authentication - Unsecured Transmission"
+CAPTION "UltraVNC-LAN Viewer - Authentication - Unsecured Transmission"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     LTEXT           "With the current UltraVNC Viewer version, the password you provide is not transferred securely, except if you are using the encryption DSMPlugin.\r\nPlease update the UltraVNC Server on the remote computer to v1.0.2 or above for secure password transmission.",IDC_STATIC,8,6,196,51
@@ -368,7 +366,7 @@ END
 IDD_CUSTUM_KEY DIALOGEX 0, 0, 224, 58
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_TOPMOST
-CAPTION "UltraVNC Viewer - Send Custom Key (Experimental...)"
+CAPTION "UltraVNC-LAN Viewer - Send Custom Key (Experimental...)"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     LTEXT           "KeyCode (decimal)",IDC_STATIC,7,9,87,12
@@ -383,7 +381,7 @@ END
 
 IDD_STATUS DIALOGEX 0, 0, 214, 201
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Viewer - Connection Status"
+CAPTION "UltraVNC-LAN Viewer - Connection Status"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     DEFPUSHBUTTON   "Close",IDCLOSE,157,180,50,14
@@ -409,13 +407,13 @@ BEGIN
     LTEXT           "Encoder",IDC_STATIC,12,40,46,9
     LTEXT           "FPS",IDC_STATIC,12,99,46,8
     LTEXT           "1",IDC_FPS,101,99,58,8
-    LTEXT           "UltraVNC Viewer - (VERSION)",IDC_UVVERSION,12,161,191,11
+    LTEXT           "UltraVNC-LAN Viewer - (VERSION)",IDC_UVVERSION,12,161,191,11
 END
 
 IDD_AUTH_DIALOG1 DIALOGEX 101, 66, 214, 66
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_TOPMOST
-CAPTION "UltraVNC Viewer - WARNING: Upgrade server..."
+CAPTION "UltraVNC-LAN Viewer - WARNING: Upgrade server..."
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     EDITTEXT        IDC_PASSWD_EDIT,89,16,118,14,ES_PASSWORD | ES_AUTOHSCROLL
@@ -427,7 +425,7 @@ END
 
 IDD_FTPARAM_DLG DIALOGEX 0, 0, 241, 60
 STYLE DS_SYSMODAL | DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Viewer - File Transfer Param Dialog"
+CAPTION "UltraVNC-LAN Viewer - File Transfer Param Dialog"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     EDITTEXT        IDC_FTPARAM_EDIT,10,21,224,14,ES_AUTOHSCROLL
@@ -436,38 +434,23 @@ BEGIN
     LTEXT           "File Transfer Param comment. Please enter blah blah blah...",IDC_FTPARAMCOMMENT,9,7,225,8
 END
 
-IDD_TEXTCHAT_DLG DIALOGEX 0, 0, 307, 175
-STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Viewer - Chat"
-FONT 11, "MS Shell Dlg", 400, 0, 0x0
-BEGIN
-    EDITTEXT        IDC_INPUTAREA_EDIT,4,136,255,36,ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | NOT WS_BORDER | WS_VSCROLL,WS_EX_STATICEDGE
-    PUSHBUTTON      "Send",IDC_SEND_B,264,135,39,14,BS_CENTER | BS_MULTILINE
-    PUSHBUTTON      "Minimize",IDC_HIDE_B,264,151,39,11
-    PUSHBUTTON      "Close",IDCANCEL,264,162,39,11
-    CONTROL         "",IDC_CHATAREA_EDIT,"RICHEDIT",TCS_HOTTRACK | TCS_RAGGEDRIGHT | TCS_FOCUSONBUTTONDOWN | TCS_MULTISELECT | WS_VSCROLL | WS_TABSTOP,3,3,300,130,WS_EX_STATICEDGE
-    DEFPUSHBUTTON   "",IDOK,299,0,8,6,NOT WS_VISIBLE
-END
-
 IDD_APP_ABOUT DIALOGEX 0, 0, 264, 66
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Viewer - About"
+CAPTION "UltraVNC-LAN Viewer - About"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,207,45,50,14
     CONTROL         IDB_VNC64,IDC_STATIC,"Static",SS_BITMAP | SS_CENTERIMAGE,7,7,32,32
-    LTEXT           "UltraVNC Viewer - (VERSION)",IDC_UVVERSION,46,7,211,8
+    LTEXT           "UltraVNC-LAN Viewer - (VERSION)",IDC_UVVERSION,46,7,211,8
     LTEXT           "Copyright © 2002-2026 UltraVNC Team Members",IDC_STATIC,46,31,183,8
     LTEXT           "Built:",IDC_STATIC,46,19,20,8
     LTEXT           "BuildTime",IDC_BUILDTIME,80,19,177,8
-    LTEXT           "https://uvnc.com/",IDC_UVNCCOM,39,51,81,8
-    LTEXT           "Website:",IDC_STATIC,7,51,29,8
 END
 
 IDD_FTCONFIRM_DLG DIALOGEX 0, 0, 227, 86
 STYLE DS_SYSMODAL | DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_TOPMOST
-CAPTION "UltraVNC Viewer"
+CAPTION "UltraVNC-LAN Viewer"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     LTEXT           "Confirm message here",IDC_FTPCONFIRMCOMMENT,7,7,213,53
@@ -477,31 +460,24 @@ BEGIN
     PUSHBUTTON      "No for all",IDC_NOALL_B,167,65,53,14
 END
 
-IDD_APP_MESSAGE2 DIALOGEX 0, 0, 273, 109
+IDD_APP_MESSAGE2 DIALOGEX 0, 0, 273, 86
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Viewer - Information"
+CAPTION "UltraVNC-LAN Viewer - Information"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
-    DEFPUSHBUTTON   "Close",IDOK,216,88,50,14
+    DEFPUSHBUTTON   "Close",IDOK,216,65,50,14
     LTEXT           "Info Message",IDC_Message2,46,35,220,25
     CONTROL         IDB_VNC64,IDC_STATIC,"Static",SS_BITMAP | SS_CENTERIMAGE,7,7,32,32
-    LTEXT           "UltraVNC Viewer - (VERSION)",IDC_UVVERSION2,46,7,199,8
+    LTEXT           "UltraVNC-LAN Viewer - (VERSION)",IDC_UVVERSION2,46,7,199,8
     LTEXT           "Built:",IDC_STATIC,46,19,20,8
     LTEXT           "BuildTime",IDC_BUILDTIME,80,19,98,8
-    LTEXT           "https://forum.uvnc.com/",IDC_FORUMHYPERLINK,56,74,150,8
-    LTEXT           "https://uvnc.com/",IDC_WEBSITE,56,64,150,8
-    LTEXT           "https://github.com/ultravnc/UltraVNC",IDC_GIT,56,84,150,8
-    LTEXT           "https://uvnc.com/downloads/ultravnc.html",IDC_WEBDOWNLOAD,56,94,150,8
-    LTEXT           "Forum:",IDC_STATIC,7,74,38,8
-    LTEXT           "Git:",IDC_STATIC,7,84,38,8
-    LTEXT           "Downloads:",IDC_STATIC,7,94,38,8
-    LTEXT           "Website:",IDC_STATIC,7,64,38,8
+
 END
 
 IDD_AUTH_DIALOG3 DIALOGEX 101, 66, 214, 80
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_TOPMOST
-CAPTION "UltraVNC Viewer - Authentication"
+CAPTION "UltraVNC-LAN Viewer - Authentication"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     EDITTEXT        IDC_PASSWD_EDIT,89,16,118,14,ES_PASSWORD | ES_AUTOHSCROLL
@@ -515,7 +491,7 @@ END
 IDD_AUTH_DIALOG4 DIALOGEX 101, 66, 214, 91
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_TOPMOST
-CAPTION "UltraVNC Viewer - Authentication"
+CAPTION "UltraVNC-LAN Viewer - Authentication"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     EDITTEXT        IDD_USER_NAME,89,7,118,14,ES_AUTOHSCROLL
@@ -534,7 +510,7 @@ END
 IDD_AUTH_DIALOG5 DIALOGEX 101, 66, 214, 91
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_TOPMOST
-CAPTION "UltraVNC Viewer - Authentication"
+CAPTION "UltraVNC-LAN Viewer - Authentication"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     EDITTEXT        IDC_PASSWD_EDIT,89,16,118,14,ES_PASSWORD | ES_AUTOHSCROLL
@@ -550,27 +526,12 @@ END
 
 IDD_SESSIONSELECTOR DIALOGEX 0, 0, 316, 183
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Viewer - Session Selector"
+CAPTION "UltraVNC-LAN Viewer - Session Selector"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,205,162,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,259,162,50,14
     CONTROL         "",IDC_LIST1,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_NOLABELWRAP | LVS_AUTOARRANGE | LVS_NOCOLUMNHEADER | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,7,7,302,149
-END
-
-IDD_SAVEIMAGE DIALOGEX 0, 0, 316, 59
-STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | DS_CENTERMOUSE | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
-EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
-CAPTION "UltraVNC Viewer - Snapshot"
-FONT 11, "MS Shell Dlg", 400, 0, 0x0
-BEGIN
-    EDITTEXT        IDC_FOLDER,51,7,201,14,ES_AUTOHSCROLL
-    PUSHBUTTON      "Browse",IDC_BROWSE,259,7,50,14
-    EDITTEXT        IDC_PREFIX,51,26,40,14,ES_AUTOHSCROLL
-    DEFPUSHBUTTON   "OK",IDOK,205,38,50,14
-    PUSHBUTTON      "Cancel",IDCANCEL,259,38,50,14
-    LTEXT           "Folder",IDC_STATIC,13,9,24,9
-    LTEXT           "Prefix",IDC_STATIC,13,28,22,8
 END
 
 IDD_ENCODERS DIALOGEX 0, 0, 270, 145
@@ -649,24 +610,17 @@ IDD_MISC DIALOGEX 0, 0, 270, 145
 STYLE DS_SETFONT | DS_FIXEDSYS | DS_CONTROL | WS_CHILD
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
-    EDITTEXT        IDC_FOLDER,30,15,182,14,ES_AUTOHSCROLL
-    PUSHBUTTON      "Browse",IDC_BROWSE,220,15,46,14
-    EDITTEXT        IDC_PREFIX,30,34,86,14,ES_AUTOHSCROLL
-    COMBOBOX        IDC_IMAGEFORMAT,137,36,48,30,CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
-    EDITTEXT        IDC_SERVER_RECON,100,59,16,14,ES_AUTOHSCROLL | ES_NUMBER
-    EDITTEXT        IDC_SERVER_RECON_TIME,169,59,16,14,ES_AUTOHSCROLL | ES_NUMBER
-    EDITTEXT        IDC_FTTIMEOUT,100,79,16,14,ES_AUTOHSCROLL
+    EDITTEXT        IDC_SERVER_RECON,100,11,16,14,ES_AUTOHSCROLL | ES_NUMBER
+    EDITTEXT        IDC_SERVER_RECON_TIME,169,11,16,14,ES_AUTOHSCROLL | ES_NUMBER
+    EDITTEXT        IDC_FTTIMEOUT,100,31,16,14,ES_AUTOHSCROLL
     CONTROL         "Do not display the sponsor advertisement",IDC_CHECK1,
-                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,100,262,10
-    CONTROL         "Hide status window",IDC_HIDESTATUS,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,112,262,10
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,52,262,10
+    CONTROL         "Hide status window",IDC_HIDESTATUS,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,64,262,10
     CONTROL         "Hide End of Stream error",IDC_HIDEENDOFSTREAMERROR,
-                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,124,262,10
-    LTEXT           "Folder:",IDC_STATIC,4,18,25,9
-    LTEXT           "Prefix:",IDC_STATIC,4,36,25,8
-    LTEXT           "Snapshot folder and prefix",IDC_STATIC,4,4,262,8
-    LTEXT           "Reconnection attempts",IDC_STATIC,4,62,89,8
-    LTEXT           "Timeout",IDC_STATIC,130,62,34,8
-    LTEXT           "File Transfer timeout",IDC_STATIC,4,82,87,8
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,76,262,10
+    LTEXT           "Reconnection attempts",IDC_STATIC,4,14,89,8
+    LTEXT           "Timeout",IDC_STATIC,130,14,34,8
+    LTEXT           "File Transfer timeout",IDC_STATIC,4,34,87,8
 END
 
 IDD_SECURITY DIALOGEX 0, 0, 270, 145
@@ -869,11 +823,6 @@ BEGIN
         BOTTOMMARGIN, 53
     END
 
-    IDD_TEXTCHAT_DLG, DIALOG
-    BEGIN
-        BOTTOMMARGIN, 164
-    END
-
     IDD_APP_ABOUT, DIALOG
     BEGIN
         LEFTMARGIN, 7
@@ -957,15 +906,6 @@ BEGIN
         RIGHTMARGIN, 309
         TOPMARGIN, 7
         BOTTOMMARGIN, 176
-    END
-
-    IDD_SAVEIMAGE, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 309
-        VERTGUIDE, 107
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 52
     END
 
     IDD_ENCODERS, DIALOG
@@ -1137,11 +1077,6 @@ BEGIN
     0
 END
 
-IDD_TEXTCHAT_DLG AFX_DIALOG_LAYOUT
-BEGIN
-    0
-END
-
 IDD_ENCODERS AFX_DIALOG_LAYOUT
 BEGIN
     0
@@ -1177,11 +1112,6 @@ BEGIN
     0
 END
 
-IDD_SAVEIMAGE AFX_DIALOG_LAYOUT
-BEGIN
-    0
-END
-
 IDD_SESSIONSELECTOR AFX_DIALOG_LAYOUT
 BEGIN
     0
@@ -1203,16 +1133,14 @@ END
 
 STRINGTABLE
 BEGIN
-    IDR_TRAY                "UltraVNC Viewer listening"
+    IDR_TRAY                "UltraVNC-LAN Viewer listening"
 END
 
 STRINGTABLE
 BEGIN
     ID_BUTTON_DINPUT        "Disable buttons"
     ID_BUTTON_DBUTTON       "Disable server mouse and keyboard"
-    ID_BUTTON_SW            "Select SW"
     ID_BUTTON_DESKTOP       "Select Desktop"
-    IDS_WARNING             "WARNING: By default, this session does not use any encryption whatsoever. Please do not use it to send sensitive data unless you are sure your connection is secure (by using an encryption plugin, for instance).\n\n"
     IDS_A1                  "Stop viewer systray"
     IDS_A2                  "UltraVNC info"
     IDS_A3                  "Error creating listening daemon:\n\r"
@@ -1427,7 +1355,7 @@ BEGIN
     IDS_I2                  "Error binding Daemon socket"
     IDS_I3                  "Error when Daemon listens"
     IDS_J1                  "To exit from full-screen mode, use Ctrl-Esc Esc and then\r\nright-click on the UltraVNC Viewer taskbar icon to see the menu."
-    IDS_J2                  "UltraVNC Viewer full-screen mode"
+    IDS_J2                  "UltraVNC-LAN Viewer full-screen mode"
     IDS_K2                  "Error saving file"
     IDS_K1                  "Invalid filename"
     IDS_K3                  "Do you want to save the password in this file?\n\r Saving a password to a file is insecure."
@@ -1483,11 +1411,8 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_L13                 "Screenshot"
     IDS_L14                 "Select Full Desktop / Switch monitor(driver only)"
-    IDS_L15                 "Open Chat..."
     IDS_L16                 "File Transfer... \tCtrl+Alt+F7"
-    IDS_L17                 "Chat... \tCtrl+Alt+F8"
     IDS_L18                 "Show Toolbar \tCtrl+Alt+F9"
     IDS_L19                 "Disable Remote Input/Monitor"
     IDS_L20                 "Enable Remote Input/Monitor "
@@ -1554,8 +1479,8 @@ BEGIN
     IDS_L69                 "Server closed connection \n\r -Your connection has been rejected \n\r -Network disconnect \n\r -Firewall "
     IDS_L70                 "Insufficient memory to allocate network buffer."
     IDS_L71                 "Insufficient memory to allocate zlib buffer."
-    IDS_L72                 "UltraVNC Viewer Status for"
-    IDS_L73                 "UltraVNC Viewer Status"
+    IDS_L72                 "UltraVNC-LAN Viewer Status for"
+    IDS_L73                 "UltraVNC-LAN Viewer Status"
     IDS_L74                 "No Connection"
     IDS_L75                 "Are you certain you wish to exit?"
     IDS_L76                 "This action will close the UltraVNC Viewer"
@@ -1564,17 +1489,12 @@ END
 STRINGTABLE
 BEGIN
     IDS_L77                 "The connected VNC Server doesn't support UltraVNC File Transfer!"
-    IDS_L78                 "UltraVNC Viewer - Unavailable Functionality"
+    IDS_L78                 "UltraVNC-LAN Viewer - Unavailable Functionality"
     IDS_L79                 "The File Transfer Window is already open!"
     IDS_L80                 "File Transfer Warning"
-    IDS_L81                 "The connected VNC Server doesn't support UltraVNC Text Chat!"
-    IDS_L82                 "UltraVNC Viewer - Unavailable Functionality"
-    IDS_L83                 "The Text Chat Window is already open!"
-    IDS_L84                 "Text Chat Warning"
     IDS_L85                 "Please close the File Transfer Window first"
-    IDS_L86                 "Please close the Text Chat Window first"
     IDS_L87                 "Please close the Connection Options... Window first"
-    IDS_L88                 "UltraVNC Viewer - Warning"
+    IDS_L88                 "UltraVNC-LAN Viewer - Warning"
     IDS_L89                 "Negotiate Protocol Version..."
     IDS_L90                 "Password requested"
     IDS_L91                 "Connection failed"
@@ -1591,12 +1511,9 @@ BEGIN
     IDS_N1                  "No Items in ListView"
     IDS_N2                  "No VNC Server selected"
     IDS_N3                  "TCVNC Multitouch Device"
-    IDS_N4                  "Function only supported in 1:1 mode"
-    IDS_N5                  "UltraVNC Viewer - Snapshot"
-    IDS_N6                  "UltraVNC Viewer - Connection Informations"
-    IDS_N7                  "UltraVNC Viewer - Connection dropped, trying to reconnect ("
-    IDS_N8                  "UltraVNC Viewer - Chat with <%s>"
-    IDS_N9                  "UltraVNC Viewer -"
+    IDS_N6                  "UltraVNC-LAN Viewer - Connection Informations"
+    IDS_N7                  "UltraVNC-LAN Viewer - Connection dropped, trying to reconnect ("
+    IDS_N9                  "UltraVNC-LAN Viewer -"
     IDS_N10                 "All displays"
     IDS_N11                 "Default Monitor"
 END
@@ -1616,6 +1533,16 @@ BEGIN
     IDS_L97                 "Computer:"
     IDS_L98                 "ID:"
     IDS_L99                 "Port:"
+    IDS_FILE_PASTE          "Paste files"
+    IDS_FILE_PASTE_UNAVAILABLE "File paste is unavailable for this connection."
+    IDS_FILE_PASTE_EMPTY    "Copy files in another connected UltraVNC-LAN window first."
+    IDS_FILE_PASTE_CONFIRM  "Copy %ls from %ls to %ls?"
+    IDS_FILE_PASTE_CUT      "This selection was cut. The source files will be kept."
+    IDS_FILE_PASTE_ACTIVE   "%ls bytes supplied to the target. Cancel this paste?"
+    IDS_FILE_PASTE_TARGET   "Focus the file pane of a local folder in the target's File Explorer."
+    IDS_FILE_PASTE_CHANGED  "The target folder, focus, or clipboard changed. Start the paste again."
+    IDS_FILE_PASTE_CLIPBOARD "The target clipboard contains a cut selection or a format that cannot be preserved."
+    IDS_FILE_PASTE_FAILED   "File paste failed (%08lX)."
 END
 
 #endif    // English (Neutral) resources

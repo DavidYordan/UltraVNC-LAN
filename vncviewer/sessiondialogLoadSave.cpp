@@ -188,9 +188,6 @@ void SessionDialog::SaveToFile(wchar_t *fname, bool asDefault)
 
 
 	WritePrivateProfileStringW(L"options", L"DSMPlugin",	szDSMPluginFilename, fname);
-	WritePrivateProfileStringW(L"options", L"folder",		folder, fname);
-	WritePrivateProfileStringW(L"options", L"prefix",		prefix, fname);
-	WritePrivateProfileStringW(L"options", L"imageFormat",		imageFormat, fname);
 	WritePrivateProfileStringW(L"options", L"InfoMsg", (LPCWSTR)InfoMsg, fname);
 	saveInt(L"AutoReconnect",		autoReconnect,	fname);
 	saveInt(L"FileTransferTimeout",  FTTimeout,    fname);
@@ -282,9 +279,6 @@ void SessionDialog::LoadFromFile(wchar_t *fname)
   requestedHeight = readInt(L"requestedHeight", requestedHeight, fname);
 
   GetPrivateProfileStringW(L"options", L"DSMPlugin", L"NoPlugin", szDSMPluginFilename, MAX_PATH, fname);
-  GetPrivateProfileStringW(L"options", L"folder", folder, folder, MAX_PATH, fname);
-  GetPrivateProfileStringW(L"options", L"prefix", prefix, prefix, 56, fname);
-  GetPrivateProfileStringW(L"options", L"imageFormat", imageFormat, imageFormat, 56, fname);  
   GetPrivateProfileStringW(L"options", L"InfoMsg", (LPCWSTR)InfoMsg, (LPWSTR)InfoMsg, 254, fname);
   if (!g_disable_sponsor) g_disable_sponsor=readInt(L"sponsor",			g_disable_sponsor, fname) != 0;
   autoReconnect =		readInt(L"AutoReconnect",	autoReconnect, fname);
@@ -787,8 +781,6 @@ void SessionDialog::SetDefaults()
 	useAllMonitors =0;
 	requestedWidth = 0;
 	requestedHeight = 0;
-	_tcscpy_s(prefix, _countof(prefix), _T("ultravnc_"));
-	_tcscpy_s(imageFormat, _countof(imageFormat), _T(".jpeg"));
 	fAutoAcceptIncoming = false;
 	fAutoAcceptNoDSM = false;
 	fRequireEncryption = false;

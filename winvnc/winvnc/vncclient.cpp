@@ -83,6 +83,11 @@
 #include "SettingsManager.h"
 #include "credentials.h"
 #include "winvnc.h"
+#include "common/ClipboardFileSession.h"
+#include "common/ClipboardFileRemote.h"
+#include "common/ClipboardFilePaste.h"
+#include <condition_variable>
+#include <thread>
 using namespace std;
 
 #pragma comment(lib, "mpr.lib") //for getting full mapped drive
@@ -252,6 +257,479 @@ static bool ValidateFileTransferPath(const char* szPath, const char* szUtf8Root,
 	outCanonical = szCanonA;
 	return true;
 }
+
+class vncClient::FileClipboard {
+public:
+	FileClipboard(vncClient& client, HANDLE token)
+		: client_(client), token_(token), root_(settings->getFileTransferRoot()), worker_(&FileClipboard::Run, this)
+	{
+	}
+
+	~FileClipboard()
+	{
+		std::shared_ptr<ClipboardFiles::RemoteSession> paste;
+		{
+			std::lock_guard<std::mutex> lock(pasteMutex_);
+			stopPaste_ = true;
+			pasteQueue_.clear();
+			paste = pasteTransport_;
+		}
+		if (paste)
+			paste->Disconnect();
+		pasteWake_.notify_one();
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			stopping_ = true;
+			queue_.clear();
+		}
+		session_.Close();
+		wake_.notify_one();
+		worker_.join();
+		if (pasteWorker_.joinable())
+			pasteWorker_.join();
+		CloseHandle(token_);
+	}
+
+	bool EnablePaste()
+	{
+		if (pasteWorker_.joinable())
+			return true;
+		try {
+			pasteWorker_ = std::thread(&FileClipboard::RunPaste, this);
+			return true;
+		}
+		catch (const std::system_error&) {
+			return false;
+		}
+	}
+
+	static std::unique_ptr<FileClipboard> Start(vncClient& client)
+	{
+		if (client.m_socket->IsUsePluginEnabled() || !client.m_keyboardenabled || !client.m_pointerenabled ||
+			!settings->getEnableFileTransfer() || !settings->getEnableRemoteInputs() || processHelper::IsWSLocked())
+			return nullptr;
+
+		DWORD session = 0;
+		if (!ProcessIdToSessionId(GetCurrentProcessId(), &session) || session == 0)
+			return nullptr;
+		HANDLE token = nullptr;
+		if (settings->RunningFromExternalService()) {
+			if (!WTSQueryUserToken(session, &token))
+				return nullptr;
+		}
+		else {
+			DWORD shellPid = 0;
+			GetWindowThreadProcessId(GetShellWindow(), &shellPid);
+			const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shellPid);
+			if (!process)
+				return nullptr;
+			const bool opened = OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE, &token) != FALSE;
+			CloseHandle(process);
+			if (!opened)
+				return nullptr;
+		}
+
+		HANDLE impersonation = nullptr;
+		const bool duplicated = DuplicateTokenEx(token, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+			SecurityImpersonation, TokenImpersonation, &impersonation) != FALSE;
+		CloseHandle(token);
+		if (!duplicated)
+			return nullptr;
+		try {
+			return std::make_unique<FileClipboard>(client, impersonation);
+		}
+		catch (const std::exception&) {
+			CloseHandle(impersonation);
+			return nullptr;
+		}
+	}
+
+	bool Receive()
+	{
+		namespace Wire = ClipboardFiles::Wire;
+		static_assert(Wire::MessageType == rfbClipboardFiles, "Clipboard message type mismatch");
+		BYTE bytes[Wire::HeaderBytes] = {rfbClipboardFiles};
+		Wire::Header header;
+		try {
+			if (!client_.m_socket->ReadExact(reinterpret_cast<char*>(bytes + 1), sizeof(bytes) - 1) ||
+				!Wire::ReadHeader(bytes, header) ||
+				(!Wire::IsSourceRequest(header.command) && !(pasteWorker_.joinable() && Wire::IsTargetRequest(header.command))))
+				return false;
+			std::vector<BYTE> body(header.bodySize);
+			Wire::Packet packet;
+			if ((!body.empty() && !client_.m_socket->ReadExact(reinterpret_cast<char*>(body.data()), static_cast<VCard>(body.size()))) ||
+				!Wire::Decode(header, body, packet))
+				return false;
+			if (Wire::IsTargetRequest(packet.command))
+				return ReceivePaste(std::move(packet));
+			if (packet.command == Wire::Command::Cancel) {
+				Cancel(packet.task);
+				return true;
+			}
+			{
+				std::lock_guard<std::mutex> lock(mutex_);
+				if (stopping_ || queue_.size() >= 8)
+					return false;
+				queue_.push_back({std::move(packet), {}});
+			}
+			wake_.notify_one();
+			return true;
+		}
+		catch (const std::bad_alloc&) {
+			return false;
+		}
+	}
+
+	void Observe(std::shared_ptr<const ClipboardFiles::ClipboardPaths> selection)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (stopping_ || queue_.size() >= 8)
+			return;
+		try {
+			queue_.push_back({{}, std::move(selection)});
+		}
+		catch (const std::bad_alloc&) {
+			return;
+		}
+		wake_.notify_one();
+	}
+
+private:
+	struct Job {
+		ClipboardFiles::Wire::Packet request;
+		std::shared_ptr<const ClipboardFiles::ClipboardPaths> selection;
+	};
+
+	bool ReceivePaste(ClipboardFiles::Wire::Packet packet)
+	{
+		namespace Wire = ClipboardFiles::Wire;
+		std::shared_ptr<ClipboardFiles::RemoteSession> transport;
+		{
+			std::lock_guard<std::mutex> lock(pasteMutex_);
+			if (stopPaste_)
+				return false;
+			if (packet.command == Wire::Command::PasteCancel) {
+				pasteQueue_.erase(std::remove_if(pasteQueue_.begin(), pasteQueue_.end(),
+					[&packet](const Wire::Packet& pending) { return pending.task == packet.task; }), pasteQueue_.end());
+				if (pasteTask_ == packet.task) {
+					pasteCancelled_ = true;
+					transport = pasteTransport_;
+				}
+			}
+			else if (packet.command == Wire::Command::PasteData || packet.command == Wire::Command::PasteError) {
+				if (pasteTask_ == packet.task && !pasteCancelled_)
+					transport = pasteTransport_;
+			}
+			else {
+				if (pasteQueue_.size() >= ClipboardFiles::SourceSession::TaskLimit)
+					return false;
+				pasteQueue_.push_back(std::move(packet));
+				pasteWake_.notify_one();
+				return true;
+			}
+		}
+		if (transport) {
+			if (packet.command == Wire::Command::PasteCancel)
+				transport->Disconnect();
+			else {
+				packet.command = packet.command == Wire::Command::PasteData ? Wire::Command::Data : Wire::Command::Failed;
+				transport->Receive(std::move(packet));
+			}
+		}
+		return true;
+	}
+
+	bool PasteCancelled()
+	{
+		std::lock_guard<std::mutex> lock(pasteMutex_);
+		return pasteCancelled_ || stopPaste_;
+	}
+
+	HRESULT Paste(const ClipboardFiles::ExplorerFolder& folder, ClipboardFiles::Wire::Packet&& request)
+	{
+		using namespace ClipboardFiles;
+		auto transport = RemoteSession::Attach([this](const Wire::Packet& frame) {
+			if (frame.command == Wire::Command::Cancel)
+				return true;
+			auto read = frame;
+			read.command = Wire::Command::PasteRead;
+			return !PasteCancelled() && Send(read);
+		});
+		std::shared_ptr<Source> source;
+		const HRESULT bind = transport->Bind(request.task, std::move(request.files), source);
+		if (FAILED(bind))
+			return bind;
+		{
+			std::lock_guard<std::mutex> lock(pasteMutex_);
+			if (stopPaste_ || pasteCancelled_)
+				return HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED);
+			pasteTransport_ = transport;
+		}
+		const auto cancelled = [this] { return PasteCancelled() || !ClipboardPermission(); };
+		const HRESULT result = PasteIntoExplorer(folder, source, cancelled);
+		transport->Disconnect();
+		{
+			std::lock_guard<std::mutex> lock(pasteMutex_);
+			pasteTransport_.reset();
+		}
+		return result;
+	}
+
+	void RunPaste()
+	{
+		using namespace ClipboardFiles;
+		const HDESK previous = GetThreadDesktop(GetCurrentThreadId());
+		const HDESK desktop = OpenInputDesktop(0, FALSE, DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS);
+		const bool selected = desktop && SetThreadDesktop(desktop);
+		const bool asUser = selected && ImpersonateLoggedOnUser(token_);
+		const HRESULT ole = asUser ? OleInitialize(nullptr) : E_ACCESSDENIED;
+		ExplorerFolder folder;
+		uint64_t lastPrepare = 0;
+		uint64_t preparedTask = 0;
+		ULONGLONG expiry = 0;
+		try {
+			for (;;) {
+				Wire::Packet request;
+				{
+					std::unique_lock<std::mutex> lock(pasteMutex_);
+					pasteWake_.wait(lock, [this] { return stopPaste_ || !pasteQueue_.empty(); });
+					if (stopPaste_)
+						break;
+					request = std::move(pasteQueue_.front());
+					pasteQueue_.pop_front();
+					if (pasteTask_ != request.task) {
+						pasteTask_ = request.task;
+						pasteCancelled_ = false;
+					}
+				}
+				Wire::Packet reply;
+				reply.command = Wire::Command::PasteEnd;
+				reply.task = request.task;
+				reply.error = ole;
+				if (SUCCEEDED(ole)) {
+					if (!ClipboardPermission() || !OnUserDesktop() || PasteCancelled()) {
+						reply.error = E_ACCESSDENIED;
+					}
+					else if (request.command == Wire::Command::PastePrepare) {
+						if (request.task <= lastPrepare) {
+							reply.error = E_ACCESSDENIED;
+						}
+						else {
+							lastPrepare = request.task;
+							preparedTask = 0;
+							reply.error = CaptureExplorerFolder(folder);
+							if (SUCCEEDED(reply.error) && !Allowed(folder.path))
+								reply.error = E_ACCESSDENIED;
+							if (SUCCEEDED(reply.error)) {
+								preparedTask = request.task;
+								expiry = GetTickCount64() + 60000;
+								reply.command = Wire::Command::PasteReady;
+							}
+						}
+					}
+					else if (request.task != preparedTask || GetTickCount64() >= expiry) {
+						reply.error = HRESULT_FROM_WIN32(ERROR_RETRY);
+					}
+					else {
+						preparedTask = 0;
+						reply.error = Paste(folder, std::move(request));
+					}
+				}
+				if (SUCCEEDED(reply.error))
+					reply.error = S_OK;
+				if (!PasteCancelled() && !Send(reply)) {
+					client_.m_socket->Close();
+					break;
+				}
+			}
+		}
+		catch (const std::exception&) {
+			client_.m_socket->Close();
+		}
+		if (SUCCEEDED(ole))
+			OleUninitialize();
+		if (asUser)
+			RevertToSelf();
+		if (selected)
+			SetThreadDesktop(previous);
+		if (desktop)
+			CloseDesktop(desktop);
+	}
+
+	void Cancel(uint64_t task)
+	{
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
+				[task](const Job& job) { return job.request.task == task; }), queue_.end());
+			if (workingTask_ == task)
+				cancelled_ = true;
+		}
+		session_.Cancel(task);
+	}
+
+	bool Send(const ClipboardFiles::Wire::Packet& response)
+	{
+		std::vector<BYTE> frame;
+		if (!ClipboardFiles::Wire::Encode(response, frame))
+			return false;
+		omni_mutex_lock update(client_.GetUpdateLock(), 104);
+		if (client_.m_fileClipboardReplies.size() >= 16)
+			return false;
+		client_.m_fileClipboardReplies.push_back(std::move(frame));
+		client_.TriggerUpdateThread();
+		return true;
+	}
+
+	bool CanRead(bool forceCheck)
+	{
+		if (!ClipboardPermission())
+			return false;
+		const auto now = GetTickCount64();
+		if (forceCheck || now >= nextDesktopCheck_) {
+			userAvailable_ = OnUserDesktop();
+			nextDesktopCheck_ = now + 1000;
+		}
+		return userAvailable_;
+	}
+
+	bool ClipboardPermission() const
+	{
+		return settings->getEnableFileTransfer() && settings->getEnableRemoteInputs() && root_ == settings->getFileTransferRoot();
+	}
+
+	bool OnUserDesktop() const
+	{
+		return !processHelper::IsWSLocked() && (!settings->RunningFromExternalService() || CheckFTDesktop(nullptr, true));
+	}
+
+	bool Allowed(const std::wstring& path) const
+	{
+		if (root_.empty())
+			return true;
+		char utf8[MAX_PATH * 4];
+		std::string canonical;
+		return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path.c_str(), -1, utf8,
+			ARRAYSIZE(utf8), nullptr, nullptr) > 0 && ValidateFileTransferPath(utf8, root_.c_str(), canonical);
+	}
+
+	bool Capture(const ClipboardFiles::ClipboardPaths& paths, ClipboardFiles::Wire::Packet& summary)
+	{
+		using namespace ClipboardFiles;
+		Candidate candidate;
+		return CaptureCandidate(paths, candidate) == S_OK &&
+			std::all_of(candidate.files.begin(), candidate.files.end(),
+				[this](const CandidateFile& file) { return Allowed(file.path); }) &&
+			session_.Offer(std::move(candidate), summary) == S_OK;
+	}
+
+	bool Refresh()
+	{
+		ClipboardFiles::ClipboardPaths paths;
+		ClipboardFiles::Wire::Packet summary;
+		if (ClipboardFiles::ReadClipboardPaths(nullptr, paths) == S_OK)
+			Capture(paths, summary);
+		for (const auto& offer : session_.Offers()) {
+			if (!Send(offer))
+				return false;
+		}
+		return true;
+	}
+
+	bool Process(const ClipboardFiles::Wire::Packet& request)
+	{
+		namespace Wire = ClipboardFiles::Wire;
+		const bool allowed = CanRead(request.command != Wire::Command::Read);
+		if (request.command == Wire::Command::Refresh)
+			return !allowed || Refresh();
+
+		Wire::Packet response;
+		if (!allowed) {
+			session_.Cancel(request.task);
+			response.command = Wire::Command::Failed;
+			response.task = request.task;
+			response.request = request.request;
+			response.error = E_ACCESSDENIED;
+		}
+		else if (request.command == Wire::Command::Begin) {
+			response = session_.Begin(request.offer, request.task);
+		}
+		else {
+			response = session_.Read(request);
+		}
+		bool cancelled;
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			cancelled = stopping_ || cancelled_;
+		}
+		if (cancelled) {
+			session_.Cancel(request.task);
+			return true;
+		}
+		return Send(response);
+	}
+
+	void Run()
+	{
+		if (!ImpersonateLoggedOnUser(token_)) {
+			client_.m_socket->Close();
+			return;
+		}
+		try {
+			for (;;) {
+				Job job;
+				{
+					std::unique_lock<std::mutex> lock(mutex_);
+					wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+					if (stopping_)
+						break;
+					job = std::move(queue_.front());
+					queue_.pop_front();
+					workingTask_ = job.request.task;
+					cancelled_ = false;
+				}
+				bool success;
+				if (job.selection) {
+					ClipboardFiles::Wire::Packet summary;
+					success = !CanRead(true) || !Capture(*job.selection, summary) || Send(summary);
+				}
+				else {
+					success = Process(job.request);
+				}
+				if (!success) {
+					client_.m_socket->Close();
+					break;
+				}
+			}
+		}
+		catch (const std::exception&) {
+			client_.m_socket->Close();
+		}
+		RevertToSelf();
+	}
+
+	vncClient& client_;
+	HANDLE token_;
+	const std::string root_;
+	ClipboardFiles::SourceSession session_;
+	std::mutex mutex_;
+	std::condition_variable wake_;
+	std::deque<Job> queue_;
+	uint64_t workingTask_ = 0;
+	bool cancelled_ = false;
+	bool stopping_ = false;
+	bool userAvailable_ = false;
+	ULONGLONG nextDesktopCheck_ = 0;
+	std::thread worker_;
+	std::mutex pasteMutex_;
+	std::condition_variable pasteWake_;
+	std::deque<ClipboardFiles::Wire::Packet> pasteQueue_;
+	std::shared_ptr<ClipboardFiles::RemoteSession> pasteTransport_;
+	std::thread pasteWorker_;
+	uint64_t pasteTask_ = 0;
+	bool pasteCancelled_ = false;
+	bool stopPaste_ = false;
+};
 
 // #include "rfb.h"
 bool DeleteFileOrDirectory(WCHAR* srcpath)
@@ -683,6 +1161,7 @@ vncClientUpdateThread::run_undetached(void* arg)
 					m_client->m_update_tracker.get_cached_region().intersect(m_client->m_incr_rgn).is_empty() &&
 					// adzm - 2010-07 - Extended clipboard
 					!(m_client->m_clipboard.m_bNeedToProvide || m_client->m_clipboard.m_bNeedToNotify) &&
+					m_client->m_fileClipboardReplies.empty() &&
 					!m_client->m_cursor_pos_changed // nyama/marscha - PointerPos
 					))) {
 					// Issue the synchronisation signal, to tell other threads
@@ -701,6 +1180,7 @@ vncClientUpdateThread::run_undetached(void* arg)
 					!m_client->m_encodemgr.IsCursorUpdatePending() &&
 					// adzm - 2010-07 - Extended clipboard
 					!(m_client->m_clipboard.m_bNeedToProvide || m_client->m_clipboard.m_bNeedToNotify) &&
+					m_client->m_fileClipboardReplies.empty() &&
 					!m_client->m_NewSWUpdateWaiting &&
 					!m_client->m_cursor_pos_changed // nyama/marscha - PointerPos
 					))) {
@@ -722,6 +1202,14 @@ vncClientUpdateThread::run_undetached(void* arg)
 			// If the thread is being killed then quit
 			if (!m_active)
 				break;
+			if (!m_client->m_fileClipboardReplies.empty()) {
+				const auto& frame = m_client->m_fileClipboardReplies.front();
+				if (!m_client->m_socket->SendExact(reinterpret_cast<const char*>(frame.data()), static_cast<VCard>(frame.size()))) {
+					m_client->m_socket->Close();
+					return 0;
+				}
+				m_client->m_fileClipboardReplies.pop_front();
+			}
 			clipregion = m_client->m_incr_rgn;
 			m_client->m_incr_rgn.clear();
 
@@ -3154,6 +3642,8 @@ vncClientThread::run(void* arg)
 				int x;
 				BOOL encoding_set = FALSE;
 				bool highResolutionWheelRequested = false;
+				bool fileClipboardRequested = false;
+				bool filePasteRequested = false;
 				bool serverStateRequested = false;
 #ifdef _Gii
 				BOOL gii_set = FALSE;
@@ -3210,17 +3700,12 @@ vncClientThread::run(void* arg)
 						highResolutionWheelRequested = true;
 						continue;
 					}
-
-					if (Swap32IfLE(encoding) == rfbEncodingUnicodeTextChat) {
-						m_client->m_supportsUnicodeTextChat = true;
-						// Send ack to viewer so it knows server supports Unicode chat
-						m_client->SendServerStateUpdate(rfbUnicodeTextChatState, rfbServerState_Enabled);
-						vnclog.Print(LL_INTINFO, VNCLOG("Unicode Text Chat protocol extension enabled\n"));
+					if (Swap32IfLE(encoding) == rfbEncodingClipboardFilesV1) {
+						fileClipboardRequested = true;
 						continue;
 					}
-
-					if (Swap32IfLE(encoding) == rfbEncodingChatFileTransfer) {
-						m_client->m_supportsChatFileTransfer = true;
+					if (Swap32IfLE(encoding) == rfbEncodingClipboardPasteV1) {
+						filePasteRequested = true;
 						continue;
 					}
 
@@ -3407,6 +3892,21 @@ vncClientThread::run(void* arg)
 				if (m_client->cl_connected && highResolutionWheelRequested && serverStateRequested) {
 					m_client->m_supportsHighResolutionWheel = true;
 					m_client->SendServerStateUpdate(rfbHighResolutionWheelState, rfbServerState_Enabled);
+				}
+				if (m_client->cl_connected && fileClipboardRequested && serverStateRequested) {
+					if (!m_client->m_fileClipboard) {
+						auto clipboard = vncClient::FileClipboard::Start(*m_client);
+						std::lock_guard<std::mutex> lock(m_client->m_fileClipboardLock);
+						m_client->m_fileClipboard = std::move(clipboard);
+					}
+					m_client->SendServerStateUpdate(rfbClipboardFilesState,
+						m_client->m_fileClipboard ? rfbServerState_Enabled : rfbServerState_Disabled);
+					m_client->m_hasFileClipboard.store(m_client->m_fileClipboard != nullptr);
+					if (filePasteRequested) {
+						const bool paste = m_client->m_fileClipboard && m_client->m_fileClipboard->EnablePaste();
+						m_client->SendServerStateUpdate(rfbClipboardPasteState,
+							paste ? rfbServerState_Enabled : rfbServerState_Disabled);
+					}
 				}
 
 				if (!m_client->m_use_PointerPos) {					
@@ -4139,6 +4639,11 @@ vncClientThread::run(void* arg)
 			break;
 		}
 
+		case rfbClipboardFiles:
+			if (nTO != 1 || !m_client->m_fileClipboard || !m_client->m_fileClipboard->Receive())
+				m_client->cl_connected = FALSE;
+			break;
+
 		case rfbClientCutText:
 			// Read the rest of the message:
 			if (m_socket->ReadExact(((char*)&msg) + nTO, sz_rfbClientCutTextMsg - nTO))
@@ -4194,6 +4699,8 @@ vncClientThread::run(void* arg)
 					case clipRequest:
 					case clipPeek:
 					{
+						if (m_server->ManagedClipboard())
+							break;
 						ClipboardData clipboardData;
 
 						// only need an owner window when setting clipboard data -- by using NULL we can rely on fewer locks
@@ -4204,7 +4711,7 @@ vncClientThread::run(void* arg)
 					break;
 					case clipNotify:	// request formats permitted by local automatic-transfer policy
 						{
-							if (fViewOnly || m_client->m_fFileSessionOpen || m_server->IsThereFileTransBusy())
+							if (fViewOnly || m_client->m_fFileSessionOpen || m_server->ManagedClipboard() || m_server->IsThereFileTransBusy())
 								break;
 							omni_mutex_lock l(m_client->GetUpdateLock(), 82);
 							m_client->m_clipboard.m_notifiedRemoteFormats = extendedClipboardDataMessage.GetFlags() & clipFormatMask;
@@ -4445,11 +4952,6 @@ vncClientThread::run(void* arg)
 			m_client->m_encodemgr.m_buffer->m_desktop->SetSW(
 				(Swap16IfLE(msg.sw.x) + m_client->monitor_Offsetx + m_client->m_ScreenOffsetx) * m_client->m_nScale,
 				(Swap16IfLE(msg.sw.y) + m_client->monitor_Offsety + m_client->m_ScreenOffsety) * m_client->m_nScale);
-			break;
-
-			// Modif sf@2002 - Text Chat
-		case rfbTextChat:
-			m_client->m_pTextChat->ProcessTextChatMsg(nTO);
 			break;
 
 			// Modif sf@2002 - File Transfer
@@ -5481,6 +5983,16 @@ vncClientThread::run(void* arg)
 #endif // SC_20
 	}
 
+	if (m_client->m_fileClipboard) {
+		m_socket->Close();
+		std::unique_ptr<vncClient::FileClipboard> clipboard;
+		{
+			std::lock_guard<std::mutex> lock(m_client->m_fileClipboardLock);
+			m_client->m_hasFileClipboard.store(false);
+			clipboard = std::move(m_client->m_fileClipboard);
+		}
+	}
+
 	if (fShutdownOrdered) {
 		m_autoreconnectcounter_quit = true;
 		//needed to give autoreconnect (max 100) to quit
@@ -5680,7 +6192,6 @@ vncClient::vncClient() : m_clipboard(ClipboardSettings::defaultServerCaps), Send
 	m_lLastFTUserImpersonationTime = 0L;
 
 	// Modif sf@2002 - Text Chat
-	m_pTextChat = new TextChat(this);
 	m_fUltraViewer = true;
 	m_IsLoopback = false;
 	m_NewSWUpdateWaiting = false;
@@ -5692,9 +6203,7 @@ vncClient::vncClient() : m_clipboard(ClipboardSettings::defaultServerCaps), Send
 	m_wants_KeepAlive = false;
 	m_session_supported = false;
 	m_fFileSessionOpen = false;
-	m_supportsUnicodeTextChat = false;
 	m_supportsHighResolutionWheel = false;
-	m_supportsChatFileTransfer = false;
 	m_pBuff = 0;
 	m_pCompBuff = 0;
 	m_NewSWDesktop = 0;
@@ -5724,19 +6233,15 @@ vncClient::vncClient() : m_clipboard(ClipboardSettings::defaultServerCaps), Send
 vncClient::~vncClient()
 {
 	cl_connected = false;
+	if (m_fileClipboard) {
+		m_socket->Close();
+		m_fileClipboard.reset();
+	}
 	vnclog.Print(LL_INTINFO, VNCLOG("~vncClient() executing...\n"));
 	if (ThreadHandleCompressFolder) {
 		WaitForSingleObject(ThreadHandleCompressFolder, INFINITE);
 		CloseHandle(ThreadHandleCompressFolder);
 		ThreadHandleCompressFolder = NULL;
-	}
-
-	// Modif sf@2002 - Text Chat
-	if (m_pTextChat)
-	{
-		m_pTextChat->KillDialog();
-		delete(m_pTextChat);
-		m_pTextChat = NULL;
 	}
 
 	// Directory File Transfer utils
@@ -5872,8 +6377,6 @@ vncClient::Kill(bool deleted)
 {
 	// Close the socket
 	vnclog.Print(LL_INTERR, VNCLOG("client Kill() called"));
-	if (m_pTextChat)
-		m_pTextChat->KillDialog();
 	if (m_socket != NULL)
 		m_socket->Close();
 	if (deleted)
@@ -6067,6 +6570,13 @@ void vncClient::AcceptClipboardData(const ClipboardData& data)
 }
 
 // adzm - 2010-07 - Extended clipboard
+void vncClient::ObserveFileClipboard(std::shared_ptr<const ClipboardFiles::ClipboardPaths> selection)
+{
+	std::lock_guard<std::mutex> lock(m_fileClipboardLock);
+	if (m_fileClipboard)
+		m_fileClipboard->Observe(std::move(selection));
+}
+
 void
 vncClient::UpdateClipTextEx(ClipboardData& clipboardData, CARD32 overrideFlags)
 {

@@ -21,12 +21,8 @@
 #ifndef _WIN32_WINNT
 	#define _WIN32_WINNT 0x0A00
 #endif
-#define _ATL_APARTMENT_THREADED
 #define _USING_V110_SDK71_
-#define _ATL_XP_TARGETING
-#if !defined(__MINGW32__)
-#include <atlbase.h> // ATL smart pointers
-#endif
+#include <objbase.h>
 #include <shlguid.h> // shell GUIDs
 #include <shlobj.h>  // IActiveDesktop
 #include <shlwapi.h> // DLLVERSIONINFO
@@ -111,29 +107,25 @@ static
 HRESULT EnableActiveDesktop(bool enable)
 {
 #if !defined(__MINGW32__)
-	CoInitialize(NULL);
-	CComQIPtr<IActiveDesktop, &IID_IActiveDesktop>	pIActiveDesktop;
-	
-	HRESULT		hr;
+	const HRESULT initialized = CoInitialize(nullptr);
+	if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE)
+		return initialized;
 
-	hr = pIActiveDesktop.CoCreateInstance(CLSID_ActiveDesktop, NULL, CLSCTX_INPROC_SERVER);
-	if (!SUCCEEDED(hr))
-		return hr;
-
-	COMPONENTSOPT	opt;
-
-	opt.dwSize = sizeof(opt);
-	opt.fActiveDesktop = opt.fEnableComponents = enable;
-    hr = pIActiveDesktop->SetDesktopItemOptions(&opt, 0);
-    if (!SUCCEEDED(hr))
-	{
-		CoUninitialize();
-		return hr;
+	IActiveDesktop* desktop = nullptr;
+	HRESULT result = CoCreateInstance(CLSID_ActiveDesktop, nullptr, CLSCTX_INPROC_SERVER,
+		IID_PPV_ARGS(&desktop));
+	if (SUCCEEDED(result)) {
+		COMPONENTSOPT options = {};
+		options.dwSize = sizeof(options);
+		options.fActiveDesktop = options.fEnableComponents = enable;
+		result = desktop->SetDesktopItemOptions(&options, 0);
+		if (SUCCEEDED(result))
+			result = desktop->ApplyChanges(AD_APPLY_REFRESH);
+		desktop->Release();
 	}
-
-	hr = pIActiveDesktop->ApplyChanges(AD_APPLY_REFRESH);
-	CoUninitialize();
-	return hr;
+	if (SUCCEEDED(initialized))
+		CoUninitialize();
+	return result;
 #else
 	return E_NOTIMPL;
 #endif //__MINGW32__

@@ -54,7 +54,6 @@ extern "C" {
 #include <DSMPlugin/DSMPlugin.h> // sf@2002
 #include "common/win32_helpers.h"
 #include "display.h"
-#include "Snapshot.h"
 #include <commctrl.h>
 
 #ifndef WM_MOUSEHWHEEL
@@ -142,11 +141,8 @@ extern wchar_t sz_L9[64];
 extern wchar_t sz_L10[64];
 extern wchar_t sz_L11[64];
 extern wchar_t sz_L12[64];
-extern wchar_t sz_L13[64];
 extern wchar_t sz_L14[64];
-extern wchar_t sz_L15[64];
 extern wchar_t sz_L16[64];
-extern wchar_t sz_L17[64];
 extern wchar_t sz_L18[64];
 extern wchar_t sz_L19[64];
 extern wchar_t sz_L20[64];
@@ -210,12 +206,7 @@ extern wchar_t sz_L77[128];
 extern wchar_t sz_L78[64];
 extern wchar_t sz_L79[64];
 extern wchar_t sz_L80[64];
-extern wchar_t sz_L81[128];
-extern wchar_t sz_L82[64];
-extern wchar_t sz_L83[64];
-extern wchar_t sz_L84[64];
 extern wchar_t sz_L85[64];
-extern wchar_t sz_L86[64];
 extern wchar_t sz_L87[64];
 extern wchar_t sz_L88[64];
 extern wchar_t sz_L89[64];
@@ -377,7 +368,6 @@ void ClientConnection::Init(VNCviewerApp *pApp)
 	InitializeCriticalSection(&crit);
 	m_hSessionDialog = NULL;
 	new_ultra_server=false;
-	m_supportsUnicodeTextChat=false;
 	Pressed_Cancel=false;
 	saved_set=false;
 	m_hwndcn = 0;
@@ -515,7 +505,6 @@ void ClientConnection::Init(VNCviewerApp *pApp)
 	m_filechunkbufsize = 0;
 
 	// Modif sf@2002 - Text Chat
-	m_pTextChat = new TextChat(m_pApp, this);
 
 	// Modif sf@2002 - Scaling
 	m_pendingScaleChange = false;
@@ -762,7 +751,6 @@ void ClientConnection::Run()
 
 	// This starts the worker thread.
 	// The rest of the processing continues in run_undetached.
-	LowLevelHook::Initialize(m_hwndMain);
 	start_undetached();
 
 	EndDialog(m_hwndStatus,0);
@@ -841,6 +829,7 @@ DWORD WINAPI ReconnectThreadProc(LPVOID lpParameter)
 		cc->DoConnection(true);
 		cc->m_bKillThread = false;
 		cc->m_running = true;
+		cc->UpdateRemoteInputTarget();
 		cc->m_pendingFormatChange=true;
 		//adzm 2010-09 - Not sure about this one, but honestly i've never had the reconnect stuff work reliably for me, so I'll just let this
 		//call into the internal function rather than deal with messages
@@ -867,6 +856,7 @@ void ClientConnection::Reconnect()
 		DoConnection();
 		m_bKillThread = false;
 		m_running = true;
+		UpdateRemoteInputTarget();
 
 		//adzm 2010-09 - Not sure about this one, but honestly i've never had the reconnect stuff work reliably for me, so I'll just let this
 		//call into the internal function rather than deal with messages
@@ -901,7 +891,7 @@ void ClientConnection::CreateButtons(BOOL mini,BOOL ultra)
 {
 	if (ultra)
 	{
-		int nr_buttons = 15;
+		const int nr_bitmaps = 15; // Keep the bitmap indices of the shared icon strip.
 		TBADDBITMAP tbab;
 		TBBUTTON tbButtons []=
 		{
@@ -916,12 +906,11 @@ void ClientConnection::CreateButtons(BOOL mini,BOOL ultra)
 			{8,ID_BUTTON_DBUTTON,TBSTATE_ENABLED,TBSTYLE_BUTTON,0L,8},
 			{9,ID_BUTTON_DINPUT,TBSTATE_ENABLED,TBSTYLE_BUTTON,0L,9},
 			{10,ID_BUTTON_FTRANS,TBSTATE_ENABLED,TBSTYLE_BUTTON,0L,10},
-			{11,ID_BUTTON_SW,TBSTATE_ENABLED,TBSTYLE_BUTTON,0L,11},
 			{12,ID_BUTTON_DESKTOP,TBSTATE_ENABLED,TBSTYLE_BUTTON,0L,12},
-			{13,ID_BUTTON_TEXTCHAT,TBSTATE_ENABLED,TBSTYLE_BUTTON,0L,13},
 			{14,ID_BUTTON_TYPECLIP,TBSTATE_ENABLED,TBSTYLE_BUTTON,0L,14},
 		};
-		static wchar_t*szTips[15] =
+		const int nr_buttons = _countof(tbButtons);
+		static const wchar_t* szTips[] =
 		{
 				sz_L2,
 				sz_L3,
@@ -934,11 +923,10 @@ void ClientConnection::CreateButtons(BOOL mini,BOOL ultra)
 				sz_L10,
 				sz_L11,
 				sz_L12,
-				sz_L13,
 				sz_L14,
-				sz_L15,
 			L"Type clipboard as keystrokes (Ctrl+Alt+Shift+V)",
 		};
+		static_assert(_countof(szTips) == _countof(tbButtons), "Each toolbar button needs a tooltip");
 		int stdidx;
 		HWND m_hwndTT;
 		UINT buttonmap,minibuttonmap;
@@ -962,7 +950,7 @@ void ClientConnection::CreateButtons(BOOL mini,BOOL ultra)
 						m_hwndTBwin
 						,WS_CHILD | TBSTYLE_WRAPABLE | WS_VISIBLE |TBSTYLE_TOOLTIPS |CCS_NORESIZE| TBSTYLE_FLAT | TBSTYLE_TRANSPARENT
 						,IDR_TOOLBAR
-						,nr_buttons
+						,nr_bitmaps
 						,NULL
 						,(UINT_PTR)hbmToolsmallX
 						,(LPCTBBUTTON)&tbButtons
@@ -979,7 +967,7 @@ void ClientConnection::CreateButtons(BOOL mini,BOOL ultra)
 						m_hwndTBwin
 						,WS_CHILD | TBSTYLE_WRAPABLE | WS_VISIBLE |TBSTYLE_TOOLTIPS |CCS_NORESIZE | TBSTYLE_FLAT | TBSTYLE_TRANSPARENT
 						,IDR_TOOLBAR
-						,nr_buttons
+						,nr_bitmaps
 						,NULL
 						,(UINT_PTR)hbmToolbigX
 						,(LPCTBBUTTON)&tbButtons
@@ -999,7 +987,7 @@ void ClientConnection::CreateButtons(BOOL mini,BOOL ultra)
 						m_hwndTBwin
 						,WS_CHILD | TBSTYLE_WRAPABLE | WS_VISIBLE |TBSTYLE_TOOLTIPS |CCS_NORESIZE| TBSTYLE_FLAT | TBSTYLE_TRANSPARENT
 						,IDR_TOOLBAR
-						,nr_buttons
+						,nr_bitmaps
 						,NULL
 						,(UINT_PTR)hbmToolsmall
 						,(LPCTBBUTTON)&tbButtons
@@ -1016,7 +1004,7 @@ void ClientConnection::CreateButtons(BOOL mini,BOOL ultra)
 						m_hwndTBwin
 						,WS_CHILD | TBSTYLE_WRAPABLE | WS_VISIBLE |TBSTYLE_TOOLTIPS |CCS_NORESIZE | TBSTYLE_FLAT | TBSTYLE_TRANSPARENT
 						,IDR_TOOLBAR
-						,nr_buttons
+						,nr_bitmaps
 						,NULL
 						,(UINT_PTR)hbmToolbig
 						,(LPCTBBUTTON)&tbButtons
@@ -1059,7 +1047,7 @@ void ClientConnection::CreateButtons(BOOL mini,BOOL ultra)
 				//,WS_CHILD|WS_BORDER|WS_VISIBLE|TBSTYLE_TOOLTIPS|TBSTYLE_WRAPABLE|TB_AUTOSIZE
 				,WS_CHILD | TBSTYLE_WRAPABLE | WS_VISIBLE |TBSTYLE_TOOLTIPS |CCS_NORESIZE| TBSTYLE_FLAT | TBSTYLE_TRANSPARENT
 				,IDR_TOOLBAR
-				,nr_buttons
+				,nr_bitmaps
 				,(HINSTANCE)m_hInstResDLL
 				,minibuttonmap
 				,(LPCTBBUTTON)&tbButtons
@@ -1077,7 +1065,7 @@ void ClientConnection::CreateButtons(BOOL mini,BOOL ultra)
 				//,WS_CHILD|WS_BORDER|WS_VISIBLE|TBSTYLE_TOOLTIPS|TBSTYLE_WRAPABLE|TB_AUTOSIZE
 				,WS_CHILD | TBSTYLE_WRAPABLE | WS_VISIBLE |TBSTYLE_TOOLTIPS |CCS_NORESIZE | TBSTYLE_FLAT | TBSTYLE_TRANSPARENT
 				,IDR_TOOLBAR
-				,nr_buttons
+				,nr_bitmaps
 				,(HINSTANCE)m_hInstResDLL
 				,buttonmap
 				,(LPCTBBUTTON)&tbButtons
@@ -1276,7 +1264,8 @@ void ClientConnection::CreateButtons(BOOL mini,BOOL ultra)
 
 			ShowWindow(m_hwndTB, SW_SHOW);
 			ShowWindow(m_hwndTBwin, SW_SHOW);
-	}
+		}
+	AddFileClipboardButton();
 }
 
 void ClientConnection::RebuildToolbar(HWND hwnd)
@@ -1526,11 +1515,12 @@ void ClientConnection::CreateDisplay()
 		// Modif sf@2002
 		AppendMenu(hsysmenu, MF_SEPARATOR, NULL, NULL);
 		AppendMenu(hsysmenu, MF_STRING, ID_FILETRANSFER,	sz_L16);
-		AppendMenu(hsysmenu, MF_STRING, ID_TEXTCHAT,	sz_L17);
+		wchar_t pasteLabel[128] = {};
+		if (LoadStringW(m_hInstResDLL, IDS_FILE_PASTE, pasteLabel, ARRAYSIZE(pasteLabel)))
+			AppendMenuW(hsysmenu, MF_STRING, ID_FILE_PASTE, pasteLabel);
 		AppendMenu(hsysmenu, MF_SEPARATOR, NULL, NULL);
 		AppendMenu(hsysmenu, MF_STRING, ID_DBUTTON,	sz_L18);
 		AppendMenu(hsysmenu, MF_SEPARATOR, NULL, NULL);
-		AppendMenu(hsysmenu, MF_STRING, ID_SW, L"Take Snapshot  \tCtrl+Alt+Shift+S");
 		// AppendMenu(hsysmenu, MF_STRING, ID_BUTTON,	_T("Show Toolbar Buttons"));
 		AppendMenu(hsysmenu, MF_SEPARATOR, NULL, NULL);
 		AppendMenu(hsysmenu, MF_STRING, ID_DINPUT,	sz_L19); // disable remote input
@@ -4737,9 +4727,13 @@ void ClientConnection::SetFormatAndEncodings()
     encs[se->nEncodings++] = Swap32IfLE(rfbEncodingFTProtocolVersion);
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingpseudoSession);
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingMonitorInfo);
-	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingUnicodeTextChat);
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingHighResolutionWheel);
-	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingChatFileTransfer);
+	if (!m_fUsePlugin && !m_opts->m_ViewOnly && !m_opts->m_DisableClipboard && !m_opts->m_restricted &&
+		!m_opts->m_szUploadLocal[0] && !m_opts->m_szUploadRemote[0]) {
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardFilesV1);
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardPasteV1);
+	}
+	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingUltraVNCFileTransfer);
 
 	// adzm - 2010-07 - Extended clipboard
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingExtendedClipboard);
@@ -4854,13 +4848,18 @@ void ClientConnection::Createdib()
 					}
 			}
 }
-// Closing down the connection.
-// Close the socket, kill the thread.
+void ClientConnection::UpdateRemoteInputTarget()
+{
+	LowLevelHook::SetRemoteInputEnabled(m_hwndcn, m_running && !m_opts->m_ViewOnly);
+}
+
+// Close the socket and stop the connection thread.
 void ClientConnection::KillThread()
 {
 	ResetWheelInput();
 	m_bKillThread = true;
 	m_running = false;
+	UpdateRemoteInputTarget();
 
 	if (m_sock != INVALID_SOCKET) {
 		shutdown(m_sock, SD_BOTH);
@@ -4869,6 +4868,7 @@ void ClientConnection::KillThread()
 		//adzm 2010-09
 		m_nQueueBufferLength = 0;
 	}
+	DisconnectFileClipboard();
 	WaitForSingleObject(KillEvent, 6000);
 }
 
@@ -4882,6 +4882,7 @@ void ClientConnection::SuspendThread()
 	ResetWheelInput();
 	m_bKillThread = true;
 	m_running = false;
+	UpdateRemoteInputTarget();
 
 	// Reinit encoders stuff
 	delete(zis);
@@ -4931,6 +4932,7 @@ void ClientConnection::SuspendThread()
 	}
 	m_fPluginStreamingIn = false;
 	m_fPluginStreamingOut = false;
+	DisconnectFileClipboard();
 }
 void
 ClientConnection::CloseWindows()
@@ -4942,6 +4944,9 @@ ClientConnection::CloseWindows()
 }
 ClientConnection::~ClientConnection()
 {
+	if (std::atomic_load(&m_remoteFileClipboard) && m_sock != INVALID_SOCKET)
+		shutdown(m_sock, SD_BOTH);
+	DisconnectFileClipboard();
 	
 	omni_mutex_lock l(m_bitmapdcMutex);
 	if (m_hwndStatus)
@@ -4949,15 +4954,12 @@ ClientConnection::~ClientConnection()
 	WaitForSingleObject(KillUpdateThreadEvent, 6000);
 	if (m_pNetRectBuf != NULL)
 		delete [] m_pNetRectBuf;
-	LowLevelHook::Release();
 
 	// Modif sf@2002 - File Transfer
 	if (m_pFileTransfer)
 		delete(m_pFileTransfer);
 
 	// Modif sf@2002 - Text Chat
-	if (m_pTextChat)
-		delete(m_pTextChat);
 
 	//adzm - 2009-06-21
 	if (m_pPluginInterface) {
@@ -5348,8 +5350,7 @@ bool ClientConnection::WheelInputAllowed() const
 {
 	return m_wheelConnectionActive && m_running && !m_opts->m_ViewOnly && !m_remote_mouse_disable &&
 		!(m_pFileTransfer->m_fFileTransferRunning &&
-			(m_pFileTransfer->m_fVisible || m_pFileTransfer->UsingOldProtocol())) &&
-		!(m_pTextChat->m_fTextChatRunning && m_pTextChat->m_fVisible);
+			(m_pFileTransfer->m_fVisible || m_pFileTransfer->UsingOldProtocol()));
 }
 
 void ClientConnection::SetWheelSupport(WPARAM generation, bool enabled)
@@ -5405,7 +5406,6 @@ ClientConnection::SendPointerEvent(int x, int y, int buttonMask)
 {
 	if (m_keymap) m_keymap->FlushAltGrCtrl(this);
 	if (m_pFileTransfer->m_fFileTransferRunning && ( m_pFileTransfer->m_fVisible || m_pFileTransfer->UsingOldProtocol())) return;
-	if (m_pTextChat->m_fTextChatRunning && m_pTextChat->m_fVisible) return;
 
 	//omni_mutex_lock l(m_UpdateMutex);
 
@@ -5545,7 +5545,6 @@ inline void
 ClientConnection::SendKeyEvent(CARD32 key, bool down)
 {
 	if (m_pFileTransfer->m_fFileTransferRunning && ( m_pFileTransfer->m_fVisible || m_pFileTransfer->UsingOldProtocol())) return;
-	if (m_pTextChat->m_fTextChatRunning && m_pTextChat->m_fVisible) return;
 
     rfbKeyEventMsg ke;
 	memset(&ke, 0, sizeof(ke));
@@ -5664,10 +5663,6 @@ void ClientConnection::SendClientCutText(char *str, int len)
 	// adzm - 2010-07 - Extended clipboard
 	if (m_pFileTransfer->m_fFileTransferRunning && ( m_pFileTransfer->m_fVisible || m_pFileTransfer->UsingOldProtocol())) {
 		vnclog.Print(6, _T("Ignoring SendClientCutText due to in-progress File Transfer\n"));
-		return;
-	}
-	if (m_pTextChat->m_fTextChatRunning && m_pTextChat->m_fVisible) {
-		vnclog.Print(6, _T("Ignoring SendClientCutText due to in-progress Text Chat\n"));
 		return;
 	}
 
@@ -5885,6 +5880,7 @@ void* ClientConnection::run_undetached(void* arg) {
 	if (!InFullScreenMode()) SizeWindow(false);
 
 	m_running = true;
+	UpdateRemoteInputTarget();
 	UpdateWindow(m_hwndcn);
 
 	// Auto-trigger file transfer for headless -uploadlocal/-uploadremote mode
@@ -5995,11 +5991,6 @@ void* ClientConnection::run_undetached(void* arg) {
 					}
 					break;
 
-				// Modif sf@2002 - Text Chat
-				case rfbTextChat:
-					m_pTextChat->ProcessTextChatMsg();
-					break;
-
 				// Modif sf@2002 - Server Scaling
 				// Server Scaled screen buffer size has changed, so we resize
 				// the viewer window
@@ -6035,6 +6026,10 @@ void* ClientConnection::run_undetached(void* arg) {
                 }
                     break;
 
+				case rfbClipboardFiles:
+					ReadFileClipboard();
+					break;
+
 				// adzm 2010-09 - Notify streaming DSM plugin support
                 case rfbNotifyPluginStreaming:
                     if (sz_rfbNotifyPluginStreamingMsg > 1)
@@ -6061,16 +6056,16 @@ void* ClientConnection::run_undetached(void* arg) {
 		}
 		catch (Exception &)
 		{
+			DisconnectFileClipboard();
 			// sf@2002
 			// m_pFileTransfer->m_fFileTransferRunning = false;
-			// m_pTextChat->m_fTextChatRunning = false;
 			if (m_pPluginInterface) {
 				delete m_pPluginInterface;
 				m_pPluginInterface = NULL;
 				//adzm 2010-05-10
 				m_pIntegratedPluginInterface = NULL;				
 			}
-			if (m_pFileTransfer->m_fFileTransferRunning || m_pTextChat->m_fTextChatRunning)
+			if (m_pFileTransfer->m_fFileTransferRunning)
 			{
 				m_pDSMPlugin->SetEnabled(false);
 				m_fUsePlugin = false;
@@ -6080,7 +6075,6 @@ void* ClientConnection::run_undetached(void* arg) {
 				m_pFileTransfer->m_fUserAbortedFileTransfer = true;
 				m_pFileTransfer->EndFTSession();
 				EndDialog(hFTWnd, FALSE);
-				m_pTextChat->m_fTextChatRunning = false;
 				m_pFileTransfer->m_fFileTransferRunning = false;
 				m_bKillThread = true;
 				yesUVNCMessageBox(m_hInstResDLL, m_hwndMain, str50295, str50296, MB_ICONEXCLAMATION);
@@ -6092,6 +6086,7 @@ void* ClientConnection::run_undetached(void* arg) {
 		}
 		catch (rdr::Exception& e)
 		{
+			DisconnectFileClipboard();
 			// EndOfStream is a normal disconnect (e.g. user closed the window or
 			// the server closed the connection), not an error.
 			if (strcmp(e.str(), "rdr::EndOfStream: read") == 0)
@@ -6099,7 +6094,6 @@ void* ClientConnection::run_undetached(void* arg) {
 			else
 				vnclog.Print(0, _T("rdr::Exception (1): %hs\n"), (const char*)e.str());
 			// m_pFileTransfer->m_fFileTransferRunning = false;
-			// m_pTextChat->m_fTextChatRunning = false;
 			// throw QuietException(e.str());
 			if ((strcmp(e.str(),"rdr::EndOfStream: read")==0) && !m_bClosedByUser)
 			{
@@ -6110,7 +6104,7 @@ void* ClientConnection::run_undetached(void* arg) {
 			{
 				//ErrorException w(sz_L94,200);
 
-				if (m_pFileTransfer->m_fFileTransferRunning || m_pTextChat->m_fTextChatRunning)
+				if (m_pFileTransfer->m_fFileTransferRunning)
 				{
 					SetEvent(KillEvent);
 					SetEvent(KillUpdateThreadEvent);					
@@ -6118,7 +6112,6 @@ void* ClientConnection::run_undetached(void* arg) {
 					m_pFileTransfer->m_fUserAbortedFileTransfer = true;
 					m_pFileTransfer->EndFTSession();
 					EndDialog(hFTWnd, FALSE);
-					m_pTextChat->m_fTextChatRunning = false;
 					m_pFileTransfer->m_fFileTransferRunning = false;
 					m_bKillThread = true;
 					yesUVNCMessageBox(m_hInstResDLL, m_hwndMain, str50295, str50296,  MB_ICONEXCLAMATION);
@@ -6126,7 +6119,7 @@ void* ClientConnection::run_undetached(void* arg) {
 					return this;
 				}
 			}
-            else if (!(/*m_pFileTransfer->m_fFileTransferRunning || m_pTextChat->m_fTextChatRunning ||*/ m_bClosedByUser))
+            else if (!m_bClosedByUser)
             {
                 throw WarningException(sz_L65);
                 g_ConnectionLossAlreadyReported = true;
@@ -6139,11 +6132,11 @@ void* ClientConnection::run_undetached(void* arg) {
 	}
 
 	vnclog.Print(4, _T("Update-processing thread finishing\n") );
+	DisconnectFileClipboard();
 	SetEvent(KillEvent);
 	SetEvent(KillUpdateThreadEvent);
 		// sf@2002
 	m_pFileTransfer->m_fFileTransferRunning = false;
-	m_pTextChat->m_fTextChatRunning = false;
 	return this;
 }
 
@@ -6154,7 +6147,6 @@ void* ClientConnection::run_undetached(void* arg) {
 void ClientConnection::Internal_SendFramebufferUpdateRequest(int x, int y, int w, int h, bool incremental)
 {
 	if (m_pFileTransfer && (m_pFileTransfer->m_fFileTransferRunning && ( m_pFileTransfer->m_fVisible || m_pFileTransfer->UsingOldProtocol()))) return;
-	if (m_pTextChat->m_fTextChatRunning && m_pTextChat->m_fVisible) return;
     rfbFramebufferUpdateRequestMsg fur;
     fur.type = rfbFramebufferUpdateRequest;
 	if (new_ultra_server)
@@ -7095,7 +7087,7 @@ void ClientConnection::ReadServerCutText()
 			case clipProvide:
 				{
 					{
-						if (!m_opts->m_DisableClipboard && !m_opts->m_ViewOnly) {
+						if (!m_opts->m_DisableClipboard && !m_opts->m_ViewOnly && !m_pApp->ManagedClipboard()) {
 							omni_mutex_lock l(m_clipMutex);
 
 							ClipboardData newClipboard;
@@ -7243,9 +7235,13 @@ void ClientConnection::ReadServerState(ULONG_PTR wheelGeneration)
 		break;
 	}
 
-	case rfbUnicodeTextChatState:
-		m_supportsUnicodeTextChat = (value == rfbServerState_Enabled);
-		vnclog.Print(1, _T("Server Unicode text chat support: %u"), m_supportsUnicodeTextChat);
+	case rfbClipboardFilesState:
+		SetFileClipboardSupport(value == rfbServerState_Enabled);
+		break;
+
+	case rfbClipboardPasteState:
+		if (const auto fileClipboard = FileClipboardSession())
+			fileClipboard->EnablePaste(value == rfbServerState_Enabled);
 		break;
 
     default:
@@ -7672,6 +7668,7 @@ bool ClientConnection::Write(char *buf, int bytes, bool bQueue, bool bTimeout, i
 				vnclog.Print(1, _T("Socket error %d: %s\n"), err, lpMsgBuf);
 				LocalFree( lpMsgBuf );
 				m_running = false;
+				UpdateRemoteInputTarget();
 				return false;
 				//throw WarningException(sz_L69);
 			}
@@ -7725,6 +7722,7 @@ bool ClientConnection::FlushOutstandingWriteQueue(char*& buf2, int& bytes2, bool
 			vnclog.Print(1, _T("Socket error %d: %s\n"), err, lpMsgBuf);
 			LocalFree( lpMsgBuf );
 			m_running = false;
+			UpdateRemoteInputTarget();
 			return false;
 			//throw WarningException(sz_L69);
 		}
@@ -8607,6 +8605,13 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 
 			switch (iMsg)
 			{
+			case WM_TIMER:
+				if (wParam == CLIPBOARD_PASTE_TIMER) {
+					_this->PollFileClipboardPaste();
+					return 0;
+				}
+				break;
+
 			case WM_COPYDATA:
 				PCOPYDATASTRUCT pMyCDS;
 				pMyCDS = (PCOPYDATASTRUCT)lParam;
@@ -8646,19 +8651,6 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 				{
 					switch (LOWORD(wParam))
 					{
-					case ID_SW:
-						{
-						Snapshot snapshot;
-						snapshot.SaveJpeg(_this->m_membitmap,_this->m_opts->m_document_folder, _this->m_opts->m_prefix,  _this->m_opts->m_imageFormat);
-						_tcscpy_s(_this->m_opts->m_document_folder,snapshot.getFolder());
-						_tcscpy_s(_this->m_opts->m_prefix, snapshot.getPrefix());
-						}
-						//if (!_this->m_SWselect)
-						//{
-						//	_this->m_SWselect=true;
-						//}
-						break;
-
 					case ID_DESKTOP:
 						if (!_this->m_SWselect)
 						{
@@ -8814,6 +8806,7 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 							}
 
 							// adzm - 2010-07 - Extended clipboard
+							_this->UpdateRemoteInputTarget();
 							if ( (bOldViewOnly != _this->m_opts->m_ViewOnly) || (bOldDisableClipboard != _this->m_opts->m_DisableClipboard) )
 							{
 								_this->UpdateRemoteClipboardCaps();
@@ -8848,6 +8841,7 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					case ID_VIEWONLYTOGGLE:
 						// Toggle view only mode
 						_this->m_opts->m_ViewOnly = !_this->m_opts->m_ViewOnly;
+						_this->UpdateRemoteInputTarget();
 
 						// adzm - 2010-07 - Extended clipboard
 						if (_this->m_opts->m_ViewOnly) SetWindowText(_this->m_hwndMain, _this->m_desktopName_viewonly);
@@ -8923,7 +8917,7 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 
 					// Send Ctrl-Alt-Del
 					case ID_CONN_CTLALTDEL:
-						if (_this->m_opts->m_ViewOnly) return 0;
+						if (!_this->m_running || _this->m_opts->m_ViewOnly) return 0;
 						_this->SendKeyEvent(XK_Control_L, true);
 						_this->SendKeyEvent(XK_Alt_L,     true);
 						_this->SendKeyEvent(XK_Delete,    true);
@@ -8970,6 +8964,10 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 						return 0;
 
 						// Modif sf@2002 - File Transfer
+					case ID_FILE_PASTE:
+						_this->ShowFileClipboardPaste();
+						return 0;
+
 					case ID_FILETRANSFER:
 						// Check if the Server knows File Transfer
 						if (!_this->m_fServerKnowsFileTransfer)
@@ -8983,13 +8981,6 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 							_this->m_pFileTransfer->ShowFileTransferWindow(true);
 							return 0;
 						}
-						if (_this->m_pTextChat->m_fTextChatRunning)
-						{
-							_this->m_pTextChat->ShowChatWindow(true);
-							yesUVNCMessageBox(m_hInstResDLL, hwnd, sz_L86, sz_L88, MB_ICONSTOP);
-							return 0;
-						}
-
 						// Headless upload mode: -uploadlocal <local> -uploadremote <remote>
 						// Call File Transfer Dialog
 						_this->m_pFileTransfer->m_fFileTransferRunning = true;
@@ -9001,30 +8992,6 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 						//adzm 2010-09
 						if (_this->m_pFileTransfer->m_fVisible || _this->m_pFileTransfer->UsingOldProtocol())
 							_this->SendAppropriateFramebufferUpdateRequest(false);
-						return 0;
-
-						// sf@2002 - Text Chat
-					case ID_TEXTCHAT:
-						// We use same flag as File Transfer for now
-						// Check if the Server knows File Transfer
-						if (!_this->m_fServerKnowsFileTransfer)
-						{
-							yesUVNCMessageBox(m_hInstResDLL, hwnd, sz_L81, sz_L82,MB_ICONINFORMATION);
-							return 0;
-						}
-						if (_this->m_pTextChat->m_fTextChatRunning)
-						{
-							_this->m_pTextChat->ShowChatWindow(true);
-							return 0;
-						}
-						if (_this->m_pFileTransfer->m_fFileTransferRunning)
-						{
-							_this->m_pFileTransfer->ShowFileTransferWindow(true);
-							yesUVNCMessageBox(m_hInstResDLL, hwnd, sz_L85, sz_L88, MB_ICONSTOP);
-							return 0;
-						}
-						_this->m_pTextChat->m_fTextChatRunning = true;
-						_this->m_pTextChat->DoDialog();
 						return 0;
 
 						// sf@2002
@@ -9222,7 +9189,7 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					return true;
 
 				case WM_SETFOCUS:
-					if (_this->InFullScreenMode() && !_this->m_pFileTransfer->m_fFileTransferRunning && !_this->m_pTextChat->m_fTextChatRunning && !_this->m_fOptionsOpen)
+					if (_this->InFullScreenMode() && !_this->m_pFileTransfer->m_fFileTransferRunning && !_this->m_fOptionsOpen)
 					{
 						SetWindowPos(hwnd, HWND_TOPMOST, 0,0,100,100, SWP_NOMOVE | SWP_NOSIZE);
 					}
@@ -9233,7 +9200,7 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 
 				case WM_KILLFOCUS:
 					if (!_this->m_running) return 0;
-					if (_this->InFullScreenMode()  && !_this->m_pFileTransfer->m_fFileTransferRunning && !_this->m_pTextChat->m_fTextChatRunning && !_this->m_fOptionsOpen) {
+					if (_this->InFullScreenMode()  && !_this->m_pFileTransfer->m_fFileTransferRunning && !_this->m_fOptionsOpen) {
 						SetWindowPos(hwnd, HWND_TOP, 0,0,100,100, SWP_NOMOVE | SWP_NOSIZE| SWP_NOACTIVATE);
 					}
 					if ( _this->m_opts->m_ViewOnly) return 0;
@@ -9291,20 +9258,6 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
                             }
 							_this->m_pFileTransfer->ShowFileTransferWindow(true);
 							yesUVNCMessageBox(m_hInstResDLL, hwnd, sz_L85, sz_L88, MB_ICONSTOP);
-							return 0;
-						}
-
-						// sf@2002 - Do not close UltraVNC Viewer if the Text Chat GUI is open !
-						if (_this->m_pTextChat->m_fTextChatRunning)
-						{
-                            if (_this->m_bKillThread)
-                            {
-                                _this->m_pTextChat->KillDialog();
-    							return 0;
-                            }
-
-							_this->m_pTextChat->ShowChatWindow(true);
-							yesUVNCMessageBox(m_hInstResDLL, hwnd, sz_L86, sz_L88, MB_ICONSTOP);
 							return 0;
 						}
 
@@ -9631,15 +9584,6 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					SendMessage(hwnd, WM_SYSCOMMAND,(WPARAM)ID_DESKTOP,(LPARAM)0);
 					return 0;
 
-				case tbWM_CHAT:
-					if (_this->m_pTextChat->m_fTextChatRunning)
-					{
-						_this->m_pTextChat->ShowChatWindow(true);
-					}
-					else
-						SendMessage(hwnd, WM_SYSCOMMAND, (WPARAM)ID_TEXTCHAT, (LPARAM)0);
-					return 0;
-
 				case tbWM_FT:
 					if (_this->m_pFileTransfer->m_fFileTransferRunning)
 					{
@@ -9647,15 +9591,6 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					}
 					else
 						SendMessage(hwnd, WM_SYSCOMMAND, (WPARAM)ID_FILETRANSFER, (LPARAM)0);
-					return 0;
-
-				case tbWM_PHOTO:
-					{
-						Snapshot snapshot;
-						snapshot.SaveJpeg(_this->m_membitmap,_this->m_opts->m_document_folder, _this->m_opts->m_prefix,  _this->m_opts->m_imageFormat);
-						_tcscpy_s(_this->m_opts->m_document_folder,snapshot.getFolder());
-						_tcscpy_s(_this->m_opts->m_prefix, snapshot.getPrefix());
-					}
 					return 0;
 
 			} // end of iMsg switch
@@ -9808,6 +9743,11 @@ LRESULT CALLBACK ClientConnection::WndProcTBwin(HWND hwnd, UINT iMsg, WPARAM wPa
 					return 0;
 				}
 
+				if (LOWORD(wParam) == ID_FILE_PASTE) {
+					SendMessage(parent, WM_SYSCOMMAND, ID_FILE_PASTE, 0);
+					return 0;
+				}
+
 				if (LOWORD(wParam) == ID_BUTTON_CAD )
 				{
 					SendMessage(parent,WM_SYSCOMMAND,(WPARAM)ID_CONN_CTLALTDEL,(LPARAM)0);
@@ -9837,26 +9777,9 @@ LRESULT CALLBACK ClientConnection::WndProcTBwin(HWND hwnd, UINT iMsg, WPARAM wPa
 					return 0;
 				}
 
-				if (LOWORD(wParam) == ID_BUTTON_SW )
-				{
-					SendMessage(parent,WM_SYSCOMMAND,(WPARAM)ID_SW,(LPARAM)0);
-					return 0;
-				}
-
 				if (LOWORD(wParam) == ID_BUTTON_DESKTOP )
 				{
 					SendMessage(parent,WM_SYSCOMMAND,(WPARAM)ID_DESKTOP,(LPARAM)0);
-					return 0;
-				}
-
-				if (LOWORD(wParam) == ID_BUTTON_TEXTCHAT )
-				{
-					if (_this->m_pTextChat->m_fTextChatRunning)
-					{
-						_this->m_pTextChat->ShowChatWindow(true);
-					}
-					else
-						SendMessage(parent,WM_SYSCOMMAND,(WPARAM)ID_TEXTCHAT,(LPARAM)0);
 					return 0;
 				}
 
@@ -10093,6 +10016,7 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 				return 0;
 
 			case WM_SETFOCUS:
+				TheAccelKeys.SetWindowHandle(_this->m_opts->m_NoHotKeys ? nullptr : _this->m_hwndMain);
 				if (_this->InFullScreenMode())
 				{
 					//HWND handleW1 = FindWindow("Shell_traywnd", "");
@@ -10152,13 +10076,6 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 					}
 
 					// sf@2002 - Do not close UltraVNC Viewer if the Text Chat GUI is open!
-					if (_this->m_pTextChat->m_fTextChatRunning)
-					{
-						_this->m_pTextChat->ShowChatWindow(true);
-						yesUVNCMessageBox(m_hInstResDLL, hwnd, sz_L86, sz_L88, MB_ICONSTOP);
-						return 0;
-					}
-
 					if (_this->m_fOptionsOpen)
 					{
 						yesUVNCMessageBox(m_hInstResDLL, hwnd, sz_L87, sz_L88, MB_ICONSTOP);
@@ -10176,6 +10093,7 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 
 			case WM_DESTROY:
 				{
+				LowLevelHook::SetRemoteInputEnabled(hwnd, false);
 				// Remove us from the clipboard viewer chain
 				if (hwnd == _this->m_hwndcn) {
 					BOOL res = ChangeClipboardChain( hwnd, _this->m_hwndNextViewer);
@@ -10321,6 +10239,7 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 							bUpdateCaps = true;
 						}
 						_this->m_opts->m_ViewOnly = bNewViewOnly;
+						_this->UpdateRemoteInputTarget();
 
 						if (bUpdateCaps) {
 							_this->UpdateRemoteClipboardCaps();

@@ -7,7 +7,7 @@
 //
 // Generated from the TEXTINCLUDE 2 resource.
 //
-#include "afxres.h"
+#include "winres.h"
 
 /////////////////////////////////////////////////////////////////////////////
 #undef APSTUDIO_READONLY_SYMBOLS
@@ -42,23 +42,9 @@ IDB_EXPAND              BITMAP                  "res/down.bmp"
 // Dialog
 //
 
-IDD_TEXTCHAT_DLG DIALOGEX 0, 0, 308, 177
-STYLE DS_SETFONT | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
-CAPTION "UltraVNC Server - Chat"
-FONT 11, "MS Shell Dlg", 400, 0, 0x0
-BEGIN
-    EDITTEXT        IDC_INPUTAREA_EDIT,4,135,255,39,ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | NOT WS_BORDER | WS_VSCROLL,WS_EX_STATICEDGE
-    PUSHBUTTON      "发送",IDC_SEND_B,264,135,39,16,BS_MULTILINE
-    PUSHBUTTON      "最小化",IDC_HIDE_B,264,152,39,11
-    PUSHBUTTON      "关闭",IDCANCEL,264,164,39,11
-    CONTROL         "",IDC_CHATAREA_EDIT,"RICHEDIT",TCS_HOTTRACK | TCS_RAGGEDRIGHT | TCS_FOCUSONBUTTONDOWN | TCS_MULTISELECT | WS_VSCROLL | WS_TABSTOP,4,4,300,122,WS_EX_STATICEDGE
-    PUSHBUTTON      "",IDOK,303,0,6,6,NOT WS_VISIBLE
-    LTEXT           "",IDC_STATIC_SPLIT,5,127,298,8,SS_NOTIFY
-END
-
 IDD_LIST_DLG DIALOGEX 0, 0, 298, 123
 STYLE DS_SETFONT | DS_MODALFRAME | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Server - VNC客户端列表"
+CAPTION "UltraVNC-LAN Server - VNC客户端列表"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     DEFPUSHBUTTON   "关闭",IDOK,118,94,62,14
@@ -66,30 +52,27 @@ BEGIN
     LTEXT           "已连接的客户端",IDC_STATIC,5,4,105,8
     LISTBOX         IDC_VIEWERS_LISTBOX,7,16,103,93,LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP,WS_EX_STATICEDGE
     PUSHBUTTON      "断开客户端",IDC_KILL_B,118,17,62,14
-    PUSHBUTTON      "聊天",IDC_TEXTCHAT_B,118,35,62,14,BS_MULTILINE
     LTEXT           "等待中的客户端",IDC_STATIC,185,4,105,8
     LISTBOX         IDC_PENDING_LISTBOX,187,16,103,93,LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP,WS_EX_STATICEDGE
 END
 
 IDD_ABOUT DIALOGEX 0, 0, 274, 76
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Server - 关于"
+CAPTION "UltraVNC-LAN Server - 关于"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     DEFPUSHBUTTON   "确定",IDOK,215,56,54,16
     CONTROL         IDB_LOGO64,IDC_VNCLOGO,"Static",SS_BITMAP | SS_CENTERIMAGE,7,1,39,39
-    LTEXT           "UltraVNC Server 1.4.4.0-dev",IDC_VERSION,49,5,197,11
+    LTEXT           "UltraVNC-LAN Server 1.4.4.0-dev",IDC_VERSION,49,5,197,11
     LTEXT           "Copyright (C) 2002-2024 UltraVNC Team Members",IDC_NAME,49,27,272,12
-    LTEXT           "Website:",IDC_WWW2,15,65,31,9
     LTEXT           "编译时间",IDC_BUILDTEXT,49,16,21,10
     LTEXT           "BuildTime",IDC_BUILDTIME,72,16,92,10
-    LTEXT           "https://uvnc.com/",IDC_WWW,47,65,126,8
     LTEXT           "配置文件: ",IDC_CONFIG_FILE,17,44,250,8
 END
 
 IDD_OUTGOING_CONN DIALOGEX 0, 0, 223, 88
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Server - 发起连接"
+CAPTION "UltraVNC-LAN Server - 发起连接"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     CTEXT           "",IDC_CAPTION_STATIC,7,6,209,15,NOT WS_VISIBLE
@@ -104,35 +87,16 @@ END
 IDD_ACCEPT_CONN DIALOGEX 0, 0, 186, 95
 STYLE DS_SYSMODAL | DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION
 EXSTYLE WS_EX_TOPMOST
-CAPTION "UltraVNC Server - 接受连接"
+CAPTION "UltraVNC-LAN Server - 接受连接"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     PUSHBUTTON      "接受(&A)",IDACCEPT,7,74,53,14
     DEFPUSHBUTTON   "拒绝(&R)",IDREJECT,130,74,49,14
-    LTEXT           "UltraVNC Server 收到来自以下地址的连接请求",IDC_STATIC_TEXT1,7,7,107,36
-    CTEXT           "<unknown host>",IDC_ACCEPT_IP,5,47,172,9,SS_CENTERIMAGE
+    LTEXT           "UltraVNC-LAN Server 收到来自以下地址的连接请求",IDC_STATIC_TEXT1,7,7,107,36
+    CTEXT           "<未知主机>",IDC_ACCEPT_IP,5,47,172,9,SS_CENTERIMAGE
     CTEXT           "是否接受或拒绝此连接？",IDC_STATIC_TEXT,7,58,172,15,SS_CENTERIMAGE
-    CTEXT           "AutoReject:",IDC_ACCEPT_TIMEOUT,60,74,70,14,SS_CENTERIMAGE
+    CTEXT           "自动拒绝：",IDC_ACCEPT_TIMEOUT,60,74,70,14,SS_CENTERIMAGE
     CONTROL         IDB_LOGO64,IDC_ACCEPTLOGO,"Static",SS_BITMAP,130,7,43,39
-END
-
-IDD_DIALOGCLOUD DIALOGEX 0, 0, 311, 103
-STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Server - 云连接"
-FONT 11, "MS Shell Dlg", 400, 0, 0x0
-BEGIN
-    DEFPUSHBUTTON   "保存",IDOK,253,82,50,14
-    CONTROL         "自动启动",IDC_CHECKCLOUD,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,18,15,48,10
-    EDITTEXT        IDC_CLOUDSERVER,97,38,93,14,ES_AUTOHSCROLL
-    LTEXT           "云连接代码",IDC_STATIC,18,60,67,8
-    LTEXT           "",IDC_CLOUDCODE,97,59,94,15
-    PUSHBUTTON      "启动",IDC_STARTCLOUD,97,15,53,12
-    LTEXT           "云服务器",IDC_STATIC,18,40,72,8
-    LTEXT           "外部IP地址",IDC_STATIC,18,83,66,8
-    LTEXT           "",IDC_EXTERNALIPADDRESS,97,83,97,8
-    CONTROL         IDB_RED,IDC_RED,"Static",SS_BITMAP,167,18,9,8
-    CONTROL         IDB_GREEN,IDC_GREEN,"Static",SS_BITMAP,167,18,9,8
-    CONTROL         IDB_BITMAP3,IDC_YELLOW,"Static",SS_BITMAP,167,18,9,8
 END
 
 IDC_TITLEWINDOW DIALOGEX 0, 0, 269, 206
@@ -145,7 +109,6 @@ BEGIN
     LTEXT           "TEXTTOP",IDC_TEXTTOP,4,141,141,8
     LTEXT           "TEXTMIDDLE",IDC_TEXTMIDDLE,4,153,141,8
     LTEXT           "TEXTBOTTOM",IDC_TEXTBOTTOM,4,165,141,8
-    PUSHBUTTON      "信息",IDC_HELPWEB,4,179,80,14,BS_FLAT
     RTEXT           "Team UltraVNC 2022",IDC_TEXTRIGHTBOTTOM,2,195,173,8
     PUSHBUTTON      "关闭",IDC_CLOSE,95,179,80,14,BS_FLAT
     DEFPUSHBUTTON   "连接",IDC_CONNECT,4,123,171,14,BS_FLAT
@@ -157,7 +120,7 @@ END
 
 IDD_MSLOGON DIALOGEX 0, 0, 186, 166
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Server - MS-Logon设置"
+CAPTION "UltraVNC-LAN Server - MS-Logon设置"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     GROUPBOX        "",IDC_STATIC,5,0,178,74
@@ -192,14 +155,6 @@ END
 #ifdef APSTUDIO_INVOKED
 GUIDELINES DESIGNINFO
 BEGIN
-    IDD_TEXTCHAT_DLG, DIALOG
-    BEGIN
-        LEFTMARGIN, 5
-        RIGHTMARGIN, 303
-        TOPMARGIN, 5
-        BOTTOMMARGIN, 172
-    END
-
     IDD_LIST_DLG, DIALOG
     BEGIN
         LEFTMARGIN, 7
@@ -257,14 +212,6 @@ BEGIN
         HORZGUIDE, 74
     END
 
-    IDD_DIALOGCLOUD, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 304
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 96
-    END
-
     IDC_TITLEWINDOW, DIALOG
     BEGIN
         LEFTMARGIN, 2
@@ -319,19 +266,6 @@ BEGIN
         MENUITEM "设置(&S)",                   ID_ADMIN_PROPERTIES
         MENUITEM SEPARATOR
         MENUITEM "关于 UltraVNC 服务器(&A)...",   ID_ABOUT
-        POPUP "访问我们的链接"
-        BEGIN
-            MENUITEM "主页",                    ID_VISITUSONLINE_HOMEPAGE
-            MENUITEM "论坛",                       ID_VISITUSONLINE_FORUM
-            MENUITEM "GitHub",                      ID_VISITUSONLINE_GITHUB
-            MENUITEM "Mastodon",                    ID_VISITUSONLINE_MASTODON
-            MENUITEM "Bluesky",                     ID_VISITUSONLINE_BLUESKY
-            MENUITEM "Facebook",                    ID_VISITUSONLINE_FACEBOOK
-            MENUITEM "X/Twitter",                   ID_VISITUSONLINE_XTWITTER
-            MENUITEM "Reddit",                      ID_VISITUSONLINE_REDDIT
-            MENUITEM "OpenHub",                     ID_VISITUSONLINE_OPENHUB
-        END
-        MENUITEM SEPARATOR
         MENUITEM "添加新客户端",             ID_OUTGOING_CONN
         MENUITEM "断开所有客户端(&K)",           ID_KILLCLIENTS
         MENUITEM SEPARATOR
@@ -520,22 +454,12 @@ BEGIN
     0
 END
 
-IDD_DIALOGCLOUD AFX_DIALOG_LAYOUT
-BEGIN
-    0
-END
-
 IDD_ACCEPT_CONN AFX_DIALOG_LAYOUT
 BEGIN
     0
 END
 
 IDD_LIST_DLG AFX_DIALOG_LAYOUT
-BEGIN
-    0
-END
-
-IDD_TEXTCHAT_DLG AFX_DIALOG_LAYOUT
 BEGIN
     0
 END
@@ -559,7 +483,7 @@ END
 
 2 TEXTINCLUDE 
 BEGIN
-    "#include ""afxres.h""\r\n"
+    "#include ""winres.h""\r\n"
     "\0"
 END
 
@@ -590,7 +514,7 @@ IDI_FLASH               ICON                    "res/icon2.ico"
 
 STRINGTABLE
 BEGIN
-    IDI_WINVNC              "UltraVNC Server"
+    IDI_WINVNC              "UltraVNC-LAN Server"
 END
 
 STRINGTABLE
@@ -616,7 +540,7 @@ STRINGTABLE
 BEGIN
     ID_WARNING              "警告"
     ID_WINVNC_ERROR         "UltraVNC 服务器 - 错误"
-    ID_WINVNC_USAGE         "UltraVNC Server Usage"
+    ID_WINVNC_USAGE         "UltraVNC-LAN Server Usage"
     ID_WINVNC_WARNIN        "UltraVNC 服务器 - 警告"
     ID_WVNC                 "WVNC"
 END
@@ -633,13 +557,11 @@ BEGIN
     ID_CADPERMISSION        "Permission denied on cad.exe, UltraVNC must be installed in ""program files"" else special cad permission is refused."
     ID_CANNOT_EDIT_DEFAULT_PREFS 
                             "You do not have sufficient privileges to edit the default local UltraVNC Server settings."
-    ID_CHAT_WITH_S_ULTRAVNC "UltraVNC Server - Chat with <%s>"
 END
 
 STRINGTABLE
 BEGIN
     ID_SERV_SUCCESS_UNREG   "UltraVNC 服务器服务已取消注册"
-    ID_ULTRAVNC_TEXTCHAT    "The selected client is not an UltraVNC Viewer!\nIt presumably does not support Text Chat\n"
     ID_ULTRAVNC_WARNING     "UltraVNC 警告"
     ID_UNABLE_INST          "无法安装 UltraVNC 服务器服务"
     ID_UNABLE_PROC_MSLOGON  "无法处理 MS-Logon"
@@ -726,7 +648,18 @@ BEGIN
     IDS_DRIVER_ACTIVE                " 驱动程式已启动" 
     IDS_DRIVER_ACCESS_OK             " 存取正确" 
     IDS_DRIVER_ACCESS_DENIED         " 存取被拒绝, 权限问题"
-    IDS_LANGUAGE_NAME                "簡体中文"
+    IDS_LANGUAGE_NAME                "简体中文"
+    IDS_SETTINGS_TAB_SECURITY         "安全"
+    IDS_SETTINGS_TAB_CONNECTION       "连接"
+    IDS_SETTINGS_TAB_INPUT            "输入／文件传输"
+    IDS_SETTINGS_TAB_MISC             "其他"
+    IDS_SETTINGS_TAB_NOTIFICATIONS    "通知"
+    IDS_SETTINGS_TAB_NETWORK          "网络"
+    IDS_SETTINGS_TAB_RULES            "规则"
+    IDS_SETTINGS_TAB_CAPTURE          "屏幕捕获"
+    IDS_SETTINGS_TAB_LOG              "日志"
+    IDS_SETTINGS_TAB_ADMINISTRATION   "管理"
+    IDS_SETTINGS_TAB_SERVICE          "服务"
 END 
 
 #endif    // Chinese (Simplified, PRC) resources
@@ -747,7 +680,7 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
 IDD_PROPERTIESDIALOG DIALOGEX 0, 0, 380, 253
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Server - 设置"
+CAPTION "UltraVNC-LAN Server - 设置"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     DEFPUSHBUTTON   "确定",IDOK,204,232,50,14
@@ -774,7 +707,7 @@ BEGIN
     GROUPBOX        "加密",IDC_STATIC,7,129,344,33
     CONTROL         "需要密码",IDC_AUTHREQUIRED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,11,175,68,9
     LTEXT           "需要管理员账户",IDC_STATIC,200,90,77,8
-    LTEXT           "DISABLING THE PASSWORD IS \nNOT RECOMMENDED",IDC_STATIC,87,172,115,19
+    LTEXT           "建议启用密码",IDC_STATIC,87,172,115,19
     LTEXT           "加密密码只能在此系统上解密",IDC_STATIC,20,67,251,8
     PUSHBUTTON      "设置/更改...",IDC_CHANGEPASSWORD,83,15,64,14
     PUSHBUTTON      "清除",IDC_CLEARPASSWORD,161,15,50,14
@@ -796,7 +729,7 @@ BEGIN
     GROUPBOX        "反向连接",IDC_STATIC,7,7,344,88
     CONTROL         "允许桥接连接（断开需要5秒）",IDC_CHECKBRIDGE,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,13,115,161,10
-    GROUPBOX        "Bridge",IDC_STATIC,7,101,314,29
+    GROUPBOX        "桥接",IDC_STATIC,7,101,314,29
 END
 
 IDD_FORM_Log DIALOGEX 0, 0, 361, 211
@@ -804,8 +737,6 @@ STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     CONTROL         "将调试信息记录到 WinVNC.log 文件",IDC_LOG,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,18,139,10
-    CONTROL         "录制视频",IDC_VIDEO,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,13,46,58,10
-    PUSHBUTTON      "清除 AVI 编码器",IDC_CLEAR,79,47,75,9
     LTEXT           "路径",IDC_STATIC,13,33,18,8
     EDITTEXT        IDC_EDIT_PATH,37,30,286,14,ES_AUTOHSCROLL
     GROUPBOX        "日志",IDC_STATIC,7,8,344,196
@@ -821,7 +752,7 @@ BEGIN
     LTEXT           "管理密码",IDC_STATIC,12,44,78,8
     CONTROL         "允许用户使用此密码查看和修改属性",IDC_ALLOWUSERSSETTINGS,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,12,63,232,10
-    LTEXT           "As admin you can set a password to allow non administrators to view and change the settings.",IDC_STATIC_ADMIN,12,20,312,15
+    LTEXT           "管理员可以设置密码，允许非管理员查看和更改设置。",IDC_STATIC_ADMIN,12,20,312,15
     PUSHBUTTON      "设置/更改...",IDC_CHANGEPASSWORDADMIN,96,41,64,14
     PUSHBUTTON      "清除",IDC_ADMINCLEAR,171,41,50,14
 END
@@ -855,7 +786,7 @@ BEGIN
     LTEXT           "空闲超时：（输入）",IDC_STATIC,15,142,75,9
     EDITTEXT        IDC_IDLETIMEINPUT,92,141,19,12,ES_AUTOHSCROLL
     LTEXT           "每 x 秒发送保活",IDC_STATIC,139,162,115,8
-    LTEXT           "Instruct viewer to disconnect when idle for x sec.  0 = disabled",IDC_STATIC,139,139,122,15
+    LTEXT           "空闲达到指定秒数后让 Viewer 断开。0 表示禁用。",IDC_STATIC,139,139,122,15
     EDITTEXT        IDC_MAXVIEWERS,62,187,18,12,ES_AUTOHSCROLL
     LTEXT           "最大查看器数",IDC_STATIC,15,188,46,8
     CONTROL         "拒绝",IDC_MAXREFUSE,"Button",BS_AUTORADIOBUTTON,155,188,38,10
@@ -867,7 +798,7 @@ END
 
 IDD_EDIT_IP_ACESS_CONTROL DIALOGEX 0, 0, 227, 147
 STYLE DS_SETFONT | DS_MODALFRAME | DS_3DLOOK | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Server - Edit IPv4 Access Rule"
+CAPTION "UltraVNC-LAN Server - 编辑 IPv4 访问规则"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     GROUPBOX        "IPv4 地址",IDC_STATIC,0,5,223,58,WS_GROUP
@@ -879,7 +810,7 @@ BEGIN
     CONTROL         "允许",IDC_ALLOW,"Button",BS_AUTORADIOBUTTON | BS_MULTILINE,12,78,33,10
     CONTROL         "拒绝",IDC_DENY,"Button",BS_AUTORADIOBUTTON,12,91,37,10
     CONTROL         "询问本地用户",IDC_QUERY,"Button",BS_AUTORADIOBUTTON,12,104,59,10
-    LTEXT           "IPv4 address format template:\na.b.c.d or a.b.c. or a.b or a or empty\na.b.c = range from a.b.c.1 to a.b.c.254",IDC_STATIC,8,39,209,28
+    LTEXT           "IPv4 地址格式：\na.b.c.d、a.b.c.、a.b、a 或留空\na.b.c 表示 a.b.c.1 到 a.b.c.254",IDC_STATIC,8,39,209,28
     LTEXT           "",IDC_ERROR_TEXT,7,130,97,8
 END
 
@@ -893,18 +824,18 @@ BEGIN
     CONTROL         "仅轮询控制台窗口",IDC_CONSOLE_ONLY,"Button",BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP,161,34,99,15
     CONTROL         "仅在事件时轮询",IDC_ONEVENT_ONLY,"Button",BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP,161,50,78,12
     CONTROL         "系统钩子 (vnchook.dll)",IDC_HOOK,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,13,84,110,10
-    CONTROL         "Mirror Driver (<= Windows 7)",IDC_DRIVER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,13,100,205,10
+    CONTROL         "镜像驱动（Windows 7 及更早版本）",IDC_DRIVER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,13,100,205,10
     CONTROL         "低精度（涡轮速度）",IDC_TURBOMODE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,13,68,112,10
     PUSHBUTTON      "检查 MIRROR 驱动程序",IDC_CHECKDRIVER,13,156,104,11
     EDITTEXT        IDC_MAXCPU,54,176,40,14,ES_AUTOHSCROLL | ES_NUMBER
-    LTEXT           "Max CPU",IDC_STATIC,13,178,39,8
+    LTEXT           "CPU 上限",IDC_STATIC,13,178,39,8
     LTEXT           "需要提升权限：服务或以管理员身份运行",IDC_STATICELEVATED,185,154,166,19
     CONTROL         "自动",IDC_AUTOCAPT1,"Button",BS_AUTORADIOBUTTON,97,116,31,10
     CONTROL         "Pixel",IDC_AUTOCAPT2,"Button",BS_AUTORADIOBUTTON,161,116,31,10
     CONTROL         "Blit",IDC_AUTOCAPT3,"Button",BS_AUTORADIOBUTTON,225,116,25,10
     LTEXT           "传统捕获",IDC_STATIC,13,116,54,8
     CONTROL         "",IDC_SLIDERFPS,"msctls_trackbar32",TBS_AUTOTICKS | TBS_TOP | WS_TABSTOP,71,130,133,12
-    LTEXT           "Max FPS",IDC_STATICFPS5,13,133,54,8
+    LTEXT           "帧率上限",IDC_STATICFPS5,13,133,54,8
     LTEXT           "60",IDC_STATICFPS,214,134,19,8
     GROUPBOX        "屏幕捕获",IDC_STATIC,7,7,344,195
 END
@@ -919,12 +850,12 @@ BEGIN
     LTEXT           "默认查询操作",IDC_STATIC,13,88,64,8
     CONTROL         "拒绝",IDC_DREFUSE,"Button",BS_AUTORADIOBUTTON | WS_GROUP,87,87,39,10
     CONTROL         "接受",IDC_DACCEPT,"Button",BS_AUTORADIOBUTTON,140,87,39,10
-    CONTROL         "Refuse (allow locked)",IDC_DRefuseOnly,"Button",BS_AUTORADIOBUTTON,193,87,88,10
+    CONTROL         "拒绝（锁屏时允许）",IDC_DRefuseOnly,"Button",BS_AUTORADIOBUTTON,193,87,88,10
     EDITTEXT        IDC_QUERYDISABLETIME,12,61,19,12,ES_AUTOHSCROLL
     LTEXT           "显示消息前的延迟时间（秒）",IDC_STATIC,36,63,158,8
     EDITTEXT        IDC_EDITQUERYTEXT,12,30,206,12,ES_AUTOHSCROLL
     LTEXT           "自定义弹出消息",IDC_STATIC,225,32,99,8
-    CONTROL         "Show messagebox when no user is logged or screen is locked",IDC_QNOLOGON,
+    CONTROL         "无人登录或锁屏时显示提示",IDC_QNOLOGON,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,13,76,206,10
     GROUPBOX        "规则",IDC_STATIC,7,7,344,195,WS_GROUP
     CONTROL         "",IDC_IP_ACCESS_CONTROL_LIST,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_ALIGNLEFT | WS_BORDER | WS_GROUP | WS_TABSTOP,12,119,244,61
@@ -933,12 +864,12 @@ BEGIN
     PUSHBUTTON      "删除",IDC_REMOVE_BUTTON,274,145,57,10
     PUSHBUTTON      "上移",IDC_MOVE_UP_BUTTON,274,158,57,10
     PUSHBUTTON      "下移",IDC_MOVE_DOWN_BUTTON,274,171,57,10
-    LTEXT           "Check the rules above:",IDC_STATIC,16,187,54,8
+    LTEXT           "检查以上规则：",IDC_STATIC,16,187,54,8
     EDITTEXT        IDC_IP_FOR_CHECK_EDIT,72,186,44,12,ES_AUTOHSCROLL | WS_GROUP
-    LTEXT           "[check result]",IDC_IP_CHECK_RESULT_LABEL,177,188,104,8
+    LTEXT           "[检查结果]",IDC_IP_CHECK_RESULT_LABEL,177,188,104,8
     PUSHBUTTON      "检查",IDC_CHECKIP,125,186,44,12
-    LTEXT           "Popup a timed messagebox to allow the user to allow/reject an incoming connect",IDC_STATIC,24,19,359,11
-    LTEXT           "Allow locked: no messagebox when screen is locked",IDC_STATIC,87,99,354,12
+    LTEXT           "限时提示本机用户接受或拒绝传入连接",IDC_STATIC,24,19,359,11
+    LTEXT           "锁屏时允许连接，且跳过提示",IDC_STATIC,87,99,354,12
 END
 
 IDD_FORM_Notifications DIALOGEX 0, 0, 361, 211
@@ -975,7 +906,7 @@ END
 
 IDD_ADMINPASSWORD DIALOGEX 0, 0, 256, 52
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Server - 输入管理员密码"
+CAPTION "UltraVNC-LAN Server - 输入管理员密码"
 FONT 11, "Microsoft Sans Serif", 400, 0, 0x0
 BEGIN
     EDITTEXT        IDC_ADMINPASSWORD,71,7,178,14,ES_PASSWORD | ES_AUTOHSCROLL
@@ -986,7 +917,7 @@ END
 
 IDD_CHANGE_PASSWORD DIALOGEX 0, 0, 182, 105
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "UltraVNC Server - 更改密码"
+CAPTION "UltraVNC-LAN Server - 更改密码"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     DEFPUSHBUTTON   "保存",IDOK,68,84,50,14
@@ -1015,7 +946,7 @@ BEGIN
                     "Button",BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP,13,77,227,10
     LTEXT           "默认屏幕缩放",IDC_STATIC,14,116,100,8
     EDITTEXT        IDC_SCALE,118,114,12,12,ES_AUTOHSCROLL
-    CONTROL         "RDPmode",IDC_RDPMODE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,13,53,227,10
+    CONTROL         "RDP 模式",IDC_RDPMODE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,13,53,227,10
     CONTROL         "防止屏幕保护程序",IDC_NOSCREENSAVER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,13,89,227,10
     LTEXT           "默认屏幕",IDC_STATIC,14,129,47,8
     CONTROL         "主屏",IDC_PRIM,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,74,128,48,10

@@ -56,7 +56,6 @@ const int MAX_CLIENTS = 128;
 
 // The vncServer class itself
 
-class CloudThread;
 
 class vncServer
 {
@@ -83,7 +82,6 @@ public:
 	virtual BOOL Authenticated(vncClientId client);
 	virtual void KillClient(vncClientId client);
 	virtual void KillClient(LPSTR szClientName); // sf@2002
-	virtual void TextChatClient(LPSTR szClientName); // sf@2002
 	bool IsUltraVNCViewer();
 	bool AreThereMultipleViewers();
 	bool singleExtendRequested();
@@ -158,6 +156,8 @@ public:
 	// adzm - 2010-07 - Extended clipboard
 	//virtual void UpdateClipText(const char* text);
 	virtual void UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient = NULL);
+	void ObserveFileClipboard();
+	bool ManagedClipboard();
 	virtual void UpdatePalette(bool lock);
 	virtual void UpdateLocalFormat(bool lock);
 
@@ -355,7 +355,6 @@ protected:
 	bool KillAuthClientsBuzy;	
 	BOOL sethook;
 	BOOL m_pendingDSMPlugin;
-	CloudThread* cloudThread;
 	
 };
 

@@ -69,11 +69,9 @@ char sz_ID_RICHED32_DLL_LD [64]; //  "Rich Edit Dll Loading";
 char sz_ID_SERV_SUCCESS_INST[200];
 char sz_ID_SERV_SUCCESS_REG[200];
 char sz_ID_SERV_SUCCESS_UNREG[64]; //    "The UltraVNC Server service has been unregistered";
-char sz_ID_ULTRAVNC_TEXTCHAT[128]; // "The selected client is not an UltraVNC Viewer!\n" "It presumably does not support Text Chat\n";
 char sz_ID_ULTRAVNC_WARNING [64]; //     "UltraVNC Warning";
 char sz_ID_NO_PLUGIN_DETECT [64]; // "No Plugin detected..."
 
-char sz_ID_CHAT_WITH_S_ULTRAVNC [64]; //   "UltraVNC Server - Chat with <%s>"
 char sz_ID_CURRENT_USER_PROP [64]; //   "UltraVNC Server: Current User Properties"
 char sz_ID_DEFAULT_SYST_PROP [64]; //  "UltraVNC Server: Default Local System Properties"
 char sz_ID_AUTOREJECT_U [64] ; //  "AutoReject:%u"
@@ -177,10 +175,8 @@ int Load_Localization(HINSTANCE hInstance)
    LoadString(hInstance, ID_SERV_SUCCESS_INST, sz_ID_SERV_SUCCESS_INST, 200 -1);
    LoadString(hInstance, ID_SERV_SUCCESS_REG, sz_ID_SERV_SUCCESS_REG, 200 -1);
    LoadString(hInstance, ID_SERV_SUCCESS_UNREG, sz_ID_SERV_SUCCESS_UNREG, 64 -1); 
-   LoadString(hInstance, ID_ULTRAVNC_TEXTCHAT, sz_ID_ULTRAVNC_TEXTCHAT, 128 -1); 
    LoadString(hInstance, ID_ULTRAVNC_WARNING, sz_ID_ULTRAVNC_WARNING , 64 -1); 
    LoadString(hInstance, ID_NO_PLUGIN_DETECT, sz_ID_NO_PLUGIN_DETECT , 64 -1); 
-   LoadString(hInstance, ID_CHAT_WITH_S_ULTRAVNC, sz_ID_CHAT_WITH_S_ULTRAVNC, 64 -1);
    LoadString(hInstance, ID_CURRENT_USER_PROP, sz_ID_CURRENT_USER_PROP, 64 -1); 
    LoadString(hInstance, ID_DEFAULT_SYST_PROP, sz_ID_DEFAULT_SYST_PROP, 64 -1); 
    LoadString(hInstance, ID_AUTOREJECT_U, sz_ID_AUTOREJECT_U, 64 -1);
@@ -286,12 +282,10 @@ extern char sz_ID_RICHED32_DLL_LD [64]; //  "Rich Edit Dll Loading";
 extern char sz_ID_SERV_SUCCESS_INST[200];
 extern char sz_ID_SERV_SUCCESS_REG[200];
 extern char sz_ID_SERV_SUCCESS_UNREG[64]; //    "The UltraVNC Server service has been unregistered";
-extern char sz_ID_ULTRAVNC_TEXTCHAT[128]; // "The selected client is not an UltraVNC Viewer!\n" "It presumably does not support Text Chat\n";
 extern char sz_ID_ULTRAVNC_WARNING [64]; //     "UltraVNC Warning";
 
 extern char sz_ID_NO_PLUGIN_DETECT [64]; // "No Plugin detected..."
 
-extern char sz_ID_CHAT_WITH_S_ULTRAVNC [64]; //   "UltraVNC Server - Chat with <%s>"
 extern char sz_ID_CURRENT_USER_PROP [64]; //   "UltraVNC Server: Current User Properties"
 extern char sz_ID_DEFAULT_SYST_PROP [64]; //  "UltraVNC Server: Default Local System Properties"
 extern char sz_ID_AUTOREJECT_U [64] ; //  "AutoReject:%u"

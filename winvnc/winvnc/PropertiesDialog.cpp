@@ -17,11 +17,15 @@
 #include "vncOSVersion.h"
 #include "Localization.h"
 #include "common/win32_helpers.h"
+#include "common/LanguageResources.h"
 #include "RulesListView.h"
 #include <commctrl.h>
 #include "vncconndialog.h"
 #include "credentials.h"
 #include <shlwapi.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "shlwapi.lib")
+#endif
 #include "DlgChangePassword.h"
 #include "vncmenu.h"
 
@@ -121,92 +125,82 @@ bool PropertiesDialog::InitDialog(HWND hwnd)
 	
 
 	hTabControl = GetDlgItem(hwnd, IDC_PROPERTIESTAB);
-	TCITEM item;
-	item.mask = TCIF_TEXT;
-	item.pszText = "Security";
-	TabCtrl_InsertItem(hTabControl, 0, &item);
-	item.pszText = "Connection";
-	TabCtrl_InsertItem(hTabControl, 1, &item);
-	item.pszText = "Input/FT";
-	TabCtrl_InsertItem(hTabControl, 2, &item);
-	item.pszText = "Misc";
-	TabCtrl_InsertItem(hTabControl, 3, &item);
-	item.pszText = "Notifications";
-	TabCtrl_InsertItem(hTabControl, 4, &item);
-	item.pszText = "Network";
-	TabCtrl_InsertItem(hTabControl, 5, &item);
-	item.pszText = "Rules";
-	TabCtrl_InsertItem(hTabControl, 6, &item);
-	item.pszText = "Capture";
-	TabCtrl_InsertItem(hTabControl, 7, &item);	
-	item.pszText = "Log";
-	TabCtrl_InsertItem(hTabControl, 8, &item);
+	auto insertTab = [this](int index, UINT id) {
+		wchar_t title[64] = {};
+		if (!LoadStringW(hInstResDLL, id, title, _countof(title)))
+			LoadStringW(GetModuleHandleW(nullptr), id, title, _countof(title));
+		TCITEMW item = {};
+		item.mask = TCIF_TEXT;
+		item.pszText = title;
+		SendMessageW(hTabControl, TCM_INSERTITEMW, index, reinterpret_cast<LPARAM>(&item));
+	};
+	const UINT tabNames[] = {
+		IDS_SETTINGS_TAB_SECURITY, IDS_SETTINGS_TAB_CONNECTION, IDS_SETTINGS_TAB_INPUT,
+		IDS_SETTINGS_TAB_MISC, IDS_SETTINGS_TAB_NOTIFICATIONS, IDS_SETTINGS_TAB_NETWORK,
+		IDS_SETTINGS_TAB_RULES, IDS_SETTINGS_TAB_CAPTURE, IDS_SETTINGS_TAB_LOG
+	};
+	for (int i = 0; i < _countof(tabNames); ++i)
+		insertTab(i, tabNames[i]);
 
-
-	if (showAdminPanel)
-	{
+	if (showAdminPanel) {
 		vnclog.Print(LL_INTWARN, VNCLOG("showAdminPanel\n"));
-		item.pszText = "Administration";
-		TabCtrl_InsertItem(hTabControl, 9, &item);
+		insertTab(9, IDS_SETTINGS_TAB_ADMINISTRATION);
 	}
-	else if (standalone) 
-	{
-		item.pszText = "Service";
-		TabCtrl_InsertItem(hTabControl, 9, &item);
-	}
+	else if (standalone)
+		insertTab(9, IDS_SETTINGS_TAB_SERVICE);
 
-	hTabAuthentication = CreateDialogParam(hInstResDLL,
-		MAKEINTRESOURCE(IDD_FORM_AUTHENTICATION),
+	hTabAuthentication = CreateDialogParamW(hInstResDLL,
+		MAKEINTRESOURCEW(IDD_FORM_AUTHENTICATION),
 		hwnd,
 		(DLGPROC)DlgProc,
 		(LONG_PTR)this);
-	hTabIncoming = CreateDialogParam(hInstResDLL,
-		MAKEINTRESOURCE(IDD_FORM_Incoming),
+	hTabIncoming = CreateDialogParamW(hInstResDLL,
+		MAKEINTRESOURCEW(IDD_FORM_Incoming),
 		hwnd,
 		(DLGPROC)DlgProc,
 		(LONG_PTR)this);
-	hTabInput = CreateDialogParam(hInstResDLL,
-		MAKEINTRESOURCE(IDD_FORM_input_FT),
+	hTabInput = CreateDialogParamW(hInstResDLL,
+		MAKEINTRESOURCEW(IDD_FORM_input_FT),
 		hwnd,
 		(DLGPROC)DlgProc,
 		(LONG_PTR)this);
-	hTabMisc = CreateDialogParam(hInstResDLL,
-		MAKEINTRESOURCE(IDD_FORM_Misc),
+	hTabMisc = CreateDialogParamW(hInstResDLL,
+		MAKEINTRESOURCEW(IDD_FORM_Misc),
 		hwnd,
 		(DLGPROC)DlgProc,
 		(LONG_PTR)this);
-	hTabNotifications = CreateDialogParam(hInstResDLL,
-		MAKEINTRESOURCE(IDD_FORM_Notifications),
+	hTabNotifications = CreateDialogParamW(hInstResDLL,
+		MAKEINTRESOURCEW(IDD_FORM_Notifications),
 		hwnd,
 		(DLGPROC)DlgProc,
 		(LONG_PTR)this);
-	hTabNetwork = CreateDialogParam(hInstResDLL,
-		MAKEINTRESOURCE(IDD_FORM_Network),
+	hTabNetwork = CreateDialogParamW(hInstResDLL,
+		MAKEINTRESOURCEW(IDD_FORM_Network),
 		hwnd,
 		(DLGPROC)DlgProc,
 		(LONG_PTR)this);
-	hTabRules = CreateDialogParam(hInstResDLL,
-		MAKEINTRESOURCE(IDD_FORM_Rules),
+	hTabRules = CreateDialogParamW(hInstResDLL,
+		MAKEINTRESOURCEW(IDD_FORM_Rules),
 		hwnd,
 		(DLGPROC)DlgProc,
 		(LONG_PTR)this);
-	hTabCapture = CreateDialogParam(hInstResDLL,
-		MAKEINTRESOURCE(IDD_FORM_capture),
+	hTabCapture = CreateDialogParamW(hInstResDLL,
+		MAKEINTRESOURCEW(IDD_FORM_capture),
 		hwnd,
 		(DLGPROC)DlgProc,
 		(LONG_PTR)this);
-	hTabLog = CreateDialogParam(hInstResDLL,
-		MAKEINTRESOURCE(IDD_FORM_Log),
+	hTabLog = CreateDialogParamW(hInstResDLL,
+		MAKEINTRESOURCEW(IDD_FORM_Log),
 		hwnd,
 		(DLGPROC)DlgProc,
 		(LONG_PTR)this);
-	hTabAdministration = CreateDialogParam(hInstResDLL,
-		MAKEINTRESOURCE(IDD_FORM_administration),
+	hTabAdministration = CreateDialogParamW(hInstResDLL,
+		MAKEINTRESOURCEW(IDD_FORM_administration),
 		hwnd,
 		(DLGPROC)DlgProc,
 		(LONG_PTR)this);
-	hTabService = CreateDialogParam(hInstResDLL,
-		MAKEINTRESOURCE(IDD_FORM_Service),
+	hTabService = CreateDialogParamW(hInstResDLL,
+		MAKEINTRESOURCEW(IDD_FORM_Service),
 		hwnd,
 		(DLGPROC)DlgProc,
 		(LONG_PTR)this);
@@ -409,17 +403,6 @@ BOOL CALLBACK DlgProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	case WM_COMMAND:
 		_this->onCommand(LOWORD(wParam), hwnd, HIWORD(wParam));
 		break;
-	case WM_DESTROY:
-		// Free language combobox item data (combo lives in the Misc tab)
-		if (GetDlgItem(hwnd, IDC_LANGUAGE_COMBO)) {
-			HWND hCombo = GetDlgItem(hwnd, IDC_LANGUAGE_COMBO);
-			int count = (int)SendMessage(hCombo, CB_GETCOUNT, 0, 0);
-			for (int i = 0; i < count; i++) {
-				wchar_t* langCode = (wchar_t*)SendMessage(hCombo, CB_GETITEMDATA, i, 0);
-				if (langCode) free(langCode);
-			}
-		}
-		break;
 	}
 	return (INT_PTR)FALSE;
 }
@@ -427,7 +410,6 @@ bool PropertiesDialog::DlgInitDialog(HWND hwnd)
 {
 	vnclog.SetPath(settings->getDebugPath());
 	vnclog.SetLevel(settings->getDebugLevel());
-	vnclog.SetVideo(settings->getAvilog());
 	vnclog.SetMode(settings->getDebugMode());
 	vnclog.SetFile();
 	if (GetDlgItem(hwnd, IDC_CHANGEPASSWORD)) {
@@ -551,21 +533,8 @@ bool PropertiesDialog::DlgInitDialog(HWND hwnd)
 	else
 		CheckDlgButton(hwnd, IDC_LOG, BST_UNCHECKED);
 
-	if (GetDlgItem(hwnd, IDC_VIDEO)) {
-#ifndef AVILOG
-		ShowWindow(GetDlgItem(hwnd, IDC_CLEAR), SW_HIDE);
-		ShowWindow(GetDlgItem(hwnd, IDC_VIDEO), SW_HIDE);
-#endif
-
-		if (vnclog.GetVideo()) {
-			SetDlgItemText(hwnd, IDC_EDIT_PATH, vnclog.GetPath());
-			CheckDlgButton(hwnd, IDC_VIDEO, BST_CHECKED);
-		}
-		else {
-			SetDlgItemText(hwnd, IDC_EDIT_PATH, vnclog.GetPath());
-			CheckDlgButton(hwnd, IDC_VIDEO, BST_UNCHECKED);
-		}
-	}
+	if (GetDlgItem(hwnd, IDC_EDIT_PATH))
+		SetDlgItemText(hwnd, IDC_EDIT_PATH, vnclog.GetPath());
 
 	if (GetDlgItem(hwnd, IDC_SAVEPASSWORDSECURE))
 		SendMessage(GetDlgItem(hwnd, IDC_SAVEPASSWORDSECURE), BM_SETCHECK, settings->getSecure(), 0);
@@ -901,92 +870,9 @@ bool PropertiesDialog::DlgInitDialog(HWND hwnd)
 	if (GetDlgItem(hwnd, IDC_SEC))
 		SendMessage(GetDlgItem(hwnd, IDC_SEC), BM_SETCHECK, settings->getSecondary(), 0);
 
-	// Initialize language combobox by scanning languages folder for DLLs
-	if (GetDlgItem(hwnd, IDC_LANGUAGE_COMBO)) {
-		HWND hCombo = GetDlgItem(hwnd, IDC_LANGUAGE_COMBO);
-		SendMessage(hCombo, CB_RESETCONTENT, 0, 0);
-		
-		// Add English as default (always available, no DLL needed)
-		int idx = (int)SendMessageW(hCombo, CB_ADDSTRING, 0, (LPARAM)L"English");
-		SendMessage(hCombo, CB_SETITEMDATA, idx, (LPARAM)_wcsdup(L"en"));
-		
-		// Get exe path to find languages folder (use Unicode for proper international support)
-		wchar_t exePathW[MAX_PATH];
-		wchar_t languagesPathW[MAX_PATH];
-		wchar_t dllPathW[MAX_PATH];
-		GetModuleFileNameW(NULL, exePathW, MAX_PATH);
-		wchar_t* lastSlashW = wcsrchr(exePathW, L'\\');
-		if (lastSlashW) *lastSlashW = L'\0';
-		
-		// Search for winvnclang_*.dll in languages subfolder
-		swprintf_s(languagesPathW, L"%s\\languages\\winvnclang_*.dll", exePathW);
-		
-		WIN32_FIND_DATAW findDataW;
-		HANDLE hFind = FindFirstFileW(languagesPathW, &findDataW);
-		
-		if (hFind != INVALID_HANDLE_VALUE) {
-			do {
-				// Extract language code from filename (winvnclang_XX.dll)
-				wchar_t* underscoreW = wcsstr(findDataW.cFileName, L"_");
-				wchar_t* dotW = wcsstr(findDataW.cFileName, L".");
-				
-				if (underscoreW && dotW && dotW > underscoreW) {
-					wchar_t langCodeW[32] = {0};
-					size_t len = (size_t)(dotW - underscoreW - 1);
-					if (len > 31) len = 31;
-					wcsncpy_s(langCodeW, underscoreW + 1, len);
-					
-					// Build full path to DLL
-					swprintf_s(dllPathW, L"%s\\languages\\%s", exePathW, findDataW.cFileName);
-					
-					// Load DLL temporarily to read language name
-					HMODULE hLangDll = LoadLibraryExW(dllPathW, NULL, LOAD_LIBRARY_AS_DATAFILE);
-					wchar_t displayNameW[64] = {0};
-					
-					if (hLangDll) {
-						// Try to load IDS_LANGUAGE_NAME string resource from DLL using Unicode
-						if (LoadStringW(hLangDll, IDS_LANGUAGE_NAME, displayNameW, _countof(displayNameW)) > 0) {
-							// Successfully loaded language name from DLL
-							idx = (int)SendMessageW(hCombo, CB_ADDSTRING, 0, (LPARAM)displayNameW);
-							SendMessage(hCombo, CB_SETITEMDATA, idx, (LPARAM)_wcsdup(langCodeW));
-						}
-						else {
-							// Fallback: use language code if string not found
-							swprintf_s(displayNameW, _countof(displayNameW), L"Language (%s)", langCodeW);
-							idx = (int)SendMessageW(hCombo, CB_ADDSTRING, 0, (LPARAM)displayNameW);
-							SendMessage(hCombo, CB_SETITEMDATA, idx, (LPARAM)_wcsdup(langCodeW));
-						}
-						FreeLibrary(hLangDll);
-					}
-					else {
-						// DLL couldn't be loaded, use code as fallback
-						swprintf_s(displayNameW, _countof(displayNameW), L"Language (%s)", langCodeW);
-						idx = (int)SendMessageW(hCombo, CB_ADDSTRING, 0, (LPARAM)displayNameW);
-						SendMessage(hCombo, CB_SETITEMDATA, idx, (LPARAM)_wcsdup(langCodeW));
-					}
-				}
-			} while (FindNextFileW(hFind, &findDataW));
-			FindClose(hFind);
-		}
-		
-		// Select current language
-		const char* currentLang = settings->getLanguage();
-		wchar_t currentLangW[32] = {0};
-		MultiByteToWideChar(CP_UTF8, 0, currentLang, -1, currentLangW, 32);
-		
-		int count = (int)SendMessage(hCombo, CB_GETCOUNT, 0, 0);
-		for (int i = 0; i < count; i++) {
-			wchar_t* langCodeW = (wchar_t*)SendMessage(hCombo, CB_GETITEMDATA, i, 0);
-			if (langCodeW && _wcsicmp(langCodeW, currentLangW) == 0) {
-				SendMessage(hCombo, CB_SETCURSEL, i, 0);
-				break;
-			}
-		}
-		// If no match found, select English (index 0)
-		if (SendMessage(hCombo, CB_GETCURSEL, 0, 0) == CB_ERR) {
-			SendMessage(hCombo, CB_SETCURSEL, 0, 0);
-		}
-	}
+	HWND languageCombo = GetDlgItem(hwnd, IDC_LANGUAGE_COMBO);
+	if (languageCombo)
+		InitializeLanguageCombo(languageCombo, L"winvnclang_zh.dll", _stricmp(settings->getLanguage(), "zh") == 0);
 
 	SetForegroundWindow(hwnd);
 	EnableWindow(GetDlgItem(PropertiesDialogHwnd, IDC_APPLY), false);
@@ -1073,7 +959,7 @@ void PropertiesDialog::ShowImpersonateDialog()
 
 	if (!m_dlgvisible) {
 
-		int result = (int)DialogBoxParam(hInstResDLL, MAKEINTRESOURCE(IDD_PROPERTIESDIALOG), NULL, (DLGPROC)PropertiesDlgProc, (LONG_PTR)this);
+		int result = (int)DialogBoxParamW(hInstResDLL, MAKEINTRESOURCEW(IDD_PROPERTIESDIALOG), NULL, (DLGPROC)PropertiesDlgProc, (LONG_PTR)this);
 		vnclog.Print(LL_INTINFO, VNCLOG("dialog result = %d\n"), result);
 		if (result == -1) {
 			// Dialog box failed, so quit
@@ -1119,7 +1005,7 @@ void PropertiesDialog::ShowImpersonateDialog()
 int PropertiesDialog::ShowDialog(bool standalone)
 {
 	this->standalone = standalone;
-	int result = DialogBoxParam(hInstResDLL, DIALOG_MAKEINTRESOURCE(IDD_PROPERTIESDIALOG),
+	int result = DialogBoxParamW(hInstResDLL, MAKEINTRESOURCEW(IDD_PROPERTIESDIALOG),
 		NULL, (DLGPROC)PropertiesDlgProc, (LONG_PTR)this);
 	// Apply settings to the running server so DSM plugin changes take effect
 	// immediately without requiring a restart.
@@ -1371,21 +1257,6 @@ bool PropertiesDialog::onCommand( int command, HWND hwnd, int subcommand)
 					?"HIDE ALL LOGS"
 					:"SHOW ALL LOGS");
 	break;
-
-	case IDC_VIDEO:
-	{
-		if (IsDlgButtonChecked(hwnd, IDC_VIDEO))
-			EnableWindow(GetDlgItem(hwnd, IDC_EDIT_PATH), true);
-		else
-			EnableWindow(GetDlgItem(hwnd, IDC_EDIT_PATH), false);
-		break;
-	}
-
-	case IDC_CLEAR:
-	{
-		vnclog.ClearAviConfig();
-		break;
-	}
 
 	case IDC_CONNECT_HTTP:
 		EnableWindow(GetDlgItem(hwnd, IDC_PORTHTTP),
@@ -1791,17 +1662,13 @@ void PropertiesDialog::onTabsAPPLY(HWND hwnd)
 	if (GetDlgItem(hwnd, IDC_SEC))
 		settings->setSecondary(SendMessage(GetDlgItem(hwnd, IDC_SEC), BM_GETCHECK, 0, 0) == BST_CHECKED);
 
-	// Save language setting (restart required for changes to take effect)
-	if (GetDlgItem(hwnd, IDC_LANGUAGE_COMBO)) {
-		HWND hCombo = GetDlgItem(hwnd, IDC_LANGUAGE_COMBO);
-		int sel = (int)SendMessage(hCombo, CB_GETCURSEL, 0, 0);
-		if (sel >= 0) {
-			wchar_t* langCodeW = (wchar_t*)SendMessage(hCombo, CB_GETITEMDATA, sel, 0);
-			if (langCodeW) {
-				char langCodeA[32] = {0};
-				WideCharToMultiByte(CP_UTF8, 0, langCodeW, -1, langCodeA, sizeof(langCodeA), NULL, NULL);
-				settings->setLanguage(langCodeA);
-			}
+	// Server language changes take effect on restart.
+	HWND languageCombo = GetDlgItem(hwnd, IDC_LANGUAGE_COMBO);
+	if (languageCombo) {
+		const LRESULT selection = SendMessageW(languageCombo, CB_GETCURSEL, 0, 0);
+		if (selection != CB_ERR) {
+			const bool chinese = SendMessageW(languageCombo, CB_GETITEMDATA, selection, 0) == TRUE;
+			settings->setLanguage(chinese ? "zh" : "en");
 		}
 	}
 
@@ -2212,13 +2079,6 @@ void PropertiesDialog::onTabsAPPLY(HWND hwnd)
 		}
 		else
 			vnclog.SetMode(0);
-	}
-
-	if (GetDlgItem(hwnd, IDC_VIDEO)) {
-		if (IsDlgButtonChecked(hwnd, IDC_VIDEO))
-			vnclog.SetVideo(true);
-		else
-			vnclog.SetVideo(false);
 	}
 
 	if (GetDlgItem(hwnd, IDC_MSLOGON_CHECKD)) {

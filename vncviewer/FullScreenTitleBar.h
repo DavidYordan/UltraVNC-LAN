@@ -109,9 +109,7 @@ private:
 	HBITMAP hPinDown;
 	HBITMAP hFitScreen;
 	HBITMAP hNoScaleScreen;
-	HBITMAP hPhoto;
 	HBITMAP hSwitchMonitor;
-	HBITMAP hChat;
 	HBITMAP hFT;
 
 	HWND Pin;
@@ -120,15 +118,11 @@ private:
 	HWND Minimize;
 
 	HWND Screen;
-	HWND Photo;
 	HWND SwitchMonitor;
-	HWND Chat;
 	HWND FT;
 
 	HWND ScreenTip;
-	HWND PhotoTip;
 	HWND SwitchMonitorTip;
-	HWND ChatTip;
 	HWND FTTip;
 
 

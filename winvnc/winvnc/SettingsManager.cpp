@@ -235,7 +235,6 @@ void SettingsManager::setDefaults()
 	m_pref_DebugMode = 0;
 	memset(reinterpret_cast<void*>(m_pref_DebugPath), 0, sizeof(m_pref_DebugPath));
 	m_pref_DebugLevel = 0;
-	m_pref_Avilog = 0;
 	m_pref_UseIpv6 = 0;
 	// ethernet packet 1500 - 40 tcp/ip header - 8 PPPoE info
 	// Increased from 1452 to 8192 for better file transfer throughput on fast networks
@@ -279,9 +278,7 @@ void SettingsManager::setDefaults()
 	m_pref_locdom2 = false;
 	m_pref_locdom3 = false;
 
-	memset(m_pref_cloudServer, 0, MAX_HOST_NAME_LEN);
 	memset(m_pref_alternateShell, 0, 129);
-	m_pref_cloudEnabled = false;
 	m_pref_AllowUserSettingsWithPassword = false;
 	strcpy_s(m_pref_language, "en");  // Default to English
 
@@ -332,7 +329,6 @@ void SettingsManager::load()
 	m_pref_DebugMode = iniFile.ReadInt("admin", "DebugMode", m_pref_DebugMode);
 	iniFile.ReadString("admin", "path", m_pref_DebugPath, 512);
 	m_pref_DebugLevel = iniFile.ReadInt("admin", "DebugLevel", m_pref_DebugLevel);
-	m_pref_Avilog = iniFile.ReadInt("admin", "Avilog", m_pref_Avilog);
 	m_pref_UseIpv6 = iniFile.ReadInt("admin", "UseIpv6", m_pref_UseIpv6);
 	m_pref_EnableFileTransfer = iniFile.ReadInt("admin", "FileTransferEnabled", m_pref_EnableFileTransfer);
 	m_pref_FTUserImpersonation = iniFile.ReadInt("admin", "FTUserImpersonation", m_pref_FTUserImpersonation); // sf@2005
@@ -391,8 +387,6 @@ void SettingsManager::load()
 	_tcscpy_s(m_pref_group3, "VNCVIEWONLY");
 	iniFile.ReadString("admin_auth", "group3", m_pref_group3, 150);
 
-	iniFile.ReadString("admin", "cloudServer", m_pref_cloudServer, MAX_HOST_NAME_LEN);
-	m_pref_cloudEnabled = iniFile.ReadInt("admin", "cloudEnabled", m_pref_cloudEnabled);
 
 	iniFile.ReadString("admin", "alternate_shell", m_pref_alternateShell, 1024);
 
@@ -492,7 +486,6 @@ void SettingsManager::save()
 	iniFile.WriteInt("admin", "RemoveEffects", m_pref_RemoveEffects);
 	iniFile.WriteInt("admin", "RemoveFontSmoothing", m_pref_RemoveFontSmoothing);
 	iniFile.WriteInt("admin", "DebugMode", vnclog.GetMode());
-	iniFile.WriteInt("admin", "Avilog", vnclog.GetVideo());
 	iniFile.WriteString("admin", "path", m_pref_DebugPath);
 	iniFile.WriteInt("admin", "DebugLevel", vnclog.GetLevel());
 	iniFile.WriteInt("admin", "AllowLoopback", m_pref_AllowLoopback);
@@ -531,8 +524,6 @@ void SettingsManager::save()
 	iniFile.WriteInt("poll", "EnableVirtual", m_pref_Virtual);
 	iniFile.WriteInt("poll", "autocapt", m_pref_autocapt);
 
-	iniFile.WriteString("admin", "cloudServer", m_pref_cloudServer);
-	iniFile.WriteInt("admin", "cloudEnabled", m_pref_cloudEnabled);
 
 	iniFile.WriteString("admin_auth", "group1", m_pref_group1);
 	iniFile.WriteString("admin_auth", "group2", m_pref_group2);

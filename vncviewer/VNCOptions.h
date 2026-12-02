@@ -66,7 +66,7 @@ public:
 	bool	m_NoStatus;
 	bool	m_NoHotKeys;
 	bool	m_FullScreen;
-	TCHAR	m_language[32];  // Language preference (en, fr, de, es)
+	TCHAR	m_language[32];  // Language preference (en or zh)
 	bool	m_SavePos;
 	bool	m_SaveSize;
 	bool	m_Directx;
@@ -159,13 +159,9 @@ public:
 	wchar_t szCmdLine[8191]{};
 
 	void CancelDialog();
-	void setDefaultDocumentPath();
 	static BOOL CALLBACK OptDlgProc(HWND hwndDlg, UINT uMsg,
 		WPARAM wParam, LPARAM lParam);
 
-	wchar_t m_document_folder[MAX_PATH];
-	wchar_t m_prefix[56];
-	wchar_t m_imageFormat[56];
 	bool m_running;
 
 	wchar_t m_optionfile[MAX_PATH];

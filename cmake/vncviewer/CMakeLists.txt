@@ -21,6 +21,9 @@ set(${PROJECT_NAME}_SOURCES
     ../DSMPlugin/DSMPlugin.cpp
     ../common/ZipUnzip/MiniZipNG.cpp
     ../common/Clipboard.cpp
+    ../common/ClipboardFiles.cpp
+    ../common/ClipboardFileProtocol.cpp
+    ../common/ClipboardFileRemote.cpp
     ../common/Hyperlinks.cpp
     ../common/UltraVncZ.cpp
     ../common/mnemonic.c
@@ -62,8 +65,6 @@ set(${PROJECT_NAME}_SOURCES
     InfoBox.cpp
     SessionDialog.cpp
     SessionDialogTabs.cpp
-    Snapshot.cpp
-    TextChat.cpp
     UltraVNCHerperFunctions.cpp
     VNCOptions.cpp
     VNCviewerApp.cpp
@@ -96,7 +97,6 @@ target_link_libraries(${PROJECT_NAME}
     PRIVATE LibLZMA::LibLZMA
     libomnithread
     librdr
-    #libudtcloud
     libzip32
     libzipunzip
     comctl32
@@ -104,7 +104,6 @@ target_link_libraries(${PROJECT_NAME}
     crypt32
     cryptui
     gdi32
-    gdiplus
     imm32
     secur32
     shlwapi

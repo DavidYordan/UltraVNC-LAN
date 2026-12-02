@@ -5,6 +5,11 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\..\common\Clipboard.cpp" />
+    <ClCompile Include="..\..\common\ClipboardFiles.cpp" />
+    <ClCompile Include="..\..\common\ClipboardFileProtocol.cpp" />
+    <ClCompile Include="..\..\common\ClipboardFileSession.cpp" />
+    <ClCompile Include="..\..\common\ClipboardFilePaste.cpp" />
+    <ClCompile Include="..\..\common\ClipboardFileRemote.cpp" />
     <ClCompile Include="..\..\common\d3des.c" />
     <ClCompile Include="..\..\common\Hyperlinks.cpp" />
     <ClCompile Include="..\..\common\inifile.cpp" />
@@ -42,7 +47,6 @@
     <ClCompile Include="tableinitcmtemplate.cpp" />
     <ClCompile Include="tableinittctemplate.cpp" />
     <ClCompile Include="tabletranstemplate.cpp" />
-    <ClCompile Include="TextChat.cpp" />
     <ClCompile Include="translate.cpp" />
     <ClCompile Include="uvncUiAccess.cpp" />
     <ClCompile Include="videodriver.cpp" />
@@ -92,6 +96,11 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\common\d3des.h" />
+    <ClInclude Include="..\..\common\ClipboardFiles.h" />
+    <ClInclude Include="..\..\common\ClipboardFileProtocol.h" />
+    <ClInclude Include="..\..\common\ClipboardFileSession.h" />
+    <ClInclude Include="..\..\common\ClipboardFilePaste.h" />
+    <ClInclude Include="..\..\common\ClipboardFileRemote.h" />
     <ClInclude Include="..\..\common\Hyperlinks.h" />
     <ClInclude Include="..\..\common\inifile.h" />
     <ClInclude Include="..\..\common\UltraVncZ.h" />
@@ -129,7 +138,6 @@
     <ClInclude Include="credentials.h" />
     <ClInclude Include="SettingsManager.h" />
     <ClInclude Include="stdhdrs.h" />
-    <ClInclude Include="TextChat.h" />
     <ClInclude Include="translate.h" />
     <ClInclude Include="UdpEchoServer.h" />
     <ClInclude Include="UltraVNCService.h" />

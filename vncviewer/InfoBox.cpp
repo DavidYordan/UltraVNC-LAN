@@ -11,7 +11,6 @@
 
 #include "stdhdrs.h"
 #include "vncviewer.h"
-#include "../common/Hyperlinks.h"
 #include "UltraVNCHelperFunctions.h"
 
 char *infomsg2;
@@ -49,13 +48,9 @@ static LRESULT CALLBACK MessageDlgProc2(HWND hwnd, UINT iMsg,
 				if ( (strcmp(infomsg2,"Your connection has been rejected.")==0)) g_error_nr2=1000;
 				if ( (strcmp(infomsg2,"Local loop-back connections are disabled.")==0)) g_error_nr2=1001;
 			}
-			ConvertStaticToHyperlink(hwnd, IDC_FORUMHYPERLINK);
-			ConvertStaticToHyperlink(hwnd, IDC_WEBSITE);
-			ConvertStaticToHyperlink(hwnd, IDC_GIT);
-			ConvertStaticToHyperlink(hwnd, IDC_WEBDOWNLOAD);
 			char version[50]{};
 			char title[256]{};
-			strcpy_s(title, "UltraVNC Viewer - ");
+			strcpy_s(title, "UltraVNC-LAN Viewer - ");
 			strcat_s(title, GetVersionFromResource(version));
 			wchar_t wtitle[256];
 			MultiByteToWideChar(CP_ACP, 0, title, -1, wtitle, 256);
@@ -68,18 +63,6 @@ static LRESULT CALLBACK MessageDlgProc2(HWND hwnd, UINT iMsg,
 	case WM_COMMAND:
 		if (LOWORD(wParam) == IDOK) {
 			EndDialog(hwnd, TRUE);
-		}
-		if (LOWORD(wParam) == IDC_FORUMHYPERLINK) {
-			ShellExecuteW(GetDesktopWindow(), L"open", L"https://forum.uvnc.com/", L"", 0, SW_SHOWNORMAL);
-		}
-		if (LOWORD(wParam) == IDC_WEBSITE) {
-			ShellExecuteW(GetDesktopWindow(), L"open", L"https://uvnc.com/", L"", 0, SW_SHOWNORMAL);
-		}
-		if (LOWORD(wParam) == IDC_GIT) {
-			ShellExecuteW(GetDesktopWindow(), L"open", L"https://github.com/ultravnc/UltraVNC", L"", 0, SW_SHOWNORMAL);
-		}
-		if (LOWORD(wParam) == IDC_WEBDOWNLOAD) {
-			ShellExecuteW(GetDesktopWindow(), L"open", L"https://uvnc.com/downloads/ultravnc.html", L"", 0, SW_SHOWNORMAL);
 		}
 	}
 	return FALSE;

@@ -35,7 +35,6 @@ extern wchar_t sz_D1[64];
 extern wchar_t sz_D2[64];
 
 static int CALLBACK BrowseCallbackProc(HWND hwnd, UINT uMsg, LPARAM lParam, LPARAM lpData);
-TCHAR* BrowseFolder(TCHAR* saved_path, HWND hwnd);
 int gcd(int a, int b);
 ////////////////////////////////////////////////////////////////////////////////
 /// TAB
@@ -434,8 +433,6 @@ BOOL CALLBACK DlgProcMisc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 			EndDialog(hwnd, IDCANCEL);
 			return TRUE;
 		case IDOK: {
-			UINT res = GetDlgItemText(hwnd, IDC_FOLDER, _this->folder, 256);
-			res = GetDlgItemText(hwnd, IDC_PREFIX, _this->prefix, 56);
 			if (_this->Shared)
 				_this->reconnectcounter = GetDlgItemInt(hwnd, IDC_SERVER_RECON, NULL, TRUE);
 			else
@@ -452,12 +449,7 @@ BOOL CALLBACK DlgProcMisc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 				g_disable_sponsor = true;
 			else
 				g_disable_sponsor = false;
-			GetDlgItemText(hwnd, IDC_IMAGEFORMAT, _this->imageFormat, 56);
 			return TRUE; }
-		case IDC_BROWSE:
-			_tcscpy_s(_this->folder, MAX_PATH, BrowseFolder(_this->folder, hwnd));
-			SetDlgItemText(hwnd, IDC_FOLDER, _this->folder);
-			return TRUE;
 		default:
 
 			break;
@@ -1023,26 +1015,10 @@ void SessionDialog::InitDlgProcMisc()
 	SetDlgItemInt(hwnd, IDC_FTTIMEOUT, FTTimeout, FALSE);
 	HWND hsponsor = GetDlgItem(hwnd, IDC_CHECK1);
 	SendMessage(hsponsor, BM_SETCHECK, g_disable_sponsor, 1);
-	SetDlgItemText(hwnd, IDC_FOLDER, folder);
-	SetDlgItemText(hwnd, IDC_PREFIX, prefix);
 	HWND hNoStatus = GetDlgItem(hwnd, IDC_HIDESTATUS);
 	SendMessage(hNoStatus, BM_SETCHECK, NoStatus, 0);
 	HWND hHideEndOfStreamError = GetDlgItem(hwnd, IDC_HIDEENDOFSTREAMERROR);
 	SendMessage(hHideEndOfStreamError, BM_SETCHECK, HideEndOfStreamError, 0);
-	HWND hcomboscreen = GetDlgItem(hwnd, IDC_IMAGEFORMAT);
-	SendMessage(hcomboscreen, CB_RESETCONTENT, 0, 0);
-	SendMessageW(hcomboscreen, CB_ADDSTRING, 0, (LPARAM)L".jpeg");
-	SendMessageW(hcomboscreen, CB_ADDSTRING, 0, (LPARAM)L".png");
-	SendMessageW(hcomboscreen, CB_ADDSTRING, 0, (LPARAM)L".gif");
-	SendMessageW(hcomboscreen, CB_ADDSTRING, 0, (LPARAM)L".bmp");
-	if (_tcscmp(imageFormat, _T(".jpeg")) == 0)
-		SendMessage(hcomboscreen, CB_SETCURSEL, 0, 0);
-	if (_tcscmp(imageFormat, _T(".png")) == 0)
-		SendMessage(hcomboscreen, CB_SETCURSEL, 1, 0);
-	if (_tcscmp(imageFormat, _T(".gif")) == 0)
-		SendMessage(hcomboscreen, CB_SETCURSEL, 2, 0);
-	if (_tcscmp(imageFormat, _T(".bmp")) == 0)
-		SendMessage(hcomboscreen, CB_SETCURSEL, 3, 0);
 }
 ////////////////////////////////////////////////////////////////////////////////
 void SessionDialog::InitDlgProcConfig()
@@ -1288,8 +1264,6 @@ void SessionDialog::ReadDlgProcDisplay()
 void SessionDialog::ReadDlgProcMisc()
 {
 	HWND hwnd = MiscHwnd;
-	UINT res = GetDlgItemText(hwnd, IDC_FOLDER, folder, 256);
-	res = GetDlgItemText(hwnd, IDC_PREFIX, prefix, 56);
 	if (Shared)
 		reconnectcounter = GetDlgItemInt(hwnd, IDC_SERVER_RECON, NULL, TRUE);
 	else
@@ -1313,7 +1287,6 @@ void SessionDialog::ReadDlgProcMisc()
 	HWND hHideEndOfStreamError = GetDlgItem(hwnd, IDC_HIDEENDOFSTREAMERROR);
 	HideEndOfStreamError = (SendMessage(hHideEndOfStreamError, BM_GETCHECK, 0, 0) == BST_CHECKED);
 
-	GetDlgItemText(hwnd, IDC_IMAGEFORMAT, imageFormat, 56);
 }
 ////////////////////////////////////////////////////////////////////////////////
 void SessionDialog::ReadDlgProcSecurity()
@@ -1668,9 +1641,6 @@ void SessionDialog::StartListener()
 	_tcscpy_s(m_pOpt->m_szDSMPluginFilename, szDSMPluginFilename);
 	m_pOpt->m_listening = listening;
 	m_pOpt->m_oldplugin = oldplugin;
-	_tcscpy_s(m_pOpt->m_document_folder, folder);
-	_tcscpy_s(m_pOpt->m_prefix, prefix);
-	_tcscpy_s(m_pOpt->m_imageFormat, imageFormat);
 	m_pOpt->m_scaling = scaling;
 	m_pOpt->m_keepAliveInterval = keepAliveInterval;
 	m_pOpt->m_fAutoAcceptIncoming = fAutoAcceptIncoming;

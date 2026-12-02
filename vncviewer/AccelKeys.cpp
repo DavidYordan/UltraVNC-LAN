@@ -49,10 +49,6 @@ AccelKeys::AccelKeys()
 	AccelTable[i++].cmd = ID_FILETRANSFER;
 
 	AccelTable[i].fVirt = FVIRTKEY | FCONTROL | FALT | FNOINVERT;
-	AccelTable[i].key = VK_F8;
-	AccelTable[i++].cmd = ID_TEXTCHAT;
-
-	AccelTable[i].fVirt = FVIRTKEY | FCONTROL | FALT | FNOINVERT;
 	AccelTable[i].key = VK_F9;
 	AccelTable[i++].cmd = ID_DBUTTON;  // Toolbar Toggle
 
@@ -96,10 +92,9 @@ AccelKeys::AccelKeys()
 //
 bool AccelKeys::TranslateAccelKeys(MSG *pMsg)
 {
-	if (m_hWnd == 0)
+	if (!m_hWnd || m_hWnd != GetForegroundWindow() || GetAncestor(pMsg->hwnd, GA_ROOT) != m_hWnd)
 		return false;
-	else
-		return (TranslateAccelerator(m_hWnd, m_hAccelTable, pMsg) != 0);
+	return TranslateAccelerator(m_hWnd, m_hAccelTable, pMsg) != 0;
 }
 
 

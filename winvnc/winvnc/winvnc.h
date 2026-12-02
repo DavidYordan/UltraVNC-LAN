@@ -91,15 +91,6 @@ const char winvncdelSoftwarecadHelper[]		= "-delsoftwarecadhelper";
 const char winvncSecurityEditorHelper[]		= "-securityeditorhelper";
 const char winvncSecurityEditor[]			= "-securityeditor";
 const char winvncKill[]						= "-kill";
-const char winvncopenhomepage[]				= "-openhomepage";
-const char winvncopenforum[]				= "-openforum";
-const char winvncopengithub[]				= "-opengithub";
-const char winvncopenmastodon[]				= "-openmastodon";
-const char winvncopenbluesky[]				= "-openbluesky";
-const char winvncopenfacebook[]				= "-openfacebook";
-const char winvncopenxtwitter[]				= "-openxtwitter";
-const char winvncopenreddit[]				= "-openreddit";
-const char winvncopenopenhub[]				= "-openopenhub";
 
 // Usage string
 const char winvncUsageText[]		= "winvnc [-sc_prompt] [-sc_exit] [-id:????] [-stopreconnect][-autoreconnect[ ID:????]] [-connect host[:display]] [-connect host[::port]] [-repeater host[:port]][-run]\n";

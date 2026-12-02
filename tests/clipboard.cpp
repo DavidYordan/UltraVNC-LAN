@@ -365,9 +365,17 @@ static void testLegacy()
 	CHECK(!clipboard.UpdateClipTextEx(data));
 }
 
-int main()
+int TestClipboardFiles();
+int TestClipboardFilesInWindowStation();
+
+int main(int argc, char** argv)
 {
 	try {
+		if (argc == 2 && strcmp(argv[1], "--isolated-file-clipboard") == 0) {
+			checks = TestClipboardFilesInWindowStation();
+			printf("PASS: %d isolated file clipboard checks\n", checks);
+			return 0;
+		}
 		testCaps();
 		testValidation();
 		testRequests();
@@ -377,6 +385,7 @@ int main()
 		testPolicyAndChunks();
 		testLegacyServerNotifyRequest();
 		testLegacy();
+		checks += TestClipboardFiles();
 		printf("PASS: %d clipboard checks\n", checks);
 		return 0;
 	} catch (const std::exception& error) {

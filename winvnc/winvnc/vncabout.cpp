@@ -240,14 +240,13 @@ vncAbout::DialogProc(HWND hwnd,
             convertToISO8601(buildtime, isoTime, sizeof(isoTime));
 
 			SetDlgItemText(hwnd, IDC_BUILDTIME, isoTime);
-            ConvertStaticToHyperlink(hwnd, IDC_WWW);
 			// Show the dialog
 			SetForegroundWindow(hwnd);
 
 			_this->m_dlgvisible = TRUE;
             char version[50]{};
 			char title[256]{};
-			strcpy_s(title, "UltraVNC Server -");
+			strcpy_s(title, "UltraVNC-LAN Server -");
 			strcat_s(title, GetVersionFromResource(version));
 #ifndef _X64
             strcat_s(title, " - x86");
@@ -277,11 +276,6 @@ vncAbout::DialogProc(HWND hwnd,
 
 			return TRUE;
 		}
-        case IDC_WWW:
-        {
-            ShellExecute(GetDesktopWindow(), "open", "https://uvnc.com/", "", 0, SW_SHOWNORMAL);
-            return TRUE;
-        }
 
 		break;
 

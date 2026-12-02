@@ -619,35 +619,6 @@ void vncServer::KillClient(LPSTR szClientName)
 	vnclog.Print(LL_INTINFO, VNCLOG("KillClient() from name done\n"));
 }
 
-//
-// sf@2002 - Open a Text Chat window with the named client
-//
-void vncServer::TextChatClient(LPSTR szClientName)
-{
-	vncClientList::iterator i;
-	omni_mutex_lock l(m_clientsLock, 18);
-	vncClient* pClient = NULL;
-
-	for (i = m_authClients.begin(); i != m_authClients.end(); i++) {
-		pClient = GetClient(*i);
-		if (!_stricmp(pClient->GetClientNameName(), szClientName)) { //TOCHECK
-			if (!pClient->IsUltraViewer()) {
-				vnclog.Print(LL_INTINFO, VNCLOG("Client %s is not Ultra. Doesn't know Text Chat\n"), szClientName);
-				vncTimedMsgBox::Do(
-					sz_ID_ULTRAVNC_TEXTCHAT,
-					sz_ID_ULTRAVNC_WARNING,
-					MB_ICONINFORMATION | MB_OK
-				);
-				break;
-			}
-			vnclog.Print(LL_INTINFO, VNCLOG("Text Chat with client named: %s\n"), szClientName);
-			pClient->GetTextChatPointer()->OrderTextChat();
-			break;
-		}
-	}
-	vnclog.Print(LL_INTINFO, VNCLOG("KillClient() from name done\n"));
-}
-
 bool vncServer::IsUltraVNCViewer()
 {
 	vncClientList::iterator i;
@@ -1069,10 +1040,41 @@ vncServer::UpdateMouse()
 	}
 }
 
+bool vncServer::ManagedClipboard()
+{
+	omni_mutex_lock lock(m_clientsLock, 48);
+	return std::any_of(m_authClients.begin(), m_authClients.end(), [this](vncClientId id) {
+		const auto client = GetClient(id);
+		return client && client->HasFileClipboard();
+	});
+}
+
+void vncServer::ObserveFileClipboard()
+{
+	if (!settings->getEnableFileTransfer() || !IsClipboardFormatAvailable(CF_HDROP) || !ManagedClipboard())
+		return;
+	try {
+		auto paths = std::make_shared<ClipboardFiles::ClipboardPaths>();
+		if (ClipboardFiles::ReadClipboardPaths(nullptr, *paths) != S_OK)
+			return;
+		omni_mutex_lock lock(m_clientsLock, 48);
+		for (const auto id : m_authClients) {
+			const auto client = GetClient(id);
+			if (client && client->HasFileClipboard())
+				client->ObserveFileClipboard(paths);
+		}
+	}
+	catch (const std::bad_alloc&) {
+		return;
+	}
+}
+
 // adzm - 2010-07 - Extended clipboard
 void
 vncServer::UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient)
 {
+	if (ManagedClipboard())
+		return;
 	ClipboardData clipboardData;
 	ClipboardData extendedData;
 	bool loaded = clipboardData.Load(hwndOwner);
@@ -1135,6 +1137,8 @@ vncServer::UpdateLocalFormat(bool lock)
 void
 vncServer::UpdateLocalClipText(LPSTR text)
 {
+	if (ManagedClipboard())
+		return;
 	//	vnclog.Print(LL_INTINFO, VNCLOG("Lock5\n"));
 	omni_mutex_lock l(m_desktopLock, 52);
 	if (m_desktop != NULL)
@@ -1145,6 +1149,8 @@ vncServer::UpdateLocalClipText(LPSTR text)
 void
 vncServer::UpdateLocalClipTextEx(ExtendedClipboardDataMessage& extendedClipboardDataMessage, vncClient* sourceClient)
 {
+	if (ManagedClipboard())
+		return;
 	ClipboardData data;
 	bool restored;
 	{

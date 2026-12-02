@@ -52,7 +52,6 @@ LONG locdom2;
 LONG locdom3;*/
 
 LONG DebugMode=2;
-LONG Avilog=0;
 LONG DebugLevel=10;
 LONG DisableTrayIcon=0;
 LONG Rdpmode = 0;
@@ -167,7 +166,6 @@ myIniFile_Out.WriteInt("admin", "UseRegistry", BUseRegistry);
 myIniFile_Out.WriteInt("admin", "MSLogonRequired", MSLogonRequired);
 myIniFile_Out.WriteInt("admin", "NewMSLogon", NewMSLogon);
 myIniFile_Out.WriteInt("admin", "DebugMode", DebugMode);
-myIniFile_Out.WriteInt("admin", "Avilog", Avilog);
 myIniFile_Out.WriteString("admin", "path", path);
 
 myIniFile_Out.WriteInt("admin", "kickrdp", kickrdp);
@@ -243,7 +241,6 @@ myIniFile_Out.WriteInt("admin", "UseRegistry", BUseRegistry);
 myIniFile_Out.WriteInt("admin", "MSLogonRequired", MSLogonRequired);
 myIniFile_Out.WriteInt("admin", "NewMSLogon", NewMSLogon);
 myIniFile_Out.WriteInt("admin", "DebugMode", DebugMode);
-myIniFile_Out.WriteInt("admin", "Avilog", Avilog);
 myIniFile_Out.WriteString("admin", "path", path);
 
 myIniFile_Out.WriteInt("admin", "kickrdp", kickrdp);
@@ -346,7 +343,6 @@ locdom1=myIniFile_In.ReadInt("admin_auth", "locdom1",0);
 locdom2=myIniFile_In.ReadInt("admin_auth", "locdom2",0);
 locdom3=myIniFile_In.ReadInt("admin_auth", "locdom3",0);*/
 DebugMode=myIniFile_In.ReadInt("admin", "DebugMode",DebugMode);
-Avilog=myIniFile_In.ReadInt("admin", "Avilog", Avilog);
 myIniFile_In.ReadString("admin", "path", path,512);
 DebugLevel=myIniFile_In.ReadInt("admin", "DebugLevel", DebugLevel);
 DisableTrayIcon=myIniFile_In.ReadInt("admin", "DisableTrayIcon", DisableTrayIcon);

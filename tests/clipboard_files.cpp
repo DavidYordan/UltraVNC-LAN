@@ -1,0 +1,686 @@
+#include "common/ClipboardFiles.h"
+#include "common/ClipboardFileSession.h"
+#include "common/ClipboardFileRemote.h"
+#include "common/ClipboardFilePaste.h"
+
+#include <shellapi.h>
+#include <shlobj.h>
+#include <winioctl.h>
+#include <wrl/client.h>
+
+#include <array>
+#include <cstring>
+#include <filesystem>
+#include <future>
+#include <stdexcept>
+
+namespace {
+
+using namespace ClipboardFiles;
+using Microsoft::WRL::ComPtr;
+
+int checks = 0;
+#define CHECK_FILE(value) do { ++checks; if (!(value)) throw std::runtime_error(#value); } while (0)
+
+class ScratchDirectory {
+public:
+    ScratchDirectory()
+    {
+        wchar_t temporary[MAX_PATH] = {};
+        const DWORD length = GetTempPathW(ARRAYSIZE(temporary), temporary);
+        CHECK_FILE(length > 0 && length < ARRAYSIZE(temporary));
+        CHECK_FILE(GetTempFileNameW(temporary, L"uvc", 0, name_) != 0);
+        CHECK_FILE(DeleteFileW(name_));
+        CHECK_FILE(CreateDirectoryW(name_, nullptr));
+    }
+
+    ~ScratchDirectory()
+    {
+        std::error_code error;
+        std::filesystem::remove_all(name_, error);
+    }
+
+    std::wstring Path(const wchar_t* tail) const { return std::wstring(name_) + L"\\" + tail; }
+private:
+    wchar_t name_[MAX_PATH] = {};
+};
+
+struct TestHandle {
+    explicit TestHandle(HANDLE handle) : handle(handle) { CHECK_FILE(handle != INVALID_HANDLE_VALUE); }
+    ~TestHandle() { CloseHandle(handle); }
+    TestHandle(const TestHandle&) = delete;
+    TestHandle& operator=(const TestHandle&) = delete;
+    HANDLE handle;
+};
+
+struct Medium {
+    STGMEDIUM value = {};
+    ~Medium() { ReleaseStgMedium(&value); }
+};
+
+constexpr uint64_t LargeOffset = (uint64_t(5) << 30) + 19;
+constexpr std::array<BYTE, 4> Contents = {12, 34, 56, 78};
+
+void MakeFile(const std::wstring& path, bool sparse = false)
+{
+    TestHandle file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (sparse) {
+        DWORD ignored = 0;
+        CHECK_FILE(DeviceIoControl(file.handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &ignored, nullptr));
+        LARGE_INTEGER high = {};
+        high.QuadPart = LargeOffset;
+        CHECK_FILE(SetFilePointerEx(file.handle, high, nullptr, FILE_BEGIN));
+    }
+    DWORD written = 0;
+    CHECK_FILE(WriteFile(file.handle, Contents.data(), static_cast<DWORD>(Contents.size()), &written, nullptr));
+    CHECK_FILE(written == Contents.size());
+}
+
+FORMATETC Format(const wchar_t* name, DWORD type, LONG index = -1)
+{
+    const auto format = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(name));
+    CHECK_FILE(format != 0);
+    return {format, nullptr, DVASPECT_CONTENT, index, type};
+}
+
+void PutClipboardData(HWND window, UINT format, const void* bytes, size_t size, bool clear)
+{
+    HGLOBAL global = GlobalAlloc(GMEM_MOVEABLE, size);
+    CHECK_FILE(global != nullptr);
+    void* data = GlobalLock(global);
+    if (!data) {
+        GlobalFree(global);
+        CHECK_FILE(data != nullptr);
+    }
+    memcpy(data, bytes, size);
+    GlobalUnlock(global);
+    if (!OpenClipboard(window)) {
+        GlobalFree(global);
+        throw std::runtime_error("could not open the private clipboard");
+    }
+    const bool placed = (!clear || EmptyClipboard()) && SetClipboardData(format, global);
+    CloseClipboard();
+    if (!placed)
+        GlobalFree(global);
+    CHECK_FILE(placed);
+}
+
+void TestWindowsClipboard(HWND window, const ScratchDirectory& scratch)
+{
+    const auto path = scratch.Path(L"private-clipboard.bin");
+    MakeFile(path);
+    const size_t length = (path.size() + 2) * sizeof(wchar_t);
+    std::vector<BYTE> files(sizeof(DROPFILES) + length, 0);
+    DROPFILES drop = {};
+    drop.pFiles = sizeof(DROPFILES);
+    drop.fWide = TRUE;
+    memcpy(files.data(), &drop, sizeof(drop));
+    memcpy(files.data() + sizeof(drop), path.c_str(), (path.size() + 1) * sizeof(wchar_t));
+    PutClipboardData(window, CF_HDROP, files.data(), files.size(), true);
+    const DWORD move = DROPEFFECT_MOVE;
+    const auto effect = Format(L"Preferred DropEffect", TYMED_HGLOBAL);
+    PutClipboardData(window, effect.cfFormat, &move, sizeof(move), false);
+
+    const DWORD sequence = GetClipboardSequenceNumber();
+    ClipboardPaths selection;
+    CHECK_FILE(ReadClipboardPaths(window, selection) == S_OK);
+    CHECK_FILE(selection.cut && selection.paths == std::vector<std::wstring>{path});
+    CHECK_FILE(selection.sequence == sequence && GetClipboardSequenceNumber() == sequence);
+
+    Candidate candidate;
+    CHECK_FILE(CaptureCandidate(selection, candidate) == S_OK);
+    std::shared_ptr<Source> source;
+    CHECK_FILE(OpenSource(candidate, source) == S_OK);
+    ComPtr<IDataObject> object;
+    CHECK_FILE(CreateDataObject(source, object.GetAddressOf()) == S_OK);
+    CHECK_FILE(OleSetClipboard(object.Get()) == S_OK && OleIsCurrentClipboard(object.Get()) == S_OK);
+    ComPtr<IDataObject> receiver;
+    CHECK_FILE(OleGetClipboard(receiver.GetAddressOf()) == S_OK);
+    auto format = Format(L"FileContents", TYMED_ISTREAM, 0);
+    Medium stream;
+    CHECK_FILE(receiver->GetData(&format, &stream.value) == S_OK && stream.value.tymed == TYMED_ISTREAM);
+
+    const wchar_t text[] = L"local replacement";
+    PutClipboardData(window, CF_UNICODETEXT, text, sizeof(text), true);
+    CHECK_FILE(OleIsCurrentClipboard(object.Get()) == S_FALSE);
+    CHECK_FILE(ReadClipboardPaths(window, selection) == S_FALSE && selection.paths.empty());
+    receiver.Reset();
+    object.Reset();
+    source.reset();
+
+    std::array<BYTE, 4> bytes = {};
+    ULONG read = 0;
+    CHECK_FILE(stream.value.pstm->Read(bytes.data(), static_cast<ULONG>(bytes.size()), &read) == S_OK);
+    CHECK_FILE(read == bytes.size() && bytes == Contents);
+}
+
+void PumpWindowsMessages()
+{
+    MSG message = {};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT);
+}
+
+bool FileMatches(const std::wstring& path)
+{
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    std::array<BYTE, Contents.size() + 1> bytes = {};
+    DWORD read = 0;
+    const bool match = ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) &&
+        read == Contents.size() && !memcmp(bytes.data(), Contents.data(), Contents.size());
+    CloseHandle(file);
+    return match;
+}
+
+bool ClipboardTextEquals(HWND window, const wchar_t* expected)
+{
+    if (!OpenClipboard(window))
+        return false;
+    const HGLOBAL global = GetClipboardData(CF_UNICODETEXT);
+    const auto text = global ? static_cast<const wchar_t*>(GlobalLock(global)) : nullptr;
+    const bool equals = text && wcscmp(text, expected) == 0;
+    if (text)
+        GlobalUnlock(global);
+    CloseClipboard();
+    return equals;
+}
+
+constexpr wchar_t CopyDuringRead[] = L"copied during file extraction";
+
+class ClipboardChangingSource : public Source {
+public:
+    ClipboardChangingSource(std::shared_ptr<Source> source, HWND window)
+        : source_(std::move(source)), window_(window) {}
+    const std::vector<Descriptor>& Files() const override { return source_->Files(); }
+    void Cancel() override { source_->Cancel(); }
+    HRESULT ReadAt(size_t index, uint64_t offset, void* bytes, DWORD length, DWORD& count) override
+    {
+        if (!changed_.exchange(true)) {
+            try {
+                PutClipboardData(window_, CF_UNICODETEXT, CopyDuringRead, sizeof(CopyDuringRead), true);
+            }
+            catch (const std::exception&) {
+                return E_FAIL;
+            }
+        }
+        return source_->ReadAt(index, offset, bytes, length, count);
+    }
+private:
+    std::shared_ptr<Source> source_;
+    HWND window_;
+    std::atomic<bool> changed_{false};
+};
+
+void TestExplorerPaste(HWND window, const ScratchDirectory& scratch, bool changeWhileReading)
+{
+    const auto sourceFolder = scratch.Path(L"source");
+    const auto targetFolder = scratch.Path(L"target");
+    const auto emptyFolder = sourceFolder + L"\\empty";
+    const wchar_t fileName[] = L"\u5b50\u6587\u4ef6.bin";
+    CHECK_FILE(CreateDirectoryW(sourceFolder.c_str(), nullptr));
+    CHECK_FILE(CreateDirectoryW(emptyFolder.c_str(), nullptr));
+    CHECK_FILE(CreateDirectoryW(targetFolder.c_str(), nullptr));
+    MakeFile(sourceFolder + L"\\" + fileName);
+
+    ComPtr<IExplorerBrowser> browser;
+    CHECK_FILE(SUCCEEDED(CoCreateInstance(CLSID_ExplorerBrowser, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(browser.GetAddressOf()))));
+    RECT area = {0, 0, 450, 350};
+    CHECK_FILE(SUCCEEDED(browser->Initialize(window, &area, nullptr)));
+    struct BrowserScope { IExplorerBrowser* browser; ~BrowserScope() { browser->Destroy(); } } viewScope{browser.Get()};
+    ComPtr<IShellItem> folder;
+    CHECK_FILE(SUCCEEDED(SHCreateItemFromParsingName(targetFolder.c_str(), nullptr, IID_PPV_ARGS(folder.GetAddressOf()))));
+    CHECK_FILE(SUCCEEDED(browser->BrowseToObject(folder.Get(), SBSP_ABSOLUTE)));
+
+    Candidate candidate;
+    CHECK_FILE(CaptureCandidate(ClipboardPaths{{sourceFolder}, true, 0}, candidate) == S_OK);
+    std::shared_ptr<Source> source;
+    CHECK_FILE(OpenSource(candidate, source) == S_OK);
+    ComPtr<IShellView> view;
+    for (unsigned i = 0; !view && i < 40; ++i) {
+        PumpWindowsMessages();
+        browser->GetCurrentView(IID_PPV_ARGS(view.ReleaseAndGetAddressOf()));
+    }
+    CHECK_FILE(view != nullptr);
+    const wchar_t before[] = L"before confirmation";
+    const wchar_t later[] = L"copied while preparing";
+    PutClipboardData(window, CF_UNICODETEXT, before, sizeof(before), true);
+    const auto obsolete = GetClipboardSequenceNumber();
+    PutClipboardData(window, CF_UNICODETEXT, later, sizeof(later), true);
+    const auto focused = [] { return true; };
+    const auto cancelled = [] { return false; };
+    CHECK_FILE(PasteIntoFolderView(view.Get(), window, obsolete, source, focused, cancelled) == HRESULT_FROM_WIN32(ERROR_RETRY));
+    CHECK_FILE(ClipboardTextEquals(window, later));
+    const auto sequence = GetClipboardSequenceNumber();
+    CHECK_FILE(PasteIntoFolderView(view.Get(), window, sequence, source, [] { return false; }, cancelled) ==
+        HRESULT_FROM_WIN32(ERROR_RETRY));
+    CHECK_FILE(ClipboardTextEquals(window, later));
+    const auto preferred = Format(L"Preferred DropEffect", TYMED_HGLOBAL);
+    const DWORD move = DROPEFFECT_MOVE;
+    PutClipboardData(window, preferred.cfFormat, &move, sizeof(move), false);
+    CHECK_FILE(PasteIntoFolderView(view.Get(), window, GetClipboardSequenceNumber(), source, focused, cancelled) ==
+        DV_E_FORMATETC);
+    CHECK_FILE(ClipboardTextEquals(window, later));
+    PutClipboardData(window, CF_UNICODETEXT, later, sizeof(later), true);
+    if (changeWhileReading)
+        source = std::make_shared<ClipboardChangingSource>(source, window);
+    CHECK_FILE(PasteIntoFolderView(view.Get(), window, GetClipboardSequenceNumber(), source, focused, cancelled) == S_OK);
+    CHECK_FILE(ClipboardTextEquals(window, changeWhileReading ? CopyDuringRead : later));
+
+    const auto transmitted = targetFolder + L"\\source\\" + fileName;
+    bool match = false;
+    for (unsigned i = 0; i < 200 && !match; ++i) {
+        PumpWindowsMessages();
+        match = FileMatches(transmitted);
+    }
+    CHECK_FILE(match);
+    CHECK_FILE(std::filesystem::is_directory(targetFolder + L"\\source\\empty"));
+    CHECK_FILE(FileMatches(sourceFolder + L"\\" + fileName));
+}
+
+void TestNames()
+{
+    CHECK_FILE(IsDescriptorName(L"folder\\\u5b50\u6587\u4ef6.txt"));
+    CHECK_FILE(!IsDescriptorName(L""));
+    CHECK_FILE(!IsDescriptorName(L"..\\elsewhere"));
+    CHECK_FILE(!IsDescriptorName(L"folder\\.\\name"));
+    CHECK_FILE(!IsDescriptorName(L"C:\\windows"));
+    CHECK_FILE(!IsDescriptorName(L"folder\\name:stream"));
+    CHECK_FILE(!IsDescriptorName(L"folder\\con.txt"));
+    CHECK_FILE(!IsDescriptorName(L"folder\\LPT\u00b2"));
+    CHECK_FILE(!IsDescriptorName(L"folder\\file."));
+    CHECK_FILE(!IsDescriptorName(L"folder\\\\name"));
+    CHECK_FILE(!IsDescriptorName(L"folder\\"));
+    CHECK_FILE(!IsDescriptorName(std::wstring(MAX_PATH, L'x')));
+}
+
+Wire::Packet RoundTrip(const Wire::Packet& input)
+{
+    std::vector<BYTE> frame;
+    CHECK_FILE(Wire::Encode(input, frame));
+    BYTE bytes[Wire::HeaderBytes] = {};
+    memcpy(bytes, frame.data(), sizeof(bytes));
+    Wire::Header header;
+    CHECK_FILE(Wire::ReadHeader(bytes, header));
+    Wire::Packet output;
+    CHECK_FILE(Wire::Decode(header, {frame.begin() + sizeof(bytes), frame.end()}, output));
+    CHECK_FILE(output.command == input.command);
+    return output;
+}
+
+void TestSourceSession(const ScratchDirectory& scratch)
+{
+    const auto path = scratch.Path(L"\u5927\u6587\u4ef6.bin");
+    MakeFile(path, true);
+    Candidate candidate;
+    CHECK_FILE(CaptureCandidate(ClipboardPaths{{path}, true, 5}, candidate) == S_OK);
+    SourceSession source;
+    SourceSession another;
+    Wire::Packet summary;
+    CHECK_FILE(source.Offer(candidate, summary) == S_OK);
+    CHECK_FILE(source.Offer(candidate, summary) == S_FALSE);
+    const auto offer = RoundTrip(summary);
+    CHECK_FILE(offer.cut && offer.offer && offer.files.size() == 1);
+    CHECK_FILE(offer.files[0].name == L"\u5927\u6587\u4ef6.bin");
+    CHECK_FILE(offer.files[0].size == LargeOffset + Contents.size());
+
+    Wire::Packet read;
+    read.command = Wire::Command::Read;
+    read.task = 3;
+    read.request = 1;
+    read.offset = LargeOffset;
+    read.length = 4;
+    read = RoundTrip(read);
+    CHECK_FILE(read.offset == LargeOffset && Wire::IsSourceRequest(read.command));
+    CHECK_FILE(source.Read(read).error == E_ACCESSDENIED);
+    CHECK_FILE(another.Begin(offer.offer, read.task).error == HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+    CHECK_FILE(another.Read(read).error == E_ACCESSDENIED);
+    const auto manifest = RoundTrip(source.Begin(offer.offer, read.task));
+    CHECK_FILE(manifest.command == Wire::Command::Manifest && !Wire::IsSourceRequest(manifest.command));
+    CHECK_FILE(manifest.task == read.task && manifest.files[0].size == LargeOffset + Contents.size());
+    CHECK_FILE(source.Begin(offer.offer, 4).command == Wire::Command::Manifest);
+
+    for (size_t i = 0; i < SourceSession::HistoryLimit; ++i) {
+        ++candidate.sequence;
+        CHECK_FILE(source.Offer(candidate, summary) == S_OK);
+    }
+    CHECK_FILE(source.Offers().size() == SourceSession::HistoryLimit);
+    CHECK_FILE(source.Begin(offer.offer, 5).error == HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+    auto data = RoundTrip(source.Read(read));
+    CHECK_FILE(data.command == Wire::Command::Data && data.bytes == std::vector<BYTE>(Contents.begin(), Contents.end()));
+    CHECK_FILE(source.Read(read).error == E_ACCESSDENIED);
+    source.Cancel(read.task);
+    ++read.request;
+    CHECK_FILE(source.Read(read).error == E_ACCESSDENIED);
+    CHECK_FILE(source.Begin(summary.offer, read.task).error == E_ACCESSDENIED);
+
+    read.task = 4;
+    read.offset += 3;
+    data = RoundTrip(source.Read(read));
+    CHECK_FILE(data.task == 4 && data.bytes.size() == 1 && data.bytes[0] == Contents[3]);
+    source.Close();
+    ++read.request;
+    CHECK_FILE(source.Read(read).error == E_ACCESSDENIED);
+
+    std::vector<BYTE> bytes;
+    read.length = Wire::ChunkBytes + 1;
+    CHECK_FILE(!Wire::Encode(read, bytes));
+    summary.files[0].name = L"../bad";
+    CHECK_FILE(!Wire::Encode(summary, bytes));
+    const BYTE headerBytes[Wire::HeaderBytes] = {Wire::MessageType, Wire::Version,
+        static_cast<BYTE>(Wire::Command::Data), 0, 0xff, 0xff, 0xff, 0xff};
+    Wire::Header header;
+    CHECK_FILE(!Wire::ReadHeader(headerBytes, header));
+}
+
+void TestRemoteFile(const ScratchDirectory& scratch)
+{
+    const auto path = scratch.Path(L"remote-source.bin");
+    MakeFile(path, true);
+    Candidate candidate;
+    CHECK_FILE(CaptureCandidate(ClipboardPaths{{path}, false, 8}, candidate) == S_OK);
+    SourceSession sending;
+    Wire::Packet summary;
+    CHECK_FILE(sending.Offer(candidate, summary) == S_OK);
+    std::shared_ptr<RemoteSession> remote;
+    std::promise<void> requestSent;
+    bool holdResponse = false;
+    remote = RemoteSession::Attach([&](const Wire::Packet& request) {
+        switch (request.command) {
+        case Wire::Command::Refresh: remote->Receive(summary); return true;
+        case Wire::Command::Begin: remote->Receive(sending.Begin(request.offer, request.task)); return true;
+        case Wire::Command::Read:
+            if (holdResponse) {
+                requestSent.set_value();
+                return true;
+            }
+            remote->Receive(sending.Read(request));
+            return true;
+        case Wire::Command::Cancel: sending.Cancel(request.task); return true;
+        default: return false;
+        }
+    });
+    CHECK_FILE(remote->Refresh() && remote->Refresh() && remote->Offers().size() == 1);
+
+    std::shared_ptr<Source> file;
+    std::shared_ptr<Source> independent;
+    CHECK_FILE(remote->Open(summary.offer + 1, file) == HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+    CHECK_FILE(remote->Open(summary.offer, file) == S_OK);
+    CHECK_FILE(remote->Open(summary.offer, independent) == S_OK);
+    CHECK_FILE(file->Files()[0].size == LargeOffset + Contents.size());
+    std::array<BYTE, 4> bytes = {};
+    DWORD amount = 0;
+    CHECK_FILE(file->ReadAt(0, LargeOffset, bytes.data(), static_cast<DWORD>(bytes.size()), amount) == S_OK);
+    CHECK_FILE(amount == bytes.size() && bytes == Contents);
+
+    holdResponse = true;
+    auto blocked = std::async(std::launch::async, [&file] {
+        BYTE byte = 0;
+        DWORD count = 0;
+        return file->ReadAt(0, LargeOffset, &byte, 1, count);
+    });
+    CHECK_FILE(requestSent.get_future().wait_for(std::chrono::seconds(3)) == std::future_status::ready);
+    file->Cancel();
+    CHECK_FILE(blocked.wait_for(std::chrono::seconds(3)) == std::future_status::ready);
+    CHECK_FILE(blocked.get() == HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED));
+
+    holdResponse = false;
+    CHECK_FILE(independent->ReadAt(0, LargeOffset, bytes.data(), static_cast<DWORD>(bytes.size()), amount) == S_OK);
+    CHECK_FILE(amount == bytes.size() && bytes == Contents);
+    remote->Disconnect();
+    CHECK_FILE(independent->ReadAt(0, LargeOffset, bytes.data(), 1, amount) == HRESULT_FROM_WIN32(ERROR_CONNECTION_ABORTED));
+}
+
+void TestPasteRelay(const ScratchDirectory& scratch)
+{
+    const auto path = scratch.Path(L"pasted-source.bin");
+    MakeFile(path, true);
+    Candidate candidate;
+    CHECK_FILE(CaptureCandidate(ClipboardPaths{{path}, true, 9}, candidate) == S_OK);
+    SourceSession sending;
+    Wire::Packet offer;
+    CHECK_FILE(sending.Offer(candidate, offer) == S_OK);
+    unsigned opened = 0;
+    std::shared_ptr<RemoteSession> source;
+    source = RemoteSession::Attach([&](const Wire::Packet& input) {
+        const auto packet = RoundTrip(input);
+        switch (packet.command) {
+        case Wire::Command::Begin:
+            ++opened;
+            source->Receive(RoundTrip(sending.Begin(packet.offer, packet.task)));
+            return true;
+        case Wire::Command::Read:
+            source->Receive(RoundTrip(sending.Read(packet)));
+            return true;
+        case Wire::Command::Cancel:
+            sending.Cancel(packet.task);
+            return true;
+        default:
+            return false;
+        }
+    });
+    source->Receive(offer);
+    std::shared_ptr<RemoteSession> target;
+    bool ready = false;
+    bool received = false;
+    target = RemoteSession::Attach([&](const Wire::Packet& input) {
+        const auto packet = RoundTrip(input);
+        Wire::Packet reply;
+        reply.task = packet.task;
+        switch (packet.command) {
+        case Wire::Command::PastePrepare:
+            CHECK_FILE(opened == 0);
+            reply.command = ready ? Wire::Command::PasteReady : Wire::Command::PasteEnd;
+            reply.error = ready ? S_OK : HRESULT_FROM_WIN32(ERROR_RETRY);
+            target->Receive(RoundTrip(reply));
+            return true;
+        case Wire::Command::PasteStart:
+            CHECK_FILE(opened == 1 && packet.files.size() == 1);
+            CHECK_FILE(packet.files[0].size == LargeOffset + Contents.size());
+            reply.command = Wire::Command::PasteRead;
+            reply.request = 1;
+            reply.offset = LargeOffset;
+            reply.length = static_cast<DWORD>(Contents.size());
+            target->Receive(RoundTrip(reply));
+            return true;
+        case Wire::Command::PasteData:
+            CHECK_FILE(packet.request == 1 && packet.bytes == std::vector<BYTE>(Contents.begin(), Contents.end()));
+            received = true;
+            reply.command = Wire::Command::PasteEnd;
+            target->Receive(RoundTrip(reply));
+            return true;
+        case Wire::Command::PasteCancel:
+            return true;
+        default:
+            return false;
+        }
+    });
+    const auto cancelled = [] { return false; };
+    target->EnablePaste(true);
+    CHECK_FILE(target->CanPaste());
+    CHECK_FILE(target->PasteFrom(source, offer.offer, cancelled) == HRESULT_FROM_WIN32(ERROR_RETRY));
+    CHECK_FILE(opened == 0 && !received);
+    ready = true;
+    DWORD supplied = 0;
+    CHECK_FILE(target->PasteFrom(source, offer.offer, cancelled, [&supplied](DWORD bytes) { supplied += bytes; }) == S_OK);
+    CHECK_FILE(opened == 1 && received && supplied == Contents.size());
+    target->Disconnect();
+    CHECK_FILE(!target->CanPaste());
+}
+
+void TestStableSource(const ScratchDirectory& scratch)
+{
+    const auto path = scratch.Path(L"document.bin");
+    const auto renamed = scratch.Path(L"moved.bin");
+    MakeFile(path);
+    ClipboardPaths selection{{path}, true, 17};
+    Candidate stale;
+    CHECK_FILE(CaptureCandidate(selection, stale) == S_OK);
+    CHECK_FILE(stale.cut && stale.sequence == 17);
+    CHECK_FILE(stale.files[0].identity.size == Contents.size());
+    CHECK_FILE(MoveFileW(path.c_str(), renamed.c_str()));
+    MakeFile(path);
+
+    std::shared_ptr<Source> source;
+    CHECK_FILE(OpenSource(stale, source) == HRESULT_FROM_WIN32(ERROR_FILE_INVALID));
+    CHECK_FILE(!source);
+    Candidate accepted;
+    CHECK_FILE(CaptureCandidate(selection, accepted) == S_OK);
+    CHECK_FILE(OpenSource(accepted, source) == S_OK);
+    std::shared_ptr<Source> independent;
+    CHECK_FILE(OpenSource(accepted, independent) == S_OK);
+
+    const auto duringTransfer = scratch.Path(L"moved-during-read.bin");
+    CHECK_FILE(MoveFileW(path.c_str(), duringTransfer.c_str()));
+    MakeFile(path);
+    Candidate later;
+    CHECK_FILE(CaptureCandidate(ClipboardPaths{{path}, false, 18}, later) == S_OK);
+    CHECK_FILE(!later.cut && later.sequence == 18);
+    accepted = {};
+
+    source->Cancel();
+    std::array<BYTE, 4> bytes = {};
+    DWORD read = 0;
+    CHECK_FILE(source->ReadAt(0, 0, bytes.data(), static_cast<DWORD>(bytes.size()), read) ==
+        HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED));
+    CHECK_FILE(read == 0);
+    CHECK_FILE(independent->ReadAt(0, 0, bytes.data(), static_cast<DWORD>(bytes.size()), read) == S_OK);
+    CHECK_FILE(read == bytes.size() && bytes == Contents);
+    CHECK_FILE(independent->ReadAt(0, 0, bytes.data(), MaxReadBytes + 1, read) == E_INVALIDARG);
+    CHECK_FILE(read == 0);
+}
+
+void TestDataObject(const ScratchDirectory& scratch)
+{
+    const auto folder = scratch.Path(L"files");
+    const auto nested = scratch.Path(L"files\\\u5b50\u6587\u4ef6.bin");
+    CHECK_FILE(CreateDirectoryW(folder.c_str(), nullptr));
+    MakeFile(nested, true);
+    Candidate candidate;
+    CHECK_FILE(CaptureCandidate(ClipboardPaths{{folder}, true, 0}, candidate) == S_OK);
+    CHECK_FILE(candidate.files.size() == 1 && candidate.files[0].identity.directory);
+
+    std::shared_ptr<Source> source;
+    CHECK_FILE(OpenSource(candidate, source) == S_OK);
+    CHECK_FILE(source->Files().size() == 2);
+    CHECK_FILE(source->Files()[1].size == LargeOffset + Contents.size());
+
+    ComPtr<IDataObject> object;
+    CHECK_FILE(CreateDataObject(source, object.GetAddressOf()) == S_OK);
+    auto descriptors = Format(L"FileGroupDescriptorW", TYMED_HGLOBAL);
+    Medium descriptorMedium;
+    CHECK_FILE(object->GetData(&descriptors, &descriptorMedium.value) == S_OK);
+    const auto group = static_cast<FILEGROUPDESCRIPTORW*>(GlobalLock(descriptorMedium.value.hGlobal));
+    CHECK_FILE(group != nullptr);
+    CHECK_FILE(group->cItems == 2);
+    CHECK_FILE(group->fgd[0].dwFileAttributes == FILE_ATTRIBUTE_DIRECTORY);
+    CHECK_FILE(std::wstring(group->fgd[1].cFileName) == L"files\\\u5b50\u6587\u4ef6.bin");
+    CHECK_FILE((uint64_t(group->fgd[1].nFileSizeHigh) << 32 | group->fgd[1].nFileSizeLow) ==
+        LargeOffset + Contents.size());
+    GlobalUnlock(descriptorMedium.value.hGlobal);
+
+    auto effect = Format(L"Preferred DropEffect", TYMED_HGLOBAL);
+    Medium effectMedium;
+    CHECK_FILE(object->GetData(&effect, &effectMedium.value) == S_OK);
+    const auto mode = static_cast<DWORD*>(GlobalLock(effectMedium.value.hGlobal));
+    CHECK_FILE(mode && *mode == DROPEFFECT_COPY);
+    GlobalUnlock(effectMedium.value.hGlobal);
+    ComPtr<IEnumFORMATETC> formats;
+    CHECK_FILE(object->EnumFormatEtc(DATADIR_GET, formats.GetAddressOf()) == S_OK);
+    FORMATETC list[3] = {};
+    ULONG fetched = 0;
+    CHECK_FILE(formats->Next(ARRAYSIZE(list), list, &fetched) == S_OK && fetched == 3);
+
+    auto contents = Format(L"FileContents", TYMED_ISTREAM);
+    CHECK_FILE(object->QueryGetData(&contents) == S_OK);
+    Medium file;
+    CHECK_FILE(object->GetData(&contents, &file.value) == DV_E_LINDEX);
+    contents.lindex = 0;
+    CHECK_FILE(object->GetData(&contents, &file.value) == DV_E_LINDEX);
+    contents.lindex = 3;
+    CHECK_FILE(object->GetData(&contents, &file.value) == DV_E_LINDEX);
+    contents.lindex = 1;
+    CHECK_FILE(object->GetData(&contents, &file.value) == S_OK);
+    CHECK_FILE(file.value.tymed == TYMED_ISTREAM && file.value.pstm);
+
+    ComPtr<IDataObjectAsyncCapability> async;
+    CHECK_FILE(object.As(&async) == S_OK);
+    BOOL active = FALSE;
+    CHECK_FILE(async->StartOperation(nullptr) == S_OK);
+    CHECK_FILE(async->InOperation(&active) == S_OK && active);
+    CHECK_FILE(async->EndOperation(S_OK, nullptr, DROPEFFECT_COPY) == S_OK);
+    CHECK_FILE(async->InOperation(&active) == S_OK && !active);
+    async.Reset();
+    object.Reset();
+    source.reset();
+
+    auto stream = file.value.pstm;
+    LARGE_INTEGER movement = {};
+    movement.QuadPart = LargeOffset;
+    ULARGE_INTEGER position = {};
+    CHECK_FILE(stream->Seek(movement, STREAM_SEEK_SET, &position) == S_OK && position.QuadPart == LargeOffset);
+    STATSTG stat = {};
+    CHECK_FILE(stream->Stat(&stat, STATFLAG_NONAME) == S_OK);
+    CHECK_FILE(stat.cbSize.QuadPart == LargeOffset + Contents.size());
+
+    ComPtr<IStream> copy;
+    CHECK_FILE(stream->Clone(copy.GetAddressOf()) == S_OK);
+    std::array<BYTE, 4> bytes = {};
+    ULONG read = 0;
+    CHECK_FILE(stream->Read(bytes.data(), static_cast<ULONG>(bytes.size()), &read) == S_OK);
+    CHECK_FILE(read == bytes.size() && bytes == Contents);
+    CHECK_FILE(stream->Read(bytes.data(), 1, &read) == S_FALSE && read == 0);
+    CHECK_FILE(copy->Read(bytes.data(), 1, &read) == S_OK && read == 1 && bytes[0] == Contents[0]);
+    movement.QuadPart = -2;
+    CHECK_FILE(copy->Seek(movement, STREAM_SEEK_END, &position) == S_OK &&
+        position.QuadPart == LargeOffset + 2);
+    CHECK_FILE(copy->Read(bytes.data(), static_cast<ULONG>(bytes.size()), &read) == S_FALSE);
+    CHECK_FILE(read == 2 && bytes[0] == Contents[2] && bytes[1] == Contents[3]);
+}
+
+}
+
+int TestClipboardFiles()
+{
+    const ScratchDirectory scratch;
+    TestNames();
+    TestStableSource(scratch);
+    TestDataObject(scratch);
+    TestSourceSession(scratch);
+    TestRemoteFile(scratch);
+    TestPasteRelay(scratch);
+    return checks;
+}
+
+int TestClipboardFilesInWindowStation()
+{
+    // This mode runs in a separate test process. Only the private, non-visible
+    // window station can reach the clipboard-writing fixture.
+    const HWINSTA original = GetProcessWindowStation();
+    const auto name = L"UltraVNCClipboardTest-" + std::to_wstring(GetCurrentProcessId());
+    const HWINSTA station = CreateWindowStationW(name.c_str(), 0, WINSTA_ALL_ACCESS, nullptr);
+    CHECK_FILE(station && station != original);
+    CHECK_FILE(SetProcessWindowStation(station) && GetProcessWindowStation() == station);
+    USEROBJECTFLAGS flags = {};
+    CHECK_FILE(GetUserObjectInformationW(station, UOI_FLAGS, &flags, sizeof(flags), nullptr) &&
+        !(flags.dwFlags & WSF_VISIBLE));
+    const HDESK desktop = CreateDesktopW(L"ClipboardTest", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    CHECK_FILE(desktop && SetThreadDesktop(desktop));
+    CHECK_FILE(SUCCEEDED(OleInitialize(nullptr)));
+    struct OleScope { ~OleScope() { OleUninitialize(); } } ole;
+    const HWND owner = CreateWindowExW(0, L"STATIC", L"Clipboard fixture", WS_OVERLAPPEDWINDOW, 0, 0, 450, 350,
+        nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CHECK_FILE(owner != nullptr);
+    struct WindowScope { HWND window; ~WindowScope() { DestroyWindow(window); } } window{owner};
+    const ScratchDirectory scratch;
+    TestWindowsClipboard(owner, scratch);
+    TestExplorerPaste(owner, scratch, false);
+    const ScratchDirectory withNewClipboard;
+    TestExplorerPaste(owner, withNewClipboard, true);
+    return checks;
+}

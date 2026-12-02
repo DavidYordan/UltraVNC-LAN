@@ -22,13 +22,17 @@ set(${PROJECT_NAME}_SOURCES
     ../../DSMPlugin/DSMPlugin.cpp
     ../../common/ZipUnzip/MiniZipNG.cpp
     ../../common/Clipboard.cpp
+    ../../common/ClipboardFiles.cpp
+    ../../common/ClipboardFileProtocol.cpp
+    ../../common/ClipboardFileSession.cpp
+    ../../common/ClipboardFilePaste.cpp
+    ../../common/ClipboardFileRemote.cpp
     ../../common/Hyperlinks.cpp
     ../../common/UltraVncZ.cpp
     ../../common/d3des.c
     ../../common/win32_helpers.cpp
     ../../lzo/minilzo.c
     ../../rfb/dh.cpp
-    CloudDialog.cpp
     CpuUsage.cpp
     DeskdupEngine.cpp
     Dtwinver.cpp
@@ -40,7 +44,6 @@ set(${PROJECT_NAME}_SOURCES
 	PropertiesDialog.cpp
     ScreenCapture.cpp
     SettingsManager.cpp
-    TextChat.cpp
     UdpEchoServer.cpp
     UltraVNCService.cpp
     VirtualDisplay.cpp
@@ -118,7 +121,6 @@ target_link_libraries(${PROJECT_NAME}
 	PRIVATE unofficial-sodium::sodium
     libomnithread
     librdr
-    libudtcloud
     libzip32
     libzipunzip
     comctl32

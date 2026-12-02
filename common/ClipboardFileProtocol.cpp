@@ -1,0 +1,347 @@
+#include "ClipboardFileProtocol.h"
+
+#include <utility>
+
+namespace ClipboardFiles {
+namespace Wire {
+namespace {
+
+class Writer {
+public:
+    explicit Writer(std::vector<BYTE>& bytes) : bytes_(bytes) {}
+
+    void Number(uint64_t n, size_t count)
+    {
+        while (count)
+            bytes_.push_back(static_cast<BYTE>(n >> (--count * 8)));
+    }
+
+    void Files(const std::vector<Descriptor>& files)
+    {
+        Number(files.size(), 4);
+        for (const auto& file : files) {
+            Number(file.name.size(), 2);
+            for (const wchar_t unit : file.name)
+                Number(unit, 2);
+            Number(file.directory, 1);
+            Number(file.directory ? 0 : file.size, 8);
+            Number((uint64_t(file.written.dwHighDateTime) << 32) | file.written.dwLowDateTime, 8);
+        }
+    }
+
+private:
+    std::vector<BYTE>& bytes_;
+};
+
+class Reader {
+public:
+    explicit Reader(const std::vector<BYTE>& bytes) : bytes_(bytes) {}
+
+    uint64_t Number(size_t count)
+    {
+        if (!valid_ || Remaining() < count) {
+            valid_ = false;
+            return 0;
+        }
+        uint64_t n = 0;
+        while (count--)
+            n = (n << 8) | bytes_[position_++];
+        return n;
+    }
+
+    bool Files(std::vector<Descriptor>& files, size_t maximum, bool rootsOnly)
+    {
+        const size_t count = static_cast<size_t>(Number(4));
+        constexpr size_t minimumEntry = 2 + 2 + 1 + 8 + 8;
+        if (!count || count > maximum || count > Remaining() / minimumEntry)
+            return false;
+        files.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            const auto length = static_cast<size_t>(Number(2));
+            if (!length || length >= MAX_PATH || Remaining() < 2 * length + 17)
+                return false;
+            Descriptor file;
+            file.name.reserve(length);
+            for (size_t n = 0; n < length; ++n)
+                file.name.push_back(static_cast<wchar_t>(Number(2)));
+            const auto kind = Number(1);
+            file.directory = kind == 1;
+            file.size = Number(8);
+            const auto lastWrite = Number(8);
+            file.written.dwLowDateTime = static_cast<DWORD>(lastWrite);
+            file.written.dwHighDateTime = static_cast<DWORD>(lastWrite >> 32);
+            if (kind > 1 || (file.directory && file.size != 0) ||
+                !SafeDescriptor(file, rootsOnly))
+                return false;
+            files.push_back(std::move(file));
+        }
+        return valid_;
+    }
+
+    bool Data(std::vector<BYTE>& bytes)
+    {
+        if (!valid_ || Remaining() > ChunkBytes)
+            return false;
+        bytes.assign(bytes_.begin() + position_, bytes_.end());
+        position_ = bytes_.size();
+        return true;
+    }
+
+    bool Done() const { return valid_ && Remaining() == 0; }
+
+    static bool SafeDescriptor(const Descriptor& file, bool rootsOnly)
+    {
+        return file.size <= INT64_MAX && IsDescriptorName(file.name) &&
+            (!rootsOnly || file.name.find(L'\\') == std::wstring::npos);
+    }
+
+private:
+    size_t Remaining() const { return bytes_.size() - position_; }
+    const std::vector<BYTE>& bytes_;
+    size_t position_ = 0;
+    bool valid_ = true;
+};
+
+bool CheckLength(Command command, size_t length)
+{
+    switch (command) {
+    case Command::Refresh: return length == 0;
+    case Command::Offer: return length >= 13 && length <= MaxBodyBytes;
+    case Command::Begin: return length == 16;
+    case Command::Manifest: return length >= 12 && length <= MaxBodyBytes;
+    case Command::PasteStart: return length >= 12 && length <= MaxBodyBytes;
+    case Command::Read: return length == 28;
+    case Command::PasteRead: return length == 28;
+    case Command::Data: return length >= 12 && length <= 12 + ChunkBytes;
+    case Command::PasteData: return length >= 12 && length <= 12 + ChunkBytes;
+    case Command::Cancel: return length == 8;
+    case Command::Failed: return length == 16;
+    case Command::PasteError: return length == 16;
+    case Command::PastePrepare:
+    case Command::PasteReady:
+    case Command::PasteCancel: return length == 8;
+    case Command::PasteEnd: return length == 12;
+    }
+    return false;
+}
+
+bool CheckFiles(const std::vector<Descriptor>& files, size_t maximum, bool rootsOnly)
+{
+    if (files.empty() || files.size() > maximum)
+        return false;
+    for (const auto& file : files) {
+        if (!Reader::SafeDescriptor(file, rootsOnly))
+            return false;
+    }
+    return true;
+}
+
+bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packet)
+{
+    Reader input(body);
+    packet.command = header.command;
+    switch (header.command) {
+    case Command::Refresh:
+        break;
+    case Command::Offer: {
+        packet.offer = input.Number(8);
+        const auto cut = input.Number(1);
+        if (!packet.offer || cut > 1 || !input.Files(packet.files, MaxClipboardPaths, true))
+            return false;
+        packet.cut = cut != 0;
+        break;
+    }
+    case Command::Begin:
+        packet.offer = input.Number(8);
+        packet.task = input.Number(8);
+        if (!packet.offer || !packet.task)
+            return false;
+        break;
+    case Command::Manifest:
+    case Command::PasteStart:
+        packet.task = input.Number(8);
+        if (!packet.task || !input.Files(packet.files, MaxFileDescriptors, false))
+            return false;
+        break;
+    case Command::Read:
+    case Command::PasteRead:
+        packet.task = input.Number(8);
+        packet.request = static_cast<uint32_t>(input.Number(4));
+        packet.file = static_cast<uint32_t>(input.Number(4));
+        packet.offset = input.Number(8);
+        packet.length = static_cast<DWORD>(input.Number(4));
+        if (!packet.task || !packet.request || packet.file >= MaxFileDescriptors ||
+            packet.offset > INT64_MAX || !packet.length || packet.length > ChunkBytes)
+            return false;
+        break;
+    case Command::Data:
+    case Command::PasteData:
+        packet.task = input.Number(8);
+        packet.request = static_cast<uint32_t>(input.Number(4));
+        if (!packet.task || !packet.request || !input.Data(packet.bytes))
+            return false;
+        break;
+    case Command::Cancel:
+    case Command::PastePrepare:
+    case Command::PasteReady:
+    case Command::PasteCancel:
+        packet.task = input.Number(8);
+        if (!packet.task)
+            return false;
+        break;
+    case Command::Failed:
+    case Command::PasteError:
+        packet.task = input.Number(8);
+        packet.request = static_cast<uint32_t>(input.Number(4));
+        packet.error = static_cast<HRESULT>(input.Number(4));
+        if (!packet.task || !FAILED(packet.error))
+            return false;
+        break;
+    case Command::PasteEnd:
+        packet.task = input.Number(8);
+        packet.error = static_cast<HRESULT>(input.Number(4));
+        if (!packet.task || (packet.error != S_OK && !FAILED(packet.error)))
+            return false;
+        break;
+    }
+    return input.Done();
+}
+
+bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
+{
+    Writer output(frame);
+    switch (packet.command) {
+    case Command::Refresh:
+        return true;
+    case Command::Offer:
+        if (!packet.offer || !CheckFiles(packet.files, MaxClipboardPaths, true))
+            return false;
+        output.Number(packet.offer, 8);
+        output.Number(packet.cut, 1);
+        output.Files(packet.files);
+        return true;
+    case Command::Begin:
+        if (!packet.offer || !packet.task)
+            return false;
+        output.Number(packet.offer, 8);
+        output.Number(packet.task, 8);
+        return true;
+    case Command::Manifest:
+    case Command::PasteStart:
+        if (!packet.task || !CheckFiles(packet.files, MaxFileDescriptors, false))
+            return false;
+        output.Number(packet.task, 8);
+        output.Files(packet.files);
+        return true;
+    case Command::Read:
+    case Command::PasteRead:
+        if (!packet.task || !packet.request || packet.file >= MaxFileDescriptors ||
+            packet.offset > INT64_MAX || !packet.length || packet.length > ChunkBytes)
+            return false;
+        output.Number(packet.task, 8);
+        output.Number(packet.request, 4);
+        output.Number(packet.file, 4);
+        output.Number(packet.offset, 8);
+        output.Number(packet.length, 4);
+        return true;
+    case Command::Data:
+    case Command::PasteData:
+        if (!packet.task || !packet.request || packet.bytes.size() > ChunkBytes)
+            return false;
+        output.Number(packet.task, 8);
+        output.Number(packet.request, 4);
+        frame.insert(frame.end(), packet.bytes.begin(), packet.bytes.end());
+        return true;
+    case Command::Cancel:
+    case Command::PastePrepare:
+    case Command::PasteReady:
+    case Command::PasteCancel:
+        if (!packet.task)
+            return false;
+        output.Number(packet.task, 8);
+        return true;
+    case Command::Failed:
+    case Command::PasteError:
+        if (!packet.task || !FAILED(packet.error))
+            return false;
+        output.Number(packet.task, 8);
+        output.Number(packet.request, 4);
+        output.Number(static_cast<uint32_t>(packet.error), 4);
+        return true;
+    case Command::PasteEnd:
+        if (!packet.task || (packet.error != S_OK && !FAILED(packet.error)))
+            return false;
+        output.Number(packet.task, 8);
+        output.Number(static_cast<uint32_t>(packet.error), 4);
+        return true;
+    }
+    return false;
+}
+
+}
+
+bool IsSourceRequest(Command command)
+{
+    return command == Command::Refresh || command == Command::Begin ||
+        command == Command::Read || command == Command::Cancel;
+}
+
+bool IsTargetRequest(Command command)
+{
+    return command == Command::PastePrepare || command == Command::PasteStart ||
+        command == Command::PasteData || command == Command::PasteError || command == Command::PasteCancel;
+}
+
+bool ReadHeader(const BYTE (&bytes)[HeaderBytes], Header& header)
+{
+    if (bytes[0] != MessageType || bytes[1] != Version || bytes[3] != 0)
+        return false;
+    const auto command = static_cast<Command>(bytes[2]);
+    const size_t length = (uint32_t(bytes[4]) << 24) | (uint32_t(bytes[5]) << 16) |
+        (uint32_t(bytes[6]) << 8) | bytes[7];
+    if (!CheckLength(command, length))
+        return false;
+    header = {command, length};
+    return true;
+}
+
+bool Decode(const Header& header, const std::vector<BYTE>& body, Packet& packet)
+{
+    if (body.size() != header.bodySize || !CheckLength(header.command, header.bodySize))
+        return false;
+    try {
+        Packet result;
+        if (!ReadBody(header, body, result))
+            return false;
+        packet = std::move(result);
+        return true;
+    }
+    catch (const std::bad_alloc&) {
+        return false;
+    }
+}
+
+bool Encode(const Packet& packet, std::vector<BYTE>& frame)
+{
+    try {
+        std::vector<BYTE> result(HeaderBytes, 0);
+        result[0] = MessageType;
+        result[1] = Version;
+        result[2] = static_cast<BYTE>(packet.command);
+        if (!WriteBody(packet, result))
+            return false;
+        size_t length = result.size() - HeaderBytes;
+        for (size_t i = HeaderBytes; i > 4;) {
+            result[--i] = static_cast<BYTE>(length);
+            length >>= 8;
+        }
+        frame.swap(result);
+        return true;
+    }
+    catch (const std::bad_alloc&) {
+        return false;
+    }
+}
+
+}
+}

@@ -441,7 +441,6 @@ typedef struct {
 #define rfbSetScale 8 // Modif sf@2002
 #define rfbSetServerInput 9 // Modif rdv@2002
 #define rfbSetSW 10 // Modif rdv@2002
-#define rfbTextChat 11 // Modif sf@2002 - Text Chat - Bidirectionnal
 #define rfbKeepAlive 13 // 16 July 2008 jdp -- bidirectional
 #define rfbPalmVNCSetScaleFactor 0xF // PalmVNC 1.4 & 2.0 SetScale Factor message
 // adzm 2010-09 - Notify streaming DSM plugin support
@@ -453,6 +452,8 @@ typedef struct {
 // 100 sits in the largest unused client-to-server range (81-126), away from
 // both low-numbered legacy types and the 248-255 extension allocation front.
 #define rfbHighResolutionWheel 100
+// UltraVNC-LAN file clipboard extension, sent only after SetEncodings negotiation.
+#define rfbClipboardFiles 101
 #define rfbSetDesktopSize 251
 #define rfbMonitorInfo 252
 #define rfbSetMonitor 254
@@ -510,9 +511,10 @@ typedef struct {
 #define rfbEncodingpseudoSession    		0xFFFF8003
 #define rfbEncodingEnableIdleTime           0xFFFF8004
 #define rfbEncodingMonitorInfo              0xFFFF8005
-#define rfbEncodingUnicodeTextChat          0xFFFF8006
-#define rfbEncodingChatFileTransfer         0xFFFF8007
+#define rfbEncodingUltraVNCFileTransfer         0xFFFF8007
 #define rfbEncodingHighResolutionWheel      0xFFFF8008
+#define rfbEncodingClipboardFilesV1           0xFFFF8009
+#define rfbEncodingClipboardPasteV1           0xFFFF800A
 
 // Same encoder number as in tight 
 /*
@@ -1196,28 +1198,6 @@ typedef struct _rfbFileTransferMsg {
 
 
 /*-----------------------------------------------------------------------------
- * Modif sf@2002
- * TextChatMsg - Utilized to order the Text Chat mode on server or client
- * Bidirectional message
- */
-
-typedef struct _rfbTextChatMsg {
-    CARD8 type;			/* always rfbTextChat */
-    CARD8 pad1;         // Could be used later as an additionnal param
-    CARD16 pad2;		// Could be used later as text offset, for instance
-    CARD32 length;      // Specific values for Open, close, finished (-1, -2, -3)
-    /* followed by char text[length] */
-} rfbTextChatMsg;
-
-#define sz_rfbTextChatMsg 8
-
-#define rfbTextMaxSize		4096
-#define rfbTextChatOpen		0xFFFFFFFF 
-#define rfbTextChatClose	0xFFFFFFFE  
-#define rfbTextChatFinished 0xFFFFFFFD 
-
-
-/*-----------------------------------------------------------------------------
  * ExtendedDesktopSize server -> client message
  *
  * Informs the client of (re)size of framebuffer, provides information about
@@ -1328,8 +1308,9 @@ typedef struct {
 #define rfbServerRemoteInputsState  1
 #define rfbKeepAliveInterval        2
 #define rfbIdleInputTimeout				3
-#define rfbUnicodeTextChatState     4
 #define rfbHighResolutionWheelState  5
+#define rfbClipboardFilesState        6
+#define rfbClipboardPasteState        7
 
 typedef struct {
     CARD8   type;          /* always rfbServerState */
@@ -1390,7 +1371,6 @@ typedef union {
 	rfbResizeFrameBufferMsg rsfb;
 	rfbPalmVNCReSizeFrameBufferMsg prsfb; 
 	rfbFileTransferMsg ft;
-	rfbTextChatMsg tc;
     rfbServerStateMsg ss;
     rfbKeepAliveMsg kp;
 	rfbNotifyPluginStreamingMsg nsd;
@@ -1723,7 +1703,6 @@ typedef union {
 	rfbSetServerInputMsg sim;
 	rfbFileTransferMsg ft;
 	rfbSetSWMsg sw;
-	rfbTextChatMsg tc;
     rfbKeepAliveMsg kp;
 	rfbRequestSessionMsg rs;
 	rfbSetSessionMsg ss;

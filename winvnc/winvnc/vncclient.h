@@ -37,6 +37,9 @@ typedef SHORT vncClientId;
 #include <vector>
 #include <algorithm>
 #include <atomic>
+#include <deque>
+#include <memory>
+#include <mutex>
 #include "common/win32_helpers.h"
 
 typedef std::list<vncClientId> vncClientList;
@@ -52,11 +55,11 @@ typedef std::list<vncClientId> vncClientList;
 #include "rfbUpdateTracker.h"
 #include "vncbuffer.h"
 #include "vncencodemgr.h"
-#include "TextChat.h" // sf@2002 - Text Chat
 #include "common/ZipUnzip/MiniZipNG.h"
 //#include "timer.h"
 // adzm - 2010-07 - Extended clipboard
 #include "common/Clipboard.h"
+#include "common/ClipboardFiles.h"
 
 #include "MouseSimulator.h"
 
@@ -161,6 +164,8 @@ public:
 	// adzm - 2010-07 - Extended clipboard
 	virtual void UpdateClipTextEx(ClipboardData& clipboardData, CARD32 overrideFlags = 0);
 	bool SupportsExtendedClipboard() const { return m_clipboard.settings.m_bSupportsEx; }
+	bool HasFileClipboard() const { return m_hasFileClipboard.load(); }
+	void ObserveFileClipboard(std::shared_ptr<const ClipboardFiles::ClipboardPaths> selection);
 	void AcceptClipboardData(const ClipboardData& data);
 	virtual void UpdatePalette(bool lock);
 	virtual void UpdateLocalFormat(bool lock);
@@ -249,7 +254,6 @@ public:
 	virtual void SetScreenOffset(int x,int y, bool single_display);
 	virtual void InitialUpdate(bool value);
 
-	virtual TextChat* GetTextChatPointer() { return m_pTextChat; }; // sf@2002
 	virtual void SetUltraViewer(bool fTrue) { m_fUltraViewer = fTrue;};
 	virtual bool IsUltraViewer() { return m_fUltraViewer;};
 	bool singleExtendRequested() { return m_singleExtendMode; }
@@ -487,9 +491,12 @@ protected:
 	bool			m_jap;
 	bool			m_ForceCursorShape;
 	bool			m_unicode;
-	bool			m_supportsUnicodeTextChat;
 	bool			m_supportsHighResolutionWheel;
-	bool			m_supportsChatFileTransfer;
+	class FileClipboard;
+	std::mutex m_fileClipboardLock;
+	std::unique_ptr<FileClipboard> m_fileClipboard;
+	std::atomic<bool> m_hasFileClipboard{false};
+	std::deque<std::vector<BYTE>> m_fileClipboardReplies; // guarded by GetUpdateLock()
 	int				m_capability;
 	vncClientId		m_id;
 	long			m_lConnectTime;
@@ -618,8 +625,6 @@ protected:
 	BYTE* m_pRawCacheZipBuf;
 	unsigned int m_nRawCacheZipBufSize;
 
-	friend class TextChat; 
-	TextChat *m_pTextChat;	// Modif sf@2002 - Text Chat
 
 	bool m_fUltraViewer; // sf@2002 
 

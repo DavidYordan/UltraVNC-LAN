@@ -410,22 +410,15 @@ DesktopWndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 
 	case WM_DRAWCLIPBOARD:
 		// adzm - 2010-07 - Fix clipboard hangs
-		if (_this->can_be_hooked && !_this->m_settingClipboardViewer)
+		if (_this->can_be_hooked && !_this->m_settingClipboardViewer &&
+			_this->m_clipboard_active && GetClipboardOwner() != _this->Window())
 		{
-			// The clipboard contents have changed
-			if((GetClipboardOwner() != _this->Window()) &&
-				//_this->m_initialClipBoardSeen &&
-				_this->m_clipboard_active && !_this->m_server->IsThereFileTransBusy())
+			_this->m_server->ObserveFileClipboard();
+			if (!_this->m_server->IsThereFileTransBusy())
 			{
-				// adzm - 2010-07 - Extended clipboard
-				{
-					// only need a window when setting clipboard data
-					omni_mutex_lock l(_this->m_update_lock,277);
-					_this->m_server->UpdateClipTextEx(NULL);
-				}
+				omni_mutex_lock l(_this->m_update_lock,277);
+				_this->m_server->UpdateClipTextEx(NULL);
 			}
-
-			//_this->m_initialClipBoardSeen = TRUE;
 		}
 
 		if (_this->m_hnextviewer != NULL)

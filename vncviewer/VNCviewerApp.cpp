@@ -13,6 +13,7 @@
 #include "vncviewer.h"
 #include "VNCviewerApp.h"
 #include "Exception.h"
+#include "LowLevelHook.h"
 #include "UltraVNCHelperFunctions.h"
 #include "common/win32_helpers.h"
 using namespace helper;
@@ -67,6 +68,8 @@ VNCviewerApp::VNCviewerApp(HINSTANCE hInstance, LPTSTR szCmdLine) {
 		PostQuitMessage(1);
 	}
 	vnclog.Print(3, _T("Started and Winsock (v %d) initialised\n"), wsaData.wVersion);
+	LowLevelHook::Initialize(hInstance);
+
 }
 
 
@@ -114,10 +117,39 @@ void VNCviewerApp::DeregisterConnection(ClientConnection *pConn) {
 	PostQuitMessage(1);
 }
 
+std::vector<VNCviewerApp::ClipboardPeer> VNCviewerApp::FileClipboardPeers(const ClientConnection* target)
+{
+	std::vector<ClipboardPeer> peers;
+	omni_mutex_lock lock(m_clilistMutex);
+	for (const auto connection : m_clilist) {
+		if (!connection || connection == target)
+			continue;
+		auto session = connection->FileClipboardSession();
+		if (!session)
+			continue;
+		auto name = std::wstring(connection->m_host);
+		if (connection->m_port > 0)
+			name += L":" + std::to_wstring(connection->m_port);
+		peers.push_back({std::move(name), std::move(session)});
+	}
+	return peers;
+}
+
+bool VNCviewerApp::ManagedClipboard()
+{
+	omni_mutex_lock lock(m_clilistMutex);
+	for (const auto connection : m_clilist) {
+		if (connection && connection->FileClipboardSession())
+			return true;
+	}
+	return false;
+}
+
 // ----------------------------------------------
 
 
 VNCviewerApp::~VNCviewerApp() {
+	LowLevelHook::Release();
 		
 	
 	// Clean up winsock

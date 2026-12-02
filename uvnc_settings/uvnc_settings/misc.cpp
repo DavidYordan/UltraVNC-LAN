@@ -16,7 +16,6 @@
 extern LONG DisableTrayIcon;
 extern LONG Rdpmode;
 extern LONG DefaultScale;
-extern LONG Avilog;
 extern char path[512];
 extern LONG DebugMode;
 extern LONG DebugLevel;
@@ -87,41 +86,19 @@ BOOL CALLBACK DlgProcMISC(HWND hwnd, UINT uMsg,
 
 
 
-			if (Avilog)
-		   {
-			   if (strlen(path)==0)
-				{
-					char WORKDIR[MAX_PATH];
-				if (GetModuleFileName(NULL, WORKDIR, MAX_PATH))
-					{
-					char* p = strrchr(WORKDIR, '\\');
-					if (p == NULL) return true;
-					*p = '\0';
+			if (path[0] == '\0') {
+				char directory[MAX_PATH];
+				const DWORD length = GetModuleFileName(NULL, directory, _countof(directory));
+				if (length && length < _countof(directory)) {
+					char* slash = strrchr(directory, '\\');
+					if (slash) {
+						*slash = '\0';
+						strcpy_s(path, _countof(path), directory);
 					}
-					strcpy(path,WORKDIR);
 				}
-
-			   SetDlgItemText(hwnd, IDC_EDIT_PATH, path);
-			   EnableWindow(GetDlgItem(hwnd, IDC_EDIT_PATH), true);
-			   CheckDlgButton(hwnd, IDC_VIDEO, BST_CHECKED);
-		   }
-		   else
-		   {
-			   if (strlen(path)==0)
-				{
-					char WORKDIR[MAX_PATH];
-				if (GetModuleFileName(NULL, WORKDIR, MAX_PATH))
-					{
-					char* p = strrchr(WORKDIR, '\\');
-					if (p == NULL) return true;
-					*p = '\0';
-					}
-					strcpy(path,WORKDIR);
-				}
-			   SetDlgItemText(hwnd, IDC_EDIT_PATH, path);
-			   EnableWindow(GetDlgItem(hwnd, IDC_EDIT_PATH), false);
-			   CheckDlgButton(hwnd, IDC_VIDEO, BST_UNCHECKED);
-		   }
+			}
+			SetDlgItemText(hwnd, IDC_EDIT_PATH, path);
+			EnableWindow(GetDlgItem(hwnd, IDC_EDIT_PATH), (DebugMode & 2) != 0);
 
 			initdone6=true;
 			return TRUE;
@@ -149,7 +126,6 @@ BOOL CALLBACK DlgProcMISC(HWND hwnd, UINT uMsg,
 				kickrdp=IsDlgButtonChecked(hwnd, IDC_KICKRDP);
 				DefaultScale=GetDlgItemInt(hwnd, IDC_SCALE, NULL, FALSE);
 				if (DefaultScale < 1 || DefaultScale > 9) DefaultScale = 1;
-				Avilog=IsDlgButtonChecked(hwnd, IDC_VIDEO);
 				GetDlgItemText(hwnd, IDC_EDIT_PATH, path,512);
 				GetDlgItemText(hwnd, IDC_SCL, servicecmdline,256);
 				bool log_checked=IsDlgButtonChecked(hwnd, IDC_LOG);
@@ -212,29 +188,6 @@ BOOL CALLBACK DlgProcMISC(HWND hwnd, UINT uMsg,
 
 			}
 			break;
-		case IDC_VIDEO:
-			{
-				if (IsDlgButtonChecked(hwnd, IDC_VIDEO))
-				   {
-					   EnableWindow(GetDlgItem(hwnd, IDC_EDIT_PATH), true);
-					   
-				   }
-				   else
-				   {
-					   EnableWindow(GetDlgItem(hwnd, IDC_EDIT_PATH), false);
-					   
-				   }
-				break;
-			}
-		case IDC_CLEAR:
-			{
-				char WORKDIR[MAX_PATH];
-				strcpy(WORKDIR,path);
-				strcat(WORKDIR,"\\");
-				strcat(WORKDIR,"codec.cfg");
-				DeleteFile(WORKDIR);
-				break;
-			}
 		
 		}
 		return 0;	

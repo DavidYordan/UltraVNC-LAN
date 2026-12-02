@@ -21,8 +21,12 @@ class VNCviewerApp;
 #define MAX_CONNECTIONS 128
 
 #include "ClientConnection.h"
+#include <memory>
+#include <string>
+#include <vector>
 
 class ClientConnection;
+namespace ClipboardFiles { class RemoteSession; }
 
 class VNCviewerApp {
 public:
@@ -39,6 +43,12 @@ public:
 	// will close unless in listening mode.
 	void RegisterConnection(ClientConnection *pConn);
 	void DeregisterConnection(ClientConnection *pConn);
+	struct ClipboardPeer {
+		std::wstring name;
+		std::shared_ptr<ClipboardFiles::RemoteSession> session;
+	};
+	std::vector<ClipboardPeer> FileClipboardPeers(const ClientConnection* target);
+	bool ManagedClipboard();
 	
 	VNCOptions m_options;
 	HINSTANCE  m_instance;

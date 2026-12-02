@@ -39,7 +39,6 @@
 #define IDB_BITMAP5                     151
 #define IDB_BITMAP6                     152
 #define IDI_NET                         153
-#define IDD_TEXTCHAT_DLG                154
 #define IDB_BITMAP2                     155
 #define IDB_BITMAP3                     156
 #define IDD_CUSTUM_KEY                  157
@@ -77,13 +76,10 @@
 #define IDD_SESSIONSELECTOR             210
 #define IDB_FITSCREEN                   211
 #define IDB_NOSCALE                     212
-#define IDB_PHOTO                       213
 #define IDB_SWITCHMONITOR               214
-#define IDD_SAVEIMAGE                   216
 #define IDB_EXPAND                      218
 #define IDB_COLLAPS                     219
 #define IDB_BITMAP1                     231
-#define IDB_CHAT                        238
 #define IDB_BITMAP8                     240
 #define IDB_FT                          240
 #define IDD_USER_NAME                   604
@@ -157,7 +153,6 @@
 #define IDC_REFRESH_REMOTE              1079
 #define IDC_PLUGIN_CHECK                1090
 #define IDC_COMBO1                      1091
-#define IDC_IMAGEFORMAT                 1091
 #define IDC_PLUGINS_COMBO               1092
 #define IDC_SCALE_CB                    1093
 #define IDC_PLUGIN_BUTTON               1094
@@ -192,7 +187,6 @@
 #define IDC_WARNING                     1121
 #define IDC_PERSITENT_CHECK             1122
 #define IDC_PERSISTENT_CHECK            1123
-#define IDC_CHATAREA_EDIT               1124
 #define IDC_SEND_B                      1125
 #define IDC_LOADPROFILE_B               1126
 #define IDC_AUTOSCALING_CHECK           1127
@@ -261,11 +255,9 @@
 #define IDC_LISTENPORT                  1177
 #define IDC_EDITCUSTOMMESSAGE           1177
 #define IDC_MOUSE_THROTTLE              1178
-#define IDC_FOLDER                      1179
 #define IDC_COMBO2                      1180
 #define IDC_SCREEN                      1181
 #define IDC_SERVER_RECON_TIME           1183
-#define IDC_PREFIX                      1184
 #define IDC_RADIO3                      1185
 #define IDC_RADIO_NOVIRT                1185
 #define IDC_RADIOBRIDGE                 1185
@@ -294,8 +286,6 @@
 #define IDC_SAVESIZE                    2024
 #define IDC_FTTIMEOUT                   2026
 #define IDC_FPS                         2027
-#define IDC_SNAPSHOTFOLDER              2028
-#define IDC_BROWSE                      2029
 #define IDC_DEFAULTBOX                  2030
 #define IDC_EXPAND                      2031
 #define IDC_SHOWOPTIONS                 2032
@@ -371,10 +361,7 @@
 #define ID_BUTTON_DINPUT                50018
 #define IDS_BUTTON_DBUTTON              50019
 #define ID_BUTTON_DBUTTON               50019
-#define ID_BUTTON_SW                    50020
 #define ID_BUTTON_DESKTOP               50021
-#define ID_BUTTON_TEXTCHAT              50022
-#define IDS_WARNING                     50022
 #define ID_CLEAR_SAVED_PASSWORD         50025
 #define ID_CONN_TYPECLIPBOARD           50990
 #define ID_BUTTON_TYPECLIP              50991
@@ -475,11 +462,9 @@
 #define IDS_H30                         50108
 #define ID_INPUT                        50109
 #define IDS_H31                         50109
-#define ID_SW                           50110
 #define IDS_H32                         50110
 #define ID_DESKTOP                      50111
 #define IDS_H33                         50111
-#define ID_TEXTCHAT                     50112
 #define IDS_H34                         50112
 #define IDS_H35                         50113
 #define IDS_H36                         50114
@@ -528,11 +513,8 @@
 #define IDS_L10                         50157
 #define IDS_L11                         50158
 #define IDS_L12                         50159
-#define IDS_L13                         50160
 #define IDS_L14                         50161
-#define IDS_L15                         50162
 #define IDS_L16                         50163
-#define IDS_L17                         50164
 #define IDS_L18                         50165
 #define IDS_L19                         50166
 #define IDS_L20                         50167
@@ -596,12 +578,7 @@
 #define IDS_L78                         50225
 #define IDS_L79                         50226
 #define IDS_L80                         50227
-#define IDS_L81                         50228
-#define IDS_L82                         50229
-#define IDS_L83                         50230
-#define IDS_L84                         50231
 #define IDS_L85                         50232
-#define IDS_L86                         50233
 #define IDS_L87                         50234
 #define IDS_L88                         50235
 #define IDS_L89                         50236
@@ -683,11 +660,8 @@
 #define IDS_N1                          50309
 #define IDS_N2                          50310
 #define IDS_N3                          50311
-#define IDS_N4                          50312
-#define IDS_N5                          50313
 #define IDS_N6                          50314
 #define IDS_N7                          50315
-#define IDS_N8                          50316
 #define IDS_N9                          50317
 #define IDS_N10                         50318
 #define IDS_N11                         50319
@@ -709,6 +683,17 @@
 #define IDS_L97                         50410
 #define IDS_L98                         50411
 #define IDS_L99                         50412
+#define IDS_FILE_PASTE                   50413
+#define IDS_FILE_PASTE_UNAVAILABLE       50414
+#define IDS_FILE_PASTE_EMPTY             50415
+#define IDS_FILE_PASTE_CONFIRM           50416
+#define IDS_FILE_PASTE_CUT               50417
+#define IDS_FILE_PASTE_ACTIVE            50418
+#define IDS_FILE_PASTE_TARGET            50419
+#define IDS_FILE_PASTE_CHANGED           50420
+#define IDS_FILE_PASTE_CLIPBOARD         50421
+#define IDS_FILE_PASTE_FAILED            50422
+#define ID_FILE_PASTE                    50992
 
 // Next default values for new objects
 // 

@@ -18,6 +18,8 @@
     <VcpkgEnabled>false</VcpkgEnabled>
     <ClipboardDependencies Condition="'$(ClipboardDependencies)'=='' and Exists('$(ProjectDir)..\vcpkg_installed\x64-windows-static\include\zlib.h')">$(ProjectDir)..\vcpkg_installed\x64-windows-static</ClipboardDependencies>
     <ClipboardDependencies Condition="'$(ClipboardDependencies)'==''">$(ProjectDir)..\vcpkg_installed\x64-windows-static\x64-windows-static</ClipboardDependencies>
+    <ClipboardZlibLibrary Condition="Exists('$(ClipboardDependencies)\lib\libzs.lib')">libzs.lib</ClipboardZlibLibrary>
+    <ClipboardZlibLibrary Condition="'$(ClipboardZlibLibrary)'==''">zlib.lib</ClipboardZlibLibrary>
     <OutDir>$(ProjectDir)..\build\clipboard-tests\</OutDir>
     <IntDir>$(OutDir)obj\</IntDir>
   </PropertyGroup>
@@ -32,13 +34,19 @@
     </ClCompile>
     <Link>
       <AdditionalLibraryDirectories>$(ClipboardDependencies)\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>zlib.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(ClipboardZlibLibrary);user32.lib;shell32.lib;ole32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Console</SubSystem>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="clipboard.cpp" />
+    <ClCompile Include="clipboard_files.cpp" />
     <ClCompile Include="..\common\Clipboard.cpp"><ObjectFileName>$(IntDir)ClipboardCommon.obj</ObjectFileName></ClCompile>
+    <ClCompile Include="..\common\ClipboardFiles.cpp" />
+    <ClCompile Include="..\common\ClipboardFileProtocol.cpp" />
+    <ClCompile Include="..\common\ClipboardFileRemote.cpp" />
+    <ClCompile Include="..\common\ClipboardFilePaste.cpp" />
+    <ClCompile Include="..\common\ClipboardFileSession.cpp" />
     <ClCompile Include="..\rdr\ZlibInStream.cxx" />
     <ClCompile Include="..\rdr\ZlibOutStream.cxx" />
   </ItemGroup>

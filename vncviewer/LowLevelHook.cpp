@@ -15,336 +15,193 @@
 
 #include "LowLevelHook.h"
 #include "res/resource.h"
-#include "common/win32_helpers.h"
 
-HWND LowLevelHook::g_hwndVNCViewer=NULL;
-DWORD LowLevelHook::g_VncProcessID=0;
-//BOOL  LowLevelHook::g_fHookActive=FALSE;
-HHOOK LowLevelHook::g_HookID=0;
-BOOL  LowLevelHook::g_fCheckScrollLock=TRUE;
-BOOL  LowLevelHook::g_fScrollLock=FALSE;
-HANDLE LowLevelHook::g_hThread=NULL;
-DWORD LowLevelHook::g_nThreadID=0;
+namespace {
+	const wchar_t remoteInputProperty[] = L"UltraVNC-LAN.RemoteInput";
+	HANDLE hookThread = nullptr;
+	DWORD hookThreadId = 0;
 
-BOOL LowLevelHook::Initialize(HWND hwndMain)
-{
-        HINSTANCE hInstance = NULL ;
+	struct HookStartup {
+		HINSTANCE instance;
+		HANDLE ready;
+	};
 
-        g_hwndVNCViewer = NULL ;
-        //g_fHookActive = GetCurrentScrollLockState() ;
-        g_VncProcessID = 0 ;
-        g_HookID = 0 ;
-		g_fScrollLock=FALSE;
-        g_fCheckScrollLock = TRUE;
+	HWND FocusedRemoteViewport()
+	{
+		const HWND foreground = GetForegroundWindow();
+		DWORD process = 0;
+		const DWORD thread = GetWindowThreadProcessId(foreground, &process);
+		if (!thread || process != GetCurrentProcessId())
+			return nullptr;
 
-        //Store our window's handle
-        g_hwndVNCViewer = hwndMain;
-        if (g_hwndVNCViewer==NULL)
-                return FALSE;
+		GUITHREADINFO info = {};
+		info.cbSize = sizeof(info);
+		if (!GetGUIThreadInfo(thread, &info) || !info.hwndFocus ||
+			GetAncestor(info.hwndFocus, GA_ROOT) != foreground ||
+			!GetPropW(info.hwndFocus, remoteInputProperty))
+			return nullptr;
 
+		return info.hwndFocus;
+	}
 
-        //Get the HInstacne of this window
-        //(required because LowLevel-Keyboard-Hook must be global, 
-        // and need the HMODULE parameter in SetWindowsHookEx)
-        hInstance = helper::SafeGetWindowInstance(g_hwndVNCViewer);
-        if (hInstance==NULL)
-                return FALSE;
+	bool ForwardPrintScreen(HWND viewport, WPARAM message, const KBDLLHOOKSTRUCT& key, bool down)
+	{
+		static bool pressed = false;
+		static HWND pressedIn = nullptr;
+		const bool freshPress = down && !pressed;
+		pressed = down;
 
-        //
-        //Store the ProcessID of the VNC window.
-        //this will prevent the keyboard hook procedure to interfere
-        //with keypressed in other processes' windows
-        GetWindowThreadProcessId(g_hwndVNCViewer,&g_VncProcessID);
+		if (freshPress)
+			pressedIn = viewport;
 
-		// adzm 2009-09-25 - Install the hook on a different thread. We recieve the hook callbacks via the message pump, so
-		// by using it on the main connection thread, it could be delayed due to File Transfers, etc. So now we have a dedicated
-		// thread that handles the low level keyboard hook.
-		g_hThread = CreateThread(NULL, 0, HookThreadProc, hInstance, 0, &g_nThreadID);
+		const HWND destination = pressedIn;
+		if (!down)
+			pressedIn = nullptr;
+		if (!destination)
+			return false;
 
-		/*
-        //Try to set the hook procedure
-        g_HookID = SetWindowsHookEx(WH_KEYBOARD_LL,VncLowLevelKbHookProc,hInstance,0);
-        if (g_HookID==0) {
+		// The connection releases its keys on focus loss. Keep the rest of this
+		// key press away from the local desktop and any newly focused session.
+		if (destination != viewport)
+			return true;
 
-                DWORD dw = GetLastError();
+		DWORD keyData = 1 | ((key.scanCode & 0xff) << 16);
+		if (key.flags & LLKHF_EXTENDED)
+			keyData |= 1u << 24;
+		if (key.flags & LLKHF_ALTDOWN)
+			keyData |= 1u << 29;
+		if (!down)
+			keyData |= 3u << 30;
 
-                //TODO:
-                //Analyze why the error occured (might be because we're under Win98/95/ME?)
-                return FALSE ;
-        }
-		*/
-        
-        return TRUE;
-}
-
-// adzm 2009-09-25 - Hook events handled on this thread
-DWORD WINAPI LowLevelHook::HookThreadProc(LPVOID lpParam)
-{	
-	HINSTANCE hInstance = (HINSTANCE)lpParam;
-
-	MSG msg;
-	BOOL bRet;
-
-	// ensure message queue
-	PeekMessage(&msg, NULL, WM_USER, WM_USER, PM_NOREMOVE);
-	
-    //Try to set the hook procedure
-    g_HookID = SetWindowsHookEx(WH_KEYBOARD_LL,VncLowLevelKbHookProc,hInstance,0);
-    if (g_HookID==0) {
-        DWORD dw = GetLastError();
-
-        //TODO:
-        //Analyze why the error occured (might be because we're under Win98/95/ME?)
-        //return FALSE ;
-    }
-
-	while( (bRet = GetMessage( &msg, NULL, 0, 0 )) != 0)
-	{ 
-		if (bRet == -1)
-		{
-			// handle the error and possibly exit
-		} else if (msg.message == WM_USER+1) {
-			PostQuitMessage(0);
-		} else {
-			TranslateMessage(&msg); 
-			DispatchMessage(&msg); 
+		if (PostMessageW(destination, static_cast<UINT>(message), VK_SNAPSHOT, keyData))
+			return true;
+		if (freshPress) {
+			pressedIn = nullptr;
+			return false;
 		}
+		return true;
 	}
 
-	CloseHandle(g_hThread);
-	g_hThread = NULL;
+	LRESULT CALLBACK KeyboardHook(int code, WPARAM message, LPARAM data)
+	{
+		if (code != HC_ACTION)
+			return CallNextHookEx(nullptr, code, message, data);
 
-	return 0;
-}
+		const auto& key = *reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
+		const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+		const HWND viewport = FocusedRemoteViewport();
 
-BOOL LowLevelHook::Release()
-{
-	/*
-        if (g_HookID!=0) {
-                return UnhookWindowsHookEx(g_HookID);
-        }
-        return FALSE;
-	*/
+		if (key.vkCode == VK_SNAPSHOT) {
+			if (ForwardPrintScreen(viewport, message, key, down))
+				return 1;
+			return CallNextHookEx(nullptr, code, message, data);
+		}
+		if (!viewport)
+			return CallNextHookEx(nullptr, code, message, data);
 
-	// adzm 2009-09-25 - Post a message to the thread to terminate
-	if (g_hThread) {
-		PostThreadMessage(g_nThreadID, WM_USER+1, 0, 0);
-		g_nThreadID = 0;
-		CloseHandle(g_hThread);
-		g_hThread = NULL;
+		const HWND frame = GetAncestor(viewport, GA_ROOT);
+		const bool captureSpecialKeys = (GetKeyState(VK_SCROLL) & 1) != 0;
+		const bool altDown = (key.flags & LLKHF_ALTDOWN) != 0;
+		if (!captureSpecialKeys) {
+			if (key.vkCode == VK_SPACE && altDown) {
+				if (!down)
+					PostMessageW(frame, WM_SYSCOMMAND, SC_KEYMENU, VK_SPACE);
+				return 1;
+			}
+			return CallNextHookEx(nullptr, code, message, data);
+		}
+
+		UINT command = 0;
+		switch (key.vkCode) {
+		case VK_PAUSE:
+			if (down)
+				command = ID_FULLSCREEN;
+			break;
+		case VK_LCONTROL:
+		case VK_RCONTROL:
+			command = down ? ID_CONN_CTLDOWN : ID_CONN_CTLUP;
+			break;
+		case VK_LMENU:
+		case VK_RMENU:
+			command = down ? ID_CONN_ALTDOWN : ID_CONN_ALTUP;
+			break;
+		case VK_LWIN:
+			command = down ? ID_VK_LWINDOWN : ID_VK_LWINUP;
+			break;
+		case VK_RWIN:
+			command = down ? ID_VK_RWINDOWN : ID_VK_RWINUP;
+			break;
+		case VK_APPS:
+			command = down ? ID_VK_APPSDOWN : ID_VK_APPSUP;
+			break;
+		case VK_TAB:
+			if (altDown) {
+				if (down)
+					PostMessageW(viewport, WM_KEYDOWN, VK_TAB, 0);
+				return 1;
+			}
+			break;
+		case VK_ESCAPE:
+			if (altDown)
+				return 1;
+			break;
+		}
+
+		if (command && PostMessageW(frame, WM_SYSCOMMAND, command, 0))
+			return 1;
+		return CallNextHookEx(nullptr, code, message, data);
 	}
-	return FALSE;
-}
 
-BOOL LowLevelHook::GetCurrentScrollLockState() 
-{
-	/*
-  BYTE keyState[256];
-  GetKeyboardState((LPBYTE)&keyState);
-  BYTE scrollState = keyState[VK_SCROLL];
-  return (keyState[VK_SCROLL] & 1) ? TRUE : FALSE;
-  */
+	DWORD WINAPI RunKeyboardHook(LPVOID parameter)
+	{
+		const auto startup = *static_cast<const HookStartup*>(parameter);
+		MSG message;
+		PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
+		const HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardHook, startup.instance, 0);
+		SetEvent(startup.ready);
+		if (!hook)
+			return 0;
 
-	// adzm 2009-09-25 - Use GetKeyState rather than GetKeyboardState
-	SHORT keyState = GetKeyState(VK_SCROLL);
-	return (keyState & 1) ? TRUE : FALSE;
-}
-
-// adzm 2009-09-25 - Different way to check the scroll lock state. Only query if we know it has changed.
-BOOL LowLevelHook::CheckScrollLock()
-{
-	if (g_fCheckScrollLock) {
-		g_fScrollLock = GetCurrentScrollLockState();
-		g_fCheckScrollLock = FALSE;
+		while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+			TranslateMessage(&message);
+			DispatchMessageW(&message);
+		}
+		UnhookWindowsHookEx(hook);
+		return 0;
 	}
-
-	return g_fScrollLock;
 }
 
-LRESULT CALLBACK LowLevelHook::VncLowLevelKbHookProc(INT nCode, WPARAM wParam, LPARAM lParam)
+void LowLevelHook::Initialize(HINSTANCE instance)
 {
-        //if set to TRUE, the key-pressed message will NOT be passed on to windows.
-    BOOL fHandled = FALSE;
+	const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	if (!ready)
+		return;
+	HookStartup startup = {instance, ready};
+	hookThread = CreateThread(nullptr, 0, RunKeyboardHook, &startup, 0, &hookThreadId);
+	if (hookThread) {
+		const HANDLE signals[] = {ready, hookThread};
+		WaitForMultipleObjects(_countof(signals), signals, FALSE, INFINITE);
+	}
+	CloseHandle(ready);
+}
 
-        BOOL fKeyDown = FALSE;
+void LowLevelHook::Release()
+{
+	if (!hookThread)
+		return;
+	PostThreadMessageW(hookThreadId, WM_QUIT, 0, 0);
+	WaitForSingleObject(hookThread, INFINITE);
+	CloseHandle(hookThread);
+	hookThread = nullptr;
+	hookThreadId = 0;
+}
 
-    if (nCode == HC_ACTION) {
-        KBDLLHOOKSTRUCT *pkbdllhook = (KBDLLHOOKSTRUCT *)lParam;
-
-                DWORD ProcessID ;
-
-                //Get the process ID of the Active Window
-                //(The window with the input focus)
-				//HWND hwndCurrent = GetFocus();
-				// adzm 2009-09-25 - GetFocus can return NULL even if a window is in the foreground.
-				HWND hwndCurrent = GetForegroundWindow();
-                GetWindowThreadProcessId(hwndCurrent,&ProcessID);
-
-                fKeyDown = ( (wParam==WM_KEYDOWN) || (wParam==WM_SYSKEYDOWN) );
-
-				// adzm 2009-09-25 - We want to know if scroll lock was pressed regardless whether the VNC window
-				// is the current foreground window. Set a flag to ensure the state is checked next time we ask.
-				if (pkbdllhook->vkCode == VK_SCROLL) {
-                    if (!fKeyDown) {
-						g_fCheckScrollLock = TRUE;
-                    }
-				}
-
-                //only if this is "our" process (UltraVNC Viewer's process)
-                //we should intecept the key-presses
-				// adzm 2009-09-25 - Call CheckScrollLock() which will query the scroll lock state if necessary
-                if (ProcessID==g_VncProcessID) {
-                        switch (pkbdllhook->vkCode)
-                        {
-                                //Print Screen Key 
-                                //      Request Full screen Update
-                                //      Simulate a "Request Refresh" from the System Menu
-                        case VK_SNAPSHOT:
-                                if (fKeyDown && CheckScrollLock()) {
-                                        PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_REQUEST_REFRESH,0);
-                                        fHandled = TRUE;
-                                }
-                                break ;
-
-                                //Pause Key 
-                                //      Toggle FullScreen On/Off
-                                //      Simulate a "FullScreen" from the System Menu
-                        case VK_PAUSE:
-                                if (fKeyDown && CheckScrollLock()) {
-                                        PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_FULLSCREEN,0);
-                                        fHandled = TRUE;
-                                }
-                                break ;
-
-
-                                //Left or Right CONTROL keys
-                                //      Simulate a "Send CONTROL up/down" from the System Menu
-                        case VK_LCONTROL:
-                        case VK_RCONTROL:
-                                if (CheckScrollLock()) {
-                                        if(fKeyDown)
-                                                PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_CONN_CTLDOWN,0);
-                                        else
-                                                PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_CONN_CTLUP,0);
-                                        fHandled = TRUE;
-                                }
-                                break;
-
-                                //Either Left or Right ALT keys
-                                //      Simulate a "Send ALT up/down" from the System Menu
-                        case VK_LMENU:
-                        case VK_RMENU:
-                                if (CheckScrollLock()) {
-                                        if(fKeyDown)
-                                                PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_CONN_ALTDOWN,0);
-                                        else
-                                                PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_CONN_ALTUP,0);
-                                        fHandled = TRUE;
-                                }
-                                break;
-                        case VK_LWIN:
-                                if (CheckScrollLock()) {
-                                        if(fKeyDown)
-                                                PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_VK_LWINDOWN,0);
-                                        else
-                                                PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_VK_LWINUP,0);
-                                        fHandled = TRUE;
-                                }
-                                break;
-						case VK_RWIN:
-                                if (CheckScrollLock()) {
-                                        if(fKeyDown)
-                                                PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_VK_RWINDOWN,0);
-                                        else
-                                                PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_VK_RWINUP,0);
-                                        fHandled = TRUE;
-                                }
-                                break;
-						case VK_APPS:
-                                if (CheckScrollLock()) {
-                                        if(fKeyDown)
-                                                PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_VK_APPSDOWN,0);
-                                        else
-                                                PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,ID_VK_APPSUP,0);
-                                        fHandled = TRUE;
-                                }
-                                break; 
-
-
-
-
-                                //Scroll Lock = Turn the whole thing on or off
-                                //This is a little tricky hack:
-                                //Windows sets the scroll-lock LED on or off when the user PRESSes the scroll-lock key.
-                                //We'll check the LED state when the user RELEASEs the key, so the LED is already set.
-                                //If the LED/ScrollLock is ON, we'll activate the special key interception.
-								/*
-                        case VK_SCROLL:
-                                if (!fKeyDown) {
-                                        g_fHookActive = GetCurrentScrollLockState(); 
-                                }
-                                break;
-								*/
-
-
-                                //SPACEBAR = When key interception is Active, no special handling is required for 'spacebar'.
-                                //But when key interception is turned off, I want ALT+SPACE to open the UltraVNC Viewer's System Menu.
-                        case VK_SPACE:
-                                if (!CheckScrollLock()) {
-                                        if (pkbdllhook->flags & LLKHF_ALTDOWN) {
-                                                if(!fKeyDown)
-                                                        PostMessage(g_hwndVNCViewer,WM_SYSCOMMAND,0xF100,0x20); 
-
-                                                fHandled = TRUE;
-                                        }
-                                }
-                                break ;
-
-
-                                
-                                //TAB = If the user presses ALT+TAB, we must block the TAB key (fHandled=TRUE),
-                                //Otherwise windows (on the UltraVNC Viewer's side) will switch to another application.
-                                //But because we block the TAB key, the 'ClientConnection' window won't know to send
-                                //a TAB key to the VNCServer. so we simulate a TAB key pressed. 
-                                //(The ALT key down was already sent to the VNCServer when the user pressed ALT)
-                        case VK_TAB:
-                                if (CheckScrollLock()) {
-                                        if (pkbdllhook->flags & LLKHF_ALTDOWN) {
-                                                if(fKeyDown)
-                                                        PostMessage(g_hwndVNCViewer,WM_KEYDOWN,VK_TAB,0);
-
-                                                /* Implementation Note:
-                                                   Don't send the Key-UP event, it confuses Windows on the server side.
-                                                   (It makes Windows switch TWO applications at a time). 
-
-                                                   This way it works OK on servers running Win98, Win2K, WinXP and Linux+IceWM.
-                                                   Should test it with more servers to make sure it's OK.
-                                                */
-                                                fHandled = TRUE;
-                                        }
-                                }
-                                break;
-
-                                //ESCAPE = ALT+ESC is also a way to switch application, so we block the ESCAPE key,
-                                //Otherwise windows (on the UltraVNC Viewer's side) will switch to another application.
-                                //Transmitting the ALT+ESCAPE combination to a VNCServer running Windows doesn't work
-                                //very well, so for now, we'll just block the ALT+ESCAPE combination.
-                                //(CTRL+ESC work OK, BTW)
-                case VK_ESCAPE:
-                                if (CheckScrollLock()) {
-                                        if (pkbdllhook->flags & LLKHF_ALTDOWN) {
-                                                fHandled = TRUE;
-                                        }
-                                }
-                                break;
-
-
-                        } //switch(pkbdllhook->vkCode)
-
-                } // if (ProcessID == g_VncProcesID)
-
-        } // if (nCode==HT_ACTION)
-
-        //Call the next hook, if we didn't handle this message
-    return (fHandled ? TRUE : CallNextHookEx(g_HookID, nCode, wParam, lParam));
+void LowLevelHook::SetRemoteInputEnabled(HWND viewport, bool enabled)
+{
+	if (!viewport)
+		return;
+	if (enabled)
+		SetPropW(viewport, remoteInputProperty, reinterpret_cast<HANDLE>(1));
+	else
+		RemovePropW(viewport, remoteInputProperty);
 }
