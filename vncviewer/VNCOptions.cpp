@@ -251,28 +251,54 @@ VNCOptions::VNCOptions()
 	m_HideEndOfStreamError = false;
 	
 	setDefaultOptionsFileName(m_optionfile);
+	ReadLanguagePreference(m_optionfile, m_language);
 	LoadOptions(getDefaultOptionsFileName());
+}
+
+static bool PortableOptionsFileName(wchar_t (&filename)[MAX_PATH])
+{
+	const DWORD length = GetModuleFileNameW(nullptr, filename, ARRAYSIZE(filename));
+	if (!length || length >= ARRAYSIZE(filename))
+		return false;
+	wchar_t* directoryEnd = wcsrchr(filename, L'\\');
+	if (!directoryEnd)
+		return false;
+	const auto remaining = ARRAYSIZE(filename) - (directoryEnd - filename);
+	return wcscpy_s(directoryEnd, remaining, L"\\options.vnc") == 0;
+}
+
+void VNCOptions::ReadLanguagePreference(const wchar_t* optionsFile, wchar_t (&language)[32])
+{
+	language[0] = L'\0';
+	if (optionsFile && optionsFile[0])
+		GetPrivateProfileStringW(L"options", L"language", L"", language, ARRAYSIZE(language), optionsFile);
+	if (!language[0]) {
+		wchar_t userOptions[MAX_PATH] = {};
+		if (SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, userOptions) == S_OK &&
+			wcsnlen_s(userOptions, ARRAYSIZE(userOptions)) + ARRAYSIZE(L"\\UltraVNC\\options.vnc") <= ARRAYSIZE(userOptions)) {
+			wcscat_s(userOptions, L"\\UltraVNC\\options.vnc");
+			GetPrivateProfileStringW(L"options", L"language", L"", language, ARRAYSIZE(language), userOptions);
+		}
+	}
+	if (!language[0]) {
+		wchar_t portableOptions[MAX_PATH] = {};
+		if (PortableOptionsFileName(portableOptions))
+			GetPrivateProfileStringW(L"options", L"language", L"", language, ARRAYSIZE(language), portableOptions);
+	}
+	wcscpy_s(language, _wcsicmp(language, L"zh") == 0 ? L"zh" : L"en");
 }
 
 void VNCOptions::setDefaultOptionsFileName(wchar_t* optionfile)
 {
-	TCHAR szFileName[MAX_PATH];
-	if (GetModuleFileNameW(NULL, szFileName, MAX_PATH)) {
-		TCHAR* p = wcsrchr(szFileName, L'\\');
-		if (p == NULL) return;
-		*p = L'\0';
-		wcscat_s(szFileName, _countof(szFileName), L"\\options.vnc");
-	}
-	HANDLE m_hDestFile = CreateFileW(szFileName, GENERIC_WRITE | GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-	bool fAlreadyExists = (GetLastError() == ERROR_ALREADY_EXISTS);
-	if (fAlreadyExists) {
-		CloseHandle(m_hDestFile);
-		m_hDestFile = CreateFileW(szFileName, GENERIC_WRITE | GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-	}
-	if (m_hDestFile != INVALID_HANDLE_VALUE) {
-		_tcscpy_s(optionfile, MAX_PATH, szFileName);
-		CloseHandle(m_hDestFile);
-		return;
+	wchar_t portableOptions[MAX_PATH] = {};
+	if (PortableOptionsFileName(portableOptions)) {
+		const HANDLE file = CreateFileW(portableOptions, GENERIC_WRITE | GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+			nullptr, OPEN_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+		if (file != INVALID_HANDLE_VALUE) {
+			CloseHandle(file);
+			wcscpy_s(optionfile, MAX_PATH, portableOptions);
+			return;
+		}
 	}
 	const TCHAR* APPDIR = _T("UltraVNC");
 	if (SHGetFolderPathW(0, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, optionfile) == S_OK) {
@@ -1311,9 +1337,9 @@ void VNCOptions::LoadOptions(const wchar_t* fname)
 
 	{
 		GetPrivateProfileStringW(L"options", L"DSMPlugin", L"NoPlugin", m_szDSMPluginFilename, MAX_PATH, fname);
-		GetPrivateProfileStringW(L"options", L"language", L"en", m_language, _countof(m_language), fname);
-		if (_wcsicmp(m_language, L"zh") != 0)
-			wcscpy_s(m_language, L"en");
+		wchar_t language[ARRAYSIZE(m_language)] = {};
+		if (GetPrivateProfileStringW(L"options", L"language", L"", language, ARRAYSIZE(language), fname))
+			wcscpy_s(m_language, _wcsicmp(language, L"zh") == 0 ? L"zh" : L"en");
 		GetPrivateProfileStringW(L"options", L"InfoMsg", m_InfoMsg, m_InfoMsg, _countof(m_InfoMsg), fname);
 	}
 	if (!g_disable_sponsor) g_disable_sponsor = readInt(L"sponsor", g_disable_sponsor, fname) != 0;

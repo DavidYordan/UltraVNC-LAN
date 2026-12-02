@@ -215,15 +215,17 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Options: String;
+  Options, UserOptions: String;
 begin
   if CurStep <> ssPostInstall then
     Exit;
   if WizardIsComponentSelected('viewer') then begin
     Options := ExpandConstant('{app}\options.vnc');
-    if not FileExists(Options) then
-      Options := ExpandConstant('{userappdata}\UltraVNC\options.vnc');
-    ForceDirectories(ExtractFileDir(Options));
+    if not FileExists(Options) then begin
+      UserOptions := ExpandConstant('{userappdata}\UltraVNC\options.vnc');
+      ForceDirectories(ExtractFileDir(UserOptions));
+      SetIniString('options', 'language', ActiveLanguage(), UserOptions);
+    end;
     SetIniString('options', 'language', ActiveLanguage(), Options);
   end;
   if WizardIsComponentSelected('server') then

@@ -499,10 +499,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR szCmdLin
   }
 
   wchar_t optionsFile[MAX_PATH] = {};
-  wchar_t savedLanguage[32] = L"en";
+  wchar_t savedLanguage[32] = {};
   VNCOptions::setDefaultOptionsFileName(optionsFile);
-  if (optionsFile[0])
-      GetPrivateProfileStringW(L"options", L"language", L"en", savedLanguage, _countof(savedLanguage), optionsFile);
+  VNCOptions::ReadLanguagePreference(optionsFile, savedLanguage);
   ReloadLanguage(savedLanguage);
 
   if (_tcscmp(szCmdLine,_T(""))==0) command_line=false;

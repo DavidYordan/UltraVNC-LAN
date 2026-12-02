@@ -167,6 +167,7 @@ public:
 
 	wchar_t m_optionfile[MAX_PATH];
 	static void setDefaultOptionsFileName(wchar_t* optionfile);
+	static void ReadLanguagePreference(const wchar_t* optionsFile, wchar_t (&language)[32]);
 	wchar_t* getDefaultOptionsFileName();
 	wchar_t m_InfoMsg[255];
 	wchar_t m_ClassName[255];
