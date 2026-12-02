@@ -714,6 +714,7 @@ protected:
 	BOOL m_auth;
 	BOOL m_shared;
 	BOOL m_ms_logon;
+	bool m_clipboardChannelRequested = false;
 	int m_major;
 	int m_minor;
 #ifdef _Gii

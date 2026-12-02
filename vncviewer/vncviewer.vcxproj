@@ -1756,6 +1756,7 @@
     </ClCompile>
     <ClCompile Include="..\common\Clipboard.cpp" />
     <ClCompile Include="..\common\ClipboardFiles.cpp" />
+    <ClCompile Include="..\common\ClipboardFileChannel.cpp" />
     <ClCompile Include="..\common\ClipboardFileProtocol.cpp" />
     <ClCompile Include="..\common\ClipboardFileRemote.cpp" />
     <ClCompile Include="Daemon.cpp">
@@ -2358,6 +2359,7 @@
     <ClInclude Include="CredentialManager.h" />
     <ClInclude Include="..\common\Clipboard.h" />
     <ClInclude Include="..\common\ClipboardFiles.h" />
+    <ClInclude Include="..\common\ClipboardFileChannel.h" />
     <ClInclude Include="..\common\ClipboardFileProtocol.h" />
     <ClInclude Include="..\common\ClipboardFileRemote.h" />
     <ClInclude Include="Daemon.h" />

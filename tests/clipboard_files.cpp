@@ -1,3 +1,4 @@
+#include "common/ClipboardFileChannel.h"
 #include "common/ClipboardFiles.h"
 #include "common/ClipboardFileSession.h"
 #include "common/ClipboardFileRemote.h"
@@ -13,6 +14,7 @@
 #include <filesystem>
 #include <future>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
@@ -528,6 +530,109 @@ void TestPasteRelay(const ScratchDirectory& scratch)
     CHECK_FILE(!target->CanPaste());
 }
 
+void TestDataChannel()
+{
+    WSADATA data{};
+    CHECK_FILE(WSAStartup(MAKEWORD(2, 2), &data) == 0);
+    struct Winsock { ~Winsock() { WSACleanup(); } } winsock;
+    struct Listener {
+        SOCKET socket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in address{};
+        Listener()
+        {
+            CHECK_FILE(socket != INVALID_SOCKET);
+            address.sin_family = AF_INET;
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            CHECK_FILE(bind(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+            CHECK_FILE(listen(socket, 2) == 0);
+            int length = sizeof(address);
+            CHECK_FILE(getsockname(socket, reinterpret_cast<sockaddr*>(&address), &length) == 0);
+        }
+        ~Listener() { closesocket(socket); }
+    } listener, differentPort;
+    struct Socket {
+        SOCKET value;
+        ~Socket() { if (value != INVALID_SOCKET) closesocket(value); }
+    } viewer{::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)};
+    CHECK_FILE(viewer.value != INVALID_SOCKET && connect(viewer.value,
+        reinterpret_cast<sockaddr*>(&listener.address), sizeof(listener.address)) == 0);
+    Socket server{accept(listener.socket, nullptr, nullptr)};
+    CHECK_FILE(server.value != INVALID_SOCKET);
+    Channel::Endpoints viewerEndpoints;
+    CHECK_FILE(viewerEndpoints.Read(viewer.value));
+    const auto invite = Channel::Invitation::Issue(server.value);
+    CHECK_FILE(invite != nullptr);
+
+    Wire::Packet offer;
+    offer.command = Wire::Command::ChannelOffer;
+    offer.channelTicket = invite->Key();
+    std::vector<BYTE> frame;
+    CHECK_FILE(Wire::Encode(offer, frame));
+    BYTE headerBytes[Wire::HeaderBytes];
+    std::memcpy(headerBytes, frame.data(), sizeof(headerBytes));
+    Wire::Header header;
+    Wire::Packet decoded;
+    CHECK_FILE(Wire::ReadHeader(headerBytes, header) &&
+        Wire::Decode(header, {frame.begin() + Wire::HeaderBytes, frame.end()}, decoded) &&
+        decoded.channelTicket == invite->Key());
+
+    const auto attach = [](SOCKET listening, const Channel::Endpoints& endpoints, const Channel::Ticket& key) {
+        auto client = std::async(std::launch::async, [&] { return Channel::Connect(endpoints, key); });
+        fd_set readable;
+        FD_ZERO(&readable);
+        FD_SET(listening, &readable);
+        timeval timeout{3, 0};
+        CHECK_FILE(select(0, &readable, nullptr, nullptr, &timeout) == 1);
+        Socket incoming{accept(listening, nullptr, nullptr)};
+        CHECK_FILE(incoming.value != INVALID_SOCKET);
+        DWORD milliseconds = 3000;
+        CHECK_FILE(setsockopt(incoming.value, SOL_SOCKET, SO_RCVTIMEO,
+            reinterpret_cast<char*>(&milliseconds), sizeof(milliseconds)) == 0);
+        constexpr char version[] = "RFB 003.008\n";
+        CHECK_FILE(send(incoming.value, version, sizeof(version) - 1, 0) == sizeof(version) - 1);
+        char greeting[sizeof(Channel::Greeting) - 1];
+        CHECK_FILE(recv(incoming.value, greeting, sizeof(greeting), MSG_WAITALL) == sizeof(greeting) &&
+            std::memcmp(greeting, Channel::Greeting, sizeof(greeting)) == 0);
+        Channel::Ticket received;
+        CHECK_FILE(recv(incoming.value, reinterpret_cast<char*>(received.data()), static_cast<int>(received.size()),
+            MSG_WAITALL) == received.size());
+        const bool accepted = Channel::Invitation::Accept(std::exchange(incoming.value, INVALID_SOCKET), received);
+        auto connection = client.get();
+        CHECK_FILE(accepted == static_cast<bool>(connection));
+        return connection;
+    };
+
+    auto wrongEndpoints = viewerEndpoints;
+    reinterpret_cast<sockaddr_in&>(wrongEndpoints.peer).sin_port = differentPort.address.sin_port;
+    CHECK_FILE(!attach(differentPort.socket, wrongEndpoints, invite->Key()));
+    CHECK_FILE(!attach(listener.socket, viewerEndpoints, Channel::Ticket{}));
+    const auto clientChannel = attach(listener.socket, viewerEndpoints, invite->Key());
+    const auto serverChannel = invite->Wait();
+    CHECK_FILE(clientChannel && serverChannel);
+    CHECK_FILE(!attach(listener.socket, viewerEndpoints, invite->Key()));
+
+    Wire::Packet chunk;
+    chunk.command = Wire::Command::Data;
+    chunk.task = 4;
+    chunk.request = 7;
+    chunk.bytes.assign(Wire::ChunkBytes, 0x81);
+    CHECK_FILE(serverChannel->Send(chunk));
+    CHECK_FILE(clientChannel->Receive(Wire::Command::Data, decoded) && decoded.task == 4 &&
+        decoded.request == 7 && decoded.bytes == chunk.bytes);
+    chunk.command = Wire::Command::PasteData;
+    CHECK_FILE(clientChannel->Send(chunk));
+    CHECK_FILE(serverChannel->Receive(Wire::Command::PasteData, decoded) && decoded.bytes == chunk.bytes);
+    CHECK_FILE(!clientChannel->Send(offer));
+    auto wait = std::async(std::launch::async, [&] { return serverChannel->Receive(Wire::Command::PasteData, decoded); });
+    invite->Revoke();
+    CHECK_FILE(wait.wait_for(std::chrono::seconds(2)) == std::future_status::ready && !wait.get());
+    CHECK_FILE(!clientChannel->Receive(Wire::Command::Data, decoded));
+    const auto revoked = Channel::Invitation::Issue(server.value);
+    CHECK_FILE(revoked != nullptr);
+    revoked->Revoke();
+    CHECK_FILE(!attach(listener.socket, viewerEndpoints, revoked->Key()));
+}
+
 void TestStableSource(const ScratchDirectory& scratch)
 {
     const auto path = scratch.Path(L"document.bin");
@@ -669,6 +774,7 @@ int TestClipboardFiles()
     TestSourceSession(scratch);
     TestRemoteFile(scratch);
     TestPasteRelay(scratch);
+    TestDataChannel();
     return checks;
 }
 

@@ -534,6 +534,8 @@ private:
 	void PollFileClipboardPaste();
 	void AddFileClipboardButton();
 	std::shared_ptr<ClipboardFiles::RemoteSession> m_remoteFileClipboard;
+	struct FileClipboardChannel;
+	std::shared_ptr<FileClipboardChannel> m_fileClipboardChannel;
 	struct ClipboardPasteUi {
 		std::atomic<bool> cancelled{false};
 		std::atomic<bool> finished{false};

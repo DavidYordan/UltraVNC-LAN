@@ -121,6 +121,7 @@ bool CheckLength(Command command, size_t length)
     case Command::PasteReady:
     case Command::PasteCancel: return length == 8;
     case Command::PasteEnd: return length == 12;
+    case Command::ChannelOffer: return length == ChannelTicketBytes;
     }
     return false;
 }
@@ -203,6 +204,10 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
         if (!packet.task || (packet.error != S_OK && !FAILED(packet.error)))
             return false;
         break;
+    case Command::ChannelOffer:
+        for (auto& byte : packet.channelTicket)
+            byte = static_cast<BYTE>(input.Number(1));
+        break;
     }
     return input.Done();
 }
@@ -273,6 +278,10 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
             return false;
         output.Number(packet.task, 8);
         output.Number(static_cast<uint32_t>(packet.error), 4);
+        return true;
+    case Command::ChannelOffer:
+        for (auto byte : packet.channelTicket)
+            output.Number(byte, 1);
         return true;
     }
     return false;

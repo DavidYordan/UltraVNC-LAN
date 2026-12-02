@@ -451,6 +451,25 @@ VSocket::Close()
 		return CloseIPV4();
 }
 
+SOCKET VSocket::ConnectedSocket() const
+{
+	return sock != INVALID_SOCKET ? sock : (sock4 != INVALID_SOCKET ? sock4 : sock6);
+}
+
+SOCKET VSocket::ReleaseConnectedSocket()
+{
+	const SOCKET connected = ConnectedSocket();
+	if (connected != INVALID_SOCKET) {
+		if (sock == connected)
+			sock = INVALID_SOCKET;
+		else if (sock4 == connected)
+			sock4 = INVALID_SOCKET;
+		else
+			sock6 = INVALID_SOCKET;
+	}
+	return connected;
+}
+
 
 ////////////////////////////
 

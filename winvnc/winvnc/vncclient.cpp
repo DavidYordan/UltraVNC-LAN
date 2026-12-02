@@ -86,6 +86,7 @@
 #include "common/ClipboardFileSession.h"
 #include "common/ClipboardFileRemote.h"
 #include "common/ClipboardFilePaste.h"
+#include "common/ClipboardFileChannel.h"
 #include <condition_variable>
 #include <thread>
 using namespace std;
@@ -267,6 +268,10 @@ public:
 
 	~FileClipboard()
 	{
+		if (channelInvitation_)
+			channelInvitation_->Revoke();
+		if (channelWorker_.joinable())
+			channelWorker_.join();
 		std::shared_ptr<ClipboardFiles::RemoteSession> paste;
 		{
 			std::lock_guard<std::mutex> lock(pasteMutex_);
@@ -301,6 +306,29 @@ public:
 		catch (const std::system_error&) {
 			return false;
 		}
+	}
+
+	void OfferChannel()
+	{
+		if (channelInvitation_ || !ClipboardPermission())
+			return;
+		try {
+			using namespace ClipboardFiles;
+			channelInvitation_ = Channel::Invitation::Issue(client_.m_socket->ConnectedSocket());
+			if (!channelInvitation_)
+				return;
+			Wire::Packet offer;
+			offer.command = Wire::Command::ChannelOffer;
+			offer.channelTicket = channelInvitation_->Key();
+			if (Send(offer)) {
+				channelWorker_ = std::thread(&FileClipboard::RunChannel, this);
+				return;
+			}
+		}
+		catch (const std::exception&) {
+		}
+		if (channelInvitation_)
+			channelInvitation_->Revoke();
 	}
 
 	static std::unique_ptr<FileClipboard> Start(vncClient& client)
@@ -395,6 +423,22 @@ public:
 	}
 
 private:
+	void RunChannel()
+	{
+		using namespace ClipboardFiles;
+		const auto channel = channelInvitation_->Wait();
+		if (!channel)
+			return;
+		std::atomic_store(&channel_, channel);
+		Wire::Packet packet;
+		while (channel->Receive(Wire::Command::PasteData, packet)) {
+			if (!ClipboardPermission() || !ReceivePaste(std::move(packet)))
+				break;
+		}
+		channel->Stop();
+		std::atomic_store(&channel_, std::shared_ptr<Channel::Connection>{});
+	}
+
 	struct Job {
 		ClipboardFiles::Wire::Packet request;
 		std::shared_ptr<const ClipboardFiles::ClipboardPaths> selection;
@@ -570,6 +614,11 @@ private:
 
 	bool Send(const ClipboardFiles::Wire::Packet& response)
 	{
+		if (response.command == ClipboardFiles::Wire::Command::Data) {
+			const auto channel = std::atomic_load(&channel_);
+			if (channel && channel->Send(response))
+				return true;
+		}
 		std::vector<BYTE> frame;
 		if (!ClipboardFiles::Wire::Encode(response, frame))
 			return false;
@@ -729,6 +778,9 @@ private:
 	uint64_t pasteTask_ = 0;
 	bool pasteCancelled_ = false;
 	bool stopPaste_ = false;
+	std::shared_ptr<ClipboardFiles::Channel::Invitation> channelInvitation_;
+	std::shared_ptr<ClipboardFiles::Channel::Connection> channel_;
+	std::thread channelWorker_;
 };
 
 // #include "rfb.h"
@@ -1531,6 +1583,13 @@ vncClientThread::InitVersion()
 			vnclog.Print(LL_STATE, VNCLOG("Keepalive received\n"));
 			repeaterkeepaliveloop = true;
 		}
+	}
+
+	// A clipboard socket never enters the RFB authentication or desktop paths.
+	if (memcmp(protocol_ver, ClipboardFiles::Channel::Greeting, sz_rfbProtocolVersionMsg) == 0) {
+		m_clipboardChannelRequested = !m_client->m_outgoing && !m_socket->IsForwarded() &&
+			!m_socket->IsUsePluginEnabled() && FilterClients_Blacklist();
+		return FALSE;
 	}
 
 	// sf@2006 - Trying to fix neverending authentication bug - Check if this is RFB protocol
@@ -3234,9 +3293,6 @@ vncClientThread::run(void* arg)
 	HDESK home_desktop = GetThreadDesktop(GetCurrentThreadId());
 	HDESK input_desktop = 0;
 
-	// Initially blacklist the client so that excess connections from it get dropped
-	m_server->AddAuthHostsBlacklist(m_client->GetClientNameAddress());
-
 	// adzm 2010-08
 	if (!InitSocket()) {
 		m_server->RemoveClient(m_client->GetClientId());
@@ -3246,8 +3302,21 @@ vncClientThread::run(void* arg)
 	// GET PROTOCOL VERSION
 	if (!InitVersion())
 	{
-		// Version negotiation failed before any auth attempt — undo pre-emptive blacklist entry.
-		m_server->RemAuthHostsBlacklist(m_client->GetClientNameAddress());
+		if (m_clipboardChannelRequested) {
+			using namespace ClipboardFiles;
+			Channel::Ticket key;
+			const bool received = m_socket->SetTimeout(5000) &&
+				m_socket->ReadExact(reinterpret_cast<char*>(key.data()), static_cast<VCard>(key.size()));
+			m_server->RemoveClient(m_client->GetClientId());
+			if (received) {
+				try {
+					Channel::Invitation::Accept(m_socket->ReleaseConnectedSocket(), key);
+				}
+				catch (const std::bad_alloc&) {
+				}
+			}
+			return;
+		}
 		// wa@2005 - AutoReconnection attempt if required
 		if (m_client->m_Autoreconnect && !fShutdownOrdered)
 		{
@@ -3275,6 +3344,7 @@ vncClientThread::run(void* arg)
 	vnclog.Print(LL_INTINFO, VNCLOG("negotiated version\n"));
 
 	// AUTHENTICATE LINK
+	m_server->AddAuthHostsBlacklist(m_client->GetClientNameAddress());
 	if (!InitAuthenticate())
 	{
 		// If the connection was dropped/cancelled before credentials were ever submitted,
@@ -3644,6 +3714,7 @@ vncClientThread::run(void* arg)
 				bool highResolutionWheelRequested = false;
 				bool fileClipboardRequested = false;
 				bool filePasteRequested = false;
+				bool fileChannelRequested = false;
 				bool serverStateRequested = false;
 #ifdef _Gii
 				BOOL gii_set = FALSE;
@@ -3706,6 +3777,10 @@ vncClientThread::run(void* arg)
 					}
 					if (Swap32IfLE(encoding) == rfbEncodingClipboardPasteV1) {
 						filePasteRequested = true;
+						continue;
+					}
+					if (Swap32IfLE(encoding) == rfbEncodingClipboardChannelV1) {
+						fileChannelRequested = true;
 						continue;
 					}
 
@@ -3906,6 +3981,9 @@ vncClientThread::run(void* arg)
 						const bool paste = m_client->m_fileClipboard && m_client->m_fileClipboard->EnablePaste();
 						m_client->SendServerStateUpdate(rfbClipboardPasteState,
 							paste ? rfbServerState_Enabled : rfbServerState_Disabled);
+						if (paste && fileChannelRequested && m_client->authAttempted && !m_auth &&
+							!m_client->m_outgoing && !m_socket->IsForwarded())
+							m_client->m_fileClipboard->OfferChannel();
 					}
 				}
 

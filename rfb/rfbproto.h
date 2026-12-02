@@ -515,6 +515,7 @@ typedef struct {
 #define rfbEncodingHighResolutionWheel      0xFFFF8008
 #define rfbEncodingClipboardFilesV1           0xFFFF8009
 #define rfbEncodingClipboardPasteV1           0xFFFF800A
+#define rfbEncodingClipboardChannelV1         0xFFFF800B
 
 // Same encoder number as in tight 
 /*

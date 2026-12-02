@@ -22,6 +22,7 @@ set(${PROJECT_NAME}_SOURCES
     ../common/ZipUnzip/MiniZipNG.cpp
     ../common/Clipboard.cpp
     ../common/ClipboardFiles.cpp
+    ../common/ClipboardFileChannel.cpp
     ../common/ClipboardFileProtocol.cpp
     ../common/ClipboardFileRemote.cpp
     ../common/Hyperlinks.cpp
@@ -110,6 +111,7 @@ target_link_libraries(${PROJECT_NAME}
     version
     winmm
     ws2_32
+    bcrypt
 )
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_BINARY_DIR}/ultravnc)
 if (MSVC)

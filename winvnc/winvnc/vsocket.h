@@ -90,6 +90,8 @@ public:
   VBool Close6(); //IPv6
 
 
+  SOCKET ConnectedSocket() const;
+  SOCKET ReleaseConnectedSocket();
   // Bind
   //        Bind the attached socket to the specified port
   //		If localOnly is VTrue then the socket is bound only

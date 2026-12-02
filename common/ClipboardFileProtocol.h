@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ClipboardFiles.h"
+#include <array>
 
 namespace ClipboardFiles {
 namespace Wire {
@@ -9,6 +10,7 @@ constexpr uint8_t MessageType = 101;
 constexpr uint8_t Version = 1;
 constexpr size_t HeaderBytes = 8;
 constexpr DWORD ChunkBytes = 64 * 1024;
+constexpr size_t ChannelTicketBytes = 32;
 constexpr size_t MaxBodyBytes = 8 + 4 + MaxFileDescriptors * (2 + 2 * (MAX_PATH - 1) + 1 + 8 + 8);
 
 enum class Command : uint8_t {
@@ -28,6 +30,7 @@ enum class Command : uint8_t {
     PasteError,
     PasteEnd,
     PasteCancel,
+    ChannelOffer,
 };
 
 struct Header {
@@ -47,6 +50,7 @@ struct Packet {
     bool cut = false;
     std::vector<Descriptor> files;
     std::vector<BYTE> bytes;
+    std::array<BYTE, ChannelTicketBytes> channelTicket{};
 };
 
 bool ReadHeader(const BYTE (&bytes)[HeaderBytes], Header& header);

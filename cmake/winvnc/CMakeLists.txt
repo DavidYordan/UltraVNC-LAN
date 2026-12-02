@@ -23,6 +23,7 @@ set(${PROJECT_NAME}_SOURCES
     ../../common/ZipUnzip/MiniZipNG.cpp
     ../../common/Clipboard.cpp
     ../../common/ClipboardFiles.cpp
+    ../../common/ClipboardFileChannel.cpp
     ../../common/ClipboardFileProtocol.cpp
     ../../common/ClipboardFileSession.cpp
     ../../common/ClipboardFilePaste.cpp
@@ -132,6 +133,7 @@ target_link_libraries(${PROJECT_NAME}
     userenv
     version
     ws2_32
+    bcrypt
     wtsapi32
 )
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_BINARY_DIR}/ultravnc)

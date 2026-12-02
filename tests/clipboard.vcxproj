@@ -43,6 +43,7 @@
     <ClCompile Include="clipboard_files.cpp" />
     <ClCompile Include="..\common\Clipboard.cpp"><ObjectFileName>$(IntDir)ClipboardCommon.obj</ObjectFileName></ClCompile>
     <ClCompile Include="..\common\ClipboardFiles.cpp" />
+    <ClCompile Include="..\common\ClipboardFileChannel.cpp" />
     <ClCompile Include="..\common\ClipboardFileProtocol.cpp" />
     <ClCompile Include="..\common\ClipboardFileRemote.cpp" />
     <ClCompile Include="..\common\ClipboardFilePaste.cpp" />

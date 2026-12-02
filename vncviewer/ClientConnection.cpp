@@ -4732,6 +4732,8 @@ void ClientConnection::SetFormatAndEncodings()
 		!m_opts->m_szUploadLocal[0] && !m_opts->m_szUploadRemote[0]) {
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardFilesV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardPasteV1);
+		if (!m_Is_Listening && m_connectionType == DIRECT_TCP)
+			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardChannelV1);
 	}
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingUltraVNCFileTransfer);
 

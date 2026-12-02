@@ -15,6 +15,7 @@
 #include "ClientConnection.h"
 #include "VNCviewerApp.h"
 #include "Exception.h"
+#include "common/ClipboardFileChannel.h"
 #include <atomic>
 #include <commctrl.h>
 #include <thread>
@@ -179,6 +180,73 @@ void ClientConnection::PollFileClipboardPaste()
 	MessageBoxW(m_hwndMain, message, PasteText(IDS_FILE_PASTE).c_str(), MB_ICONWARNING);
 }
 
+struct ClientConnection::FileClipboardChannel {
+	std::mutex mutex;
+	std::shared_ptr<ClipboardFiles::Channel::Connection> connection;
+	bool started = false;
+	bool closed = false;
+
+	void Stop()
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		closed = true;
+		if (connection)
+			connection->Stop();
+	}
+
+	bool Send(const ClipboardFiles::Wire::Packet& packet)
+	{
+		std::shared_ptr<ClipboardFiles::Channel::Connection> live;
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			live = connection;
+		}
+		return live && live->Send(packet);
+	}
+
+	static void Start(const std::shared_ptr<FileClipboardChannel>& state,
+		const std::shared_ptr<ClipboardFiles::RemoteSession>& transport, SOCKET control,
+		const ClipboardFiles::Channel::Ticket& ticket)
+	{
+		using namespace ClipboardFiles;
+		Channel::Endpoints endpoints;
+		if (!endpoints.Read(control))
+			return;
+		{
+			std::lock_guard<std::mutex> lock(state->mutex);
+			if (state->started || state->closed)
+				return;
+			state->started = true;
+		}
+		try {
+			std::thread([state, transport, endpoints, ticket] {
+				std::shared_ptr<Channel::Connection> live;
+				try {
+					live = Channel::Connect(endpoints, ticket);
+				}
+				catch (const std::bad_alloc&) {
+					return;
+				}
+				if (!live)
+					return;
+				{
+					std::lock_guard<std::mutex> lock(state->mutex);
+					if (state->closed)
+						return;
+					state->connection = live;
+				}
+				Wire::Packet packet;
+				while (live->Receive(Wire::Command::Data, packet))
+					transport->Receive(std::move(packet));
+				std::lock_guard<std::mutex> lock(state->mutex);
+				state->connection.reset();
+			}).detach();
+		}
+		catch (const std::system_error&) {
+		}
+	}
+};
+
 void ClientConnection::SetFileClipboardSupport(bool enabled)
 {
 	if (!enabled || !m_running || m_bKillThread || m_fUsePlugin ||
@@ -189,16 +257,20 @@ void ClientConnection::SetFileClipboardSupport(bool enabled)
 	if (std::atomic_load(&m_remoteFileClipboard))
 		return;
 	try {
-		const auto transport = ClipboardFiles::RemoteSession::Attach([this](const ClipboardFiles::Wire::Packet& packet) {
+		const auto channel = std::make_shared<FileClipboardChannel>();
+		const auto transport = ClipboardFiles::RemoteSession::Attach([this, channel](const ClipboardFiles::Wire::Packet& packet) {
 			if (!m_running || m_bKillThread || m_sock == INVALID_SOCKET)
 				return false;
 			if ((m_opts->m_ViewOnly || m_opts->m_DisableClipboard) && packet.command != ClipboardFiles::Wire::Command::Cancel)
 				return false;
+			if (packet.command == ClipboardFiles::Wire::Command::PasteData && channel->Send(packet))
+				return true;
 			std::vector<BYTE> frame;
 			if (!ClipboardFiles::Wire::Encode(packet, frame))
 				return false;
 			return Write(reinterpret_cast<char*>(frame.data()), static_cast<int>(frame.size()), false);
 		});
+		std::atomic_store(&m_fileClipboardChannel, channel);
 		std::atomic_store(&m_remoteFileClipboard, transport);
 		if (!transport->Refresh())
 			DisconnectFileClipboard();
@@ -224,7 +296,14 @@ void ClientConnection::ReadFileClipboard()
 		Wire::Packet packet;
 		if (!Wire::Decode(header, body, packet))
 			throw ErrorException(L"Invalid file clipboard data.");
-		if (transport && !m_opts->m_ViewOnly && !m_opts->m_DisableClipboard)
+		if (!transport || m_opts->m_ViewOnly || m_opts->m_DisableClipboard)
+			return;
+		if (packet.command == Wire::Command::ChannelOffer) {
+			const auto channel = std::atomic_load(&m_fileClipboardChannel);
+			if (channel && !m_Is_Listening && m_connectionType == DIRECT_TCP && !m_fUsePlugin && transport->CanPaste())
+				FileClipboardChannel::Start(channel, transport, m_sock, packet.channelTicket);
+		}
+		else
 			transport->Receive(std::move(packet));
 	}
 	catch (const std::bad_alloc&) {
@@ -234,6 +313,9 @@ void ClientConnection::ReadFileClipboard()
 
 void ClientConnection::DisconnectFileClipboard()
 {
+	const auto channel = std::atomic_exchange(&m_fileClipboardChannel, std::shared_ptr<FileClipboardChannel>{});
+	if (channel)
+		channel->Stop();
 	const auto transport = std::atomic_exchange(&m_remoteFileClipboard,
 		std::shared_ptr<ClipboardFiles::RemoteSession>{});
 	if (transport)
