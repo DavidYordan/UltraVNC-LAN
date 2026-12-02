@@ -864,8 +864,11 @@ void CTitleBar::UpdateWindowedOverlay()
 	GetCursorPos(&cursor);
 	RECT bar = {};
 	GetWindowRect(m_hWnd, &bar);
+	RECT window = {};
+	GetWindowRect(Parent, &window);
 	RECT edge = area;
-	edge.bottom = edge.top + ScaleDpi(8);
+	edge.top = window.top;
+	edge.bottom = area.top + ScaleDpi(8);
 	const bool visible = IsWindowVisible(m_hWnd) != FALSE;
 	if (!AutoHide || PtInRect(&edge, cursor) || (visible && PtInRect(&bar, cursor))) {
 		const int x = area.left + (area.right - area.left - tbWidth) / 2;
