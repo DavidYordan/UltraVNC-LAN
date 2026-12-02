@@ -36,6 +36,7 @@ public:
 	virtual void NewConnection(bool Is_Listening) = 0;
 	virtual void NewConnection(bool Is_Listening,TCHAR *host, int port) = 0;
 	virtual void NewConnection(bool Is_Listening,SOCKET sock) = 0;
+	void OpenConnectionProfile(const std::wstring& path);
 		
 	~VNCviewerApp();
 

@@ -346,6 +346,32 @@ static BOOL read_reg_string(HKEY key, LPCTSTR sub_key, LPCTSTR val_name, LPBYTE 
 #endif
 #endif
 
+namespace {
+	HANDLE LockWorkspaceStartup()
+	{
+		wchar_t desktop[MAX_PATH] = L"Default";
+		const HDESK current = GetThreadDesktop(GetCurrentThreadId());
+		DWORD needed = 0;
+		if (!GetUserObjectInformationW(current, UOI_NAME, desktop, sizeof(desktop), &needed))
+			wcscpy_s(desktop, L"Default");
+		const auto name = std::wstring(L"Local\\UltraVNC-LAN-Workspace-") + desktop;
+		const HANDLE mutex = CreateMutexW(nullptr, FALSE, name.c_str());
+		if (!mutex)
+			return nullptr;
+		const DWORD result = WaitForSingleObject(mutex, 6000);
+		if (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED)
+			return mutex;
+		CloseHandle(mutex);
+		return nullptr;
+	}
+
+	void UnlockWorkspaceStartup(HANDLE mutex)
+	{
+		ReleaseMutex(mutex);
+		CloseHandle(mutex);
+	}
+}
+
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR szCmdLine, int nCmdShow)
 {
 	int shareExit = 0;
@@ -481,11 +507,44 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR szCmdLin
 
   if (_tcscmp(szCmdLine,_T(""))==0) command_line=false;
 
+	std::wstring workspaceProfile;
+	bool workspace = false;
+	bool openConnection = false;
+	bool openProfile = false;
+	int argc = 0;
+	if (wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+		if (argc == 2 && (_wcsicmp(args[1], L"-workspace") == 0 || _wcsicmp(args[1], L"-tray") == 0)) {
+			workspace = true;
+			openConnection = _wcsicmp(args[1], L"-workspace") == 0;
+		} else if (argc == 3 && _wcsicmp(args[1], L"-workspace-profile") == 0) {
+			workspace = openConnection = true;
+			openProfile = true;
+			workspaceProfile = args[2];
+		}
+		LocalFree(args);
+	}
+	if (openProfile && Daemon::WorkspaceProfilePath(workspaceProfile).empty())
+		return 2;
+
+	std::unique_ptr<void, decltype(&UnlockWorkspaceStartup)> workspaceLock(
+		workspace ? LockWorkspaceStartup() : nullptr, UnlockWorkspaceStartup);
+	if (workspace) {
+		if (!workspaceLock)
+			return 1;
+		if (const HWND tray = Daemon::FindWorkspace()) {
+			return !openConnection || Daemon::SubmitWorkspaceRequest(tray, workspaceProfile) ? 0 : 1;
+		}
+		command_line = false;
+	}
 
 	/////////////////////////////////////////////////////////////
 
 	// The state of the application as a whole is contained in the one app object
-		VNCviewerApp32 app(hInstance, szCmdLine);
+	wchar_t trayOptions[] = L"-tray";
+	VNCviewerApp32 app(hInstance, workspace ? trayOptions : szCmdLine);
+	if (openConnection && !Daemon::SubmitWorkspaceRequest(Daemon::FindWorkspace(), workspaceProfile))
+		return 1;
+	workspaceLock.reset();
 
     console = app.m_options.m_logToConsole;
 

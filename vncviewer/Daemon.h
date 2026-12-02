@@ -12,6 +12,8 @@
 #pragma once
 
 #include "stdhdrs.h"
+#include <deque>
+#include <string>
 // Phil Money @ Advantig, LLC 7-9-2005
 static bool ListenMode = true; 
 void SetListenMode(bool listenmode); 
@@ -24,6 +26,9 @@ public:
 	Daemon(int port, bool ipv6);
 	virtual ~Daemon();
 	static LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam);
+	static HWND FindWorkspace();
+	static bool SubmitWorkspaceRequest(HWND workspace, const std::wstring& profile);
+	static std::wstring WorkspaceProfilePath(const std::wstring& profile);
 protected:
 	void AddTrayIcon();
 	void CheckTrayIcon();
@@ -39,6 +44,8 @@ protected:
 	UINT m_timer;
 	NOTIFYICONDATA m_nid;
 	int m_nPort; // sf@2003
+	std::deque<std::wstring> m_workspaceRequests;
+	bool m_openingWorkspace = false;
 	char netbuf[1024];
 };
 

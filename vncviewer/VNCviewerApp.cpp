@@ -120,6 +120,42 @@ void VNCviewerApp::DeregisterConnection(ClientConnection *pConn) {
 	PostQuitMessage(1);
 }
 
+void VNCviewerApp::OpenConnectionProfile(const std::wstring& path)
+{
+	HWND existing = nullptr;
+	{
+		omni_mutex_lock lock(m_clilistMutex);
+		for (const auto connection : m_clilist) {
+			if (connection && connection->m_opts->m_configSpecified &&
+				_wcsicmp(connection->m_opts->m_configFilename, path.c_str()) == 0) {
+				existing = connection->m_hwndMain;
+				break;
+			}
+		}
+	}
+	if (existing) {
+		if (IsIconic(existing))
+			ShowWindow(existing, SW_RESTORE);
+		SetForegroundWindow(existing);
+		return;
+	}
+
+	auto connection = std::make_unique<ClientConnection>(this);
+	try {
+		connection->m_optsCopy = m_options;
+		connection->m_opts = &connection->m_optsCopy;
+		connection->m_opts->LoadOptions(path.c_str());
+		wcscpy_s(connection->m_opts->m_configFilename, path.c_str());
+		connection->m_opts->m_configSpecified = true;
+		connection->m_Is_Listening = false;
+		connection->Run();
+		connection.release();
+	} catch (Exception& error) {
+		connection->CloseWindows();
+		error.Report();
+	}
+}
+
 struct VNCviewerApp::LocalShares {
 	HANDLE token = ClipboardFiles::OpenShareUserToken();
 	ClipboardFiles::SourceSession source;

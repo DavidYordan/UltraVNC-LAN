@@ -21,11 +21,18 @@
 //#include "ClientConnection.h"
 #include "AboutBox.h"
 #include "common/win32_helpers.h"
+#include <shlobj.h>
 
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
 #define DAEMON_CLASS_NAME _T("VNCviewer Daemon")
+namespace {
+	constexpr wchar_t WorkspaceProperty[] = L"UltraVNC-LAN.Workspace.v1";
+	constexpr ULONG_PTR WorkspaceRequest = 0x554c5753;
+	constexpr UINT OpenWorkspaceConnection = WM_APP + 43;
+}
+
 extern wchar_t sz_I1[64];
 extern wchar_t sz_I2[64];
 extern wchar_t sz_I3[64];
@@ -179,6 +186,67 @@ Daemon::Daemon(int port, bool ipv6)
 	
 	// A timer checks that the Tray icon is intact
 	m_timer = SetTimer( m_hwnd, IDT_TRAYTIMER,  15000, NULL);
+	if (!m_nPort)
+		SetPropW(m_hwnd, WorkspaceProperty, reinterpret_cast<HANDLE>(1));
+}
+
+HWND Daemon::FindWorkspace()
+{
+	wchar_t executable[MAX_PATH] = {};
+	const DWORD exeLength = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
+	if (!exeLength || exeLength >= ARRAYSIZE(executable))
+		return nullptr;
+	HWND window = nullptr;
+	while ((window = FindWindowExW(nullptr, window, DAEMON_CLASS_NAME, nullptr))) {
+		if (!GetPropW(window, WorkspaceProperty))
+			continue;
+		DWORD process = 0;
+		GetWindowThreadProcessId(window, &process);
+		const HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process);
+		if (!handle)
+			continue;
+		wchar_t image[MAX_PATH] = {};
+		DWORD chars = ARRAYSIZE(image);
+		const bool same = QueryFullProcessImageNameW(handle, 0, image, &chars) &&
+			_wcsicmp(executable, image) == 0;
+		CloseHandle(handle);
+		if (same)
+			return window;
+	}
+	return nullptr;
+}
+
+std::wstring Daemon::WorkspaceProfilePath(const std::wstring& profile)
+{
+	// The receiver accepts names of locally managed connection profiles.
+	// Paths and network shares are kept on the ordinary -config entry point.
+	if (profile.size() < 5 || profile.size() >= MAX_PATH ||
+		profile.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos ||
+		profile.find(L'\0') != std::wstring::npos ||
+		_wcsicmp(profile.c_str() + profile.size() - 4, L".vnc") != 0)
+		return {};
+	wchar_t base[MAX_PATH] = {};
+	if (FAILED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, SHGFP_TYPE_CURRENT, base)))
+		return {};
+	std::wstring path = std::wstring(base) + L"\\UltraVNC-LAN\\Connections\\" + profile;
+	if (path.size() >= MAX_PATH)
+		return {};
+	const DWORD attributes = GetFileAttributesW(path.c_str());
+	return attributes != INVALID_FILE_ATTRIBUTES &&
+		!(attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ? path : std::wstring{};
+}
+
+bool Daemon::SubmitWorkspaceRequest(HWND workspace, const std::wstring& profile)
+{
+	DWORD process = 0;
+	GetWindowThreadProcessId(workspace, &process);
+	if (process)
+		AllowSetForegroundWindow(process);
+	COPYDATASTRUCT request = { WorkspaceRequest, static_cast<DWORD>((profile.size() + 1) * sizeof(wchar_t)),
+		const_cast<wchar_t*>(profile.c_str()) };
+	DWORD_PTR accepted = 0;
+	return SendMessageTimeoutW(workspace, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&request),
+		SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT, 2500, &accepted) && accepted;
 }
 
 void Daemon::AddTrayIcon() {
@@ -241,6 +309,49 @@ LRESULT CALLBACK Daemon::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lPa
     Daemon *_this = helper::SafeGetWindowUserData<Daemon>(hwnd);
 
 	switch (iMsg) {
+
+	case WM_COPYDATA:
+	{
+		const auto* request = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+		if (!_this || _this->m_nPort || !request || request->dwData != WorkspaceRequest ||
+			!request->lpData || request->cbData == 0 || request->cbData % sizeof(wchar_t) ||
+			request->cbData > MAX_PATH * sizeof(wchar_t) || _this->m_workspaceRequests.size() >= MAX_CONNECTIONS)
+			return FALSE;
+		const auto* name = static_cast<const wchar_t*>(request->lpData);
+		const size_t length = request->cbData / sizeof(wchar_t) - 1;
+		if (name[length] != L'\0')
+			return FALSE;
+		try {
+			std::wstring profile(name, length);
+			if (!profile.empty() && WorkspaceProfilePath(profile).empty())
+				return FALSE;
+			_this->m_workspaceRequests.push_back(std::move(profile));
+		} catch (const std::bad_alloc&) {
+			return FALSE;
+		}
+		if (!PostMessageW(hwnd, OpenWorkspaceConnection, 0, 0)) {
+			_this->m_workspaceRequests.pop_back();
+			return FALSE;
+		}
+		return TRUE;
+	}
+	case OpenWorkspaceConnection:
+		if (!_this || _this->m_openingWorkspace)
+			return 0;
+		_this->m_openingWorkspace = true;
+		while (!_this->m_workspaceRequests.empty()) {
+			auto profile = std::move(_this->m_workspaceRequests.front());
+			_this->m_workspaceRequests.pop_front();
+			if (profile.empty()) {
+				pApp->NewConnection(false);
+			} else {
+				const auto path = WorkspaceProfilePath(profile);
+				if (!path.empty())
+					pApp->OpenConnectionProfile(path);
+			}
+		}
+		_this->m_openingWorkspace = false;
+		return 0;
 
 	case WM_CREATE:
 		{

@@ -115,7 +115,7 @@ Root: HKLM64; Subkey: "Software\Classes\CLSID\{{0F7ED1A4-68E1-4570-A888-07B3869D
 Root: HKLM64; Subkey: "Software\Classes\CLSID\{{0F7ED1A4-68E1-4570-A888-07B3869D831B}\LocalServer32"; ValueType: string; ValueData: """{app}\vncviewer.exe"" -share-command"; Components: viewer and not server; Check: IsWin64; Flags: uninsdeletekey
 
 [Icons]
-Name: "{group}\{cm:LanViewer}"; Filename: "{app}\vncviewer.exe"; WorkingDir: "{app}"; Components: viewer
+Name: "{group}\{cm:LanViewer}"; Filename: "{app}\vncviewer.exe"; Parameters: "-workspace"; WorkingDir: "{app}"; Components: viewer
 Name: "{group}\{cm:LanServer}"; Filename: "{app}\winvnc.exe"; WorkingDir: "{app}"; Components: server
 Name: "{group}\{cm:LanServerSettings}"; Filename: "{app}\winvnc.exe"; WorkingDir: "{app}"; Parameters: "-settings"; Components: server
 
