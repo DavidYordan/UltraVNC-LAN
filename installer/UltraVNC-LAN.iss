@@ -1,5 +1,6 @@
 ; Pass /DPayloadDir=<absolute staging path> and /DTargetArch=x64 (or x86).
-; The staging directory contains the Release builds and the two zh resource DLLs.
+; The staging directory contains the Release builds, the two zh resource DLLs,
+; and the verified Desktop Duplication DLL prepared by Stage-CaptureDll.ps1.
 #ifndef PayloadDir
   #error Specify PayloadDir on the compiler command line.
 #endif
@@ -8,6 +9,11 @@
 #endif
 #if TargetArch != "x64" && TargetArch != "x86"
   #error TargetArch must be x64 or x86.
+#endif
+#if TargetArch == "x64"
+  #define CaptureDll "ddengine64.dll"
+#else
+  #define CaptureDll "ddengine.dll"
 #endif
 
 #define ProductName "UltraVNC-LAN"
@@ -36,7 +42,7 @@ LanguageDetectionMethod=uilanguage
 LicenseFile=..\LICENSE
 Compression=lzma2
 SolidCompression=yes
-CloseApplicationsFilter=winvnc.exe,vncviewer.exe,vnchooks.dll,vnclang_zh.dll,winvnclang_zh.dll
+CloseApplicationsFilter=winvnc.exe,vncviewer.exe,vnchooks.dll,vnclang_zh.dll,winvnclang_zh.dll,{#CaptureDll}
 CloseApplications=no
 RestartApplications=no
 ChangesAssociations=yes
@@ -89,6 +95,7 @@ zh.ServiceUpdateRequired=请在维护时段使用 Update-LanServer.ps1 更新正
 Source: "{#PayloadDir}\vncviewer.exe"; DestDir: "{app}"; Components: viewer; Flags: ignoreversion
 Source: "{#PayloadDir}\winvnc.exe"; DestDir: "{app}"; Components: server; Flags: ignoreversion
 Source: "{#PayloadDir}\vnchooks.dll"; DestDir: "{app}"; Components: server; Flags: ignoreversion
+Source: "{#PayloadDir}\{#CaptureDll}"; DestDir: "{app}"; Components: server; Flags: ignoreversion
 Source: "{#PayloadDir}\languages\vnclang_zh.dll"; DestDir: "{app}\languages"; Components: viewer; Flags: ignoreversion
 Source: "{#PayloadDir}\languages\winvnclang_zh.dll"; DestDir: "{app}\languages"; Components: server; Flags: ignoreversion
 Source: "Update-LanServer.ps1"; DestDir: "{app}"; Components: server; Flags: ignoreversion

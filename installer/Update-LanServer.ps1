@@ -17,6 +17,7 @@ $taskName = 'UltraVNC-LAN-UpdateRollback'
 $root = Join-Path $env:ProgramData 'UltraVNC-LAN-Update'
 $pending = Join-Path $root 'pending.txt'
 $files = 'winvnc.exe', 'vnchooks.dll', 'languages\winvnclang_zh.dll'
+$captureDlls = 'ddengine.dll', 'ddengine64.dll'
 $system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
 $admins = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -89,10 +90,16 @@ try {
         }
     }
 
-    function Set-ServerFiles([string]$source, [string]$id) {
-        foreach ($file in $files) {
+    function Set-ServerFiles([string]$source, [string]$id, [switch]$Rollback) {
+        $candidate = Join-Path (Join-Path $root $id) 'new'
+        foreach ($file in ($files + $captureDlls)) {
             $from = Join-Path $source $file
             $to = Join-Path $app $file
+            if ($file -in $captureDlls -and !(Test-Path -LiteralPath (Join-Path $candidate $file))) { continue }
+            if ($Rollback -and $file -in $captureDlls -and !(Test-Path -LiteralPath $from)) {
+                if (Test-Path -LiteralPath $to) { Remove-Item -LiteralPath $to }
+                continue
+            }
             if ((Test-Path -LiteralPath $to) -and
                 (Get-FileHash -LiteralPath $from).Hash -eq (Get-FileHash -LiteralPath $to).Hash) { continue }
             $temporary = "$to.$id.tmp"
@@ -109,7 +116,7 @@ try {
 
     function Restore-PreviousVersion([string]$work, [string]$id) {
         Stop-LanService
-        Set-ServerFiles (Join-Path $work 'previous') $id
+        Set-ServerFiles (Join-Path $work 'previous') $id -Rollback
         Start-Service $service
         Wait-ForListener
         Clear-PendingUpdate
@@ -153,13 +160,17 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
-        foreach ($file in $files) {
+        foreach ($file in ($files + $captureDlls)) {
             $entries = @($archive.Entries | Where-Object { $_.FullName.Replace('/', '\') -ieq $file })
+            if ($file -in $captureDlls -and !$entries.Count) { continue }
             if ($entries.Count -ne 1 -or $entries[0].Length -le 0 -or $entries[0].Length -gt 64MB) {
                 throw "Missing or invalid server package file: $file"
             }
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], (Join-Path $new $file))
-            Copy-Item -LiteralPath (Join-Path $app $file) -Destination (Join-Path $previous $file)
+            $installedFile = Join-Path $app $file
+            if ($file -in $files -or (Test-Path -LiteralPath $installedFile)) {
+                Copy-Item -LiteralPath $installedFile -Destination (Join-Path $previous $file)
+            }
         }
     } finally { $archive.Dispose() }
     Remove-Item -LiteralPath $zip

@@ -318,11 +318,19 @@ void VirtualDisplay::virtualMonitors(map< pair<int, int>, pair<int, int> >resolu
 		AddVirtualMonitors(clientId, false);
 		char displayName[256] = {};
 		getSetDisplayName(displayName);
+		if (!displayName[0]) {
+			disconnectAllDisplays();
+			return;
+		}
 		changeDisplaySize((it->second).first, (it->second).second, displayName);
 		if (it == resolutionMap.begin())
 			strcpy_s(newPrimaryDisplayName, displayName);
 	}
-	ChangePrimaryMonitor(newPrimaryDisplayName);
+	if (FAILED(ChangePrimaryMonitor(newPrimaryDisplayName))) {
+		restoreNeeded = true;
+		disconnectAllDisplays();
+		return;
+	}
 	
 
 	std::list<DISPLAYINFO>::iterator resIter;
