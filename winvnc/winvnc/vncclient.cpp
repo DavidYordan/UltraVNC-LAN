@@ -3014,26 +3014,6 @@ BOOL vncClientThread::AuthSessionSelect(std::string& auth_message)
 	*/
 }
 
-void
-ClearKeyState(BYTE key)
-{
-	// This routine is used by the VNC client handler to clear the
-	// CAPSLOCK, NUMLOCK and SCROLL-LOCK states.
-
-	BYTE keyState[256]{};
-
-	GetKeyboardState((LPBYTE)&keyState);
-
-	if (keyState[key] & 1)
-	{
-		// Simulate the key being pressed
-		keybd_uni_event(key, 0, KEYEVENTF_EXTENDEDKEY, 0);
-
-		// Simulate it being release
-		keybd_uni_event(key, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
-	}
-}
-
 // Modif sf@2002
 // Get the local ip addresses as a human-readable string.
 // If more than one, then with \n between them.
@@ -3490,7 +3470,6 @@ vncClientThread::run(void* arg)
 	m_client->cl_connected = TRUE;
 	// added jeff
 	BOOL need_to_disable_input = settings->getDisableLocalInputs();
-	bool need_to_clear_keyboard = true;
 	bool need_first_keepalive = false;
 	bool need_keepalive = false;
 	bool need_first_idletime = false;
@@ -3516,18 +3495,6 @@ vncClientThread::run(void* arg)
 				m_client->m_fFileSessionOpen && settings->RunningFromExternalService()))
 				break;
 		}
-		// added jeff
-		// 2 May 2008 jdp paquette@atnetsend.net moved so that we're on the right desktop  when we're a service
-		// Clear the CapsLock and NumLock keys
-		if (m_client->m_keyboardenabled && need_to_clear_keyboard)
-		{
-			ClearKeyState(VK_CAPITAL);
-			// *** JNW - removed because people complain it's wrong
-			//ClearKeyState(VK_NUMLOCK);
-			ClearKeyState(VK_SCROLL);
-			need_to_clear_keyboard = false;
-		}
-		//
 		if (need_to_disable_input)
 		{
 			// have to do this here if we're a service so that we're on the correct desktop
