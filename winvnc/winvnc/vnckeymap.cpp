@@ -167,10 +167,12 @@ static keymap_t keymap[] = {
 
     // Modifiers
     
-  { XK_Shift_L,          VK_SHIFT, 0 },
+  { XK_Shift_L,          VK_LSHIFT, 0 },
   { XK_Shift_R,          VK_RSHIFT, 0 },
   { XK_Control_L,        VK_CONTROL, 0 },
   { XK_Control_R,        VK_CONTROL, 1 },
+  { XK_Caps_Lock,        VK_CAPITAL, 0 },
+  { XK_Num_Lock,         VK_NUMLOCK, 1 },
   { XK_Alt_L,            VK_MENU, 0 },
   { XK_Alt_R,            VK_RMENU, 1 },
   // AltGr arrives as ISO_Level3_Shift (TigerVNC, newer UltraVNC viewers)
@@ -921,7 +923,8 @@ public:
       BOOL capslockOn = (GetKeyState(VK_CAPITAL) & 1) != 0;
 
       BYTE modifierState = HIBYTE(s);
-      modifierState = capslockOn ? modifierState ^ 1 : modifierState;
+      if (capslockOn && vkCode >= 'A' && vkCode <= 'Z')
+        modifierState ^= 1;
       KeyStateModifier ctrl(VK_CONTROL);
       KeyStateModifier alt(VK_MENU);
       KeyStateModifier shift(VK_SHIFT);
@@ -957,9 +960,6 @@ public:
 
     if (vkMap.find(keysym) == vkMap.end()) {
 		if (unicode) {
-			if (keysym == 65509)
-				return;
-			
 			WORD unicodeChar = keysymToUnicode(keysym);
 			vnclog.Print(LL_INTWARN, " Unicode path: keysym 0x%x -> unicodeChar 0x%x (%d)\n", keysym, unicodeChar, unicodeChar);
 			if (unicodeChar == 0) {

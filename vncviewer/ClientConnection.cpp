@@ -4537,13 +4537,68 @@ bool ClientConnection::LayoutAdaptiveViewport()
 	m_opts->m_scale_den = widthLimits ? remoteWidth : remoteHeight;
 	m_opts->m_scaling = m_opts->m_scale_num != m_opts->m_scale_den;
 	m_hScrollPos = m_vScrollPos = 0;
-	m_cliwidth = m_hScrollMax = max(1, remoteWidth * m_opts->m_scale_num / m_opts->m_scale_den);
-	m_cliheight = m_vScrollMax = max(1, remoteHeight * m_opts->m_scale_num / m_opts->m_scale_den);
+	const bool maximized = IsZoomed(m_hwndMain) != FALSE;
+	m_cliwidth = m_hScrollMax = maximized ? client.right :
+		max(1, static_cast<int>(static_cast<int64_t>(remoteWidth) * m_opts->m_scale_num / m_opts->m_scale_den));
+	m_cliheight = m_vScrollMax = maximized ? client.bottom :
+		max(1, static_cast<int>(static_cast<int64_t>(remoteHeight) * m_opts->m_scale_num / m_opts->m_scale_den));
 	SetWindowPos(m_hwndcn, nullptr, (client.right - m_cliwidth) / 2, (client.bottom - m_cliheight) / 2,
 		m_cliwidth, m_cliheight, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
 	InvalidateRect(m_hwndMain, nullptr, TRUE);
 	InvalidateRect(m_hwndcn, nullptr, FALSE);
 	return true;
+}
+
+POINT ClientConnection::ViewerToFramebuffer(int x, int y) const
+{
+	if (UsesAdaptiveViewport() && m_cliwidth > 0 && m_cliheight > 0) {
+		x = max(0, min(x, m_cliwidth - 1));
+		y = max(0, min(y, m_cliheight - 1));
+		return {
+			MulDiv(x, m_si.framebufferWidth - 1, max(1, m_cliwidth - 1)),
+			MulDiv(y, m_si.framebufferHeight - 1, max(1, m_cliheight - 1))
+		};
+	}
+	return { (x + m_hScrollPos) * m_opts->m_scale_den / m_opts->m_scale_num,
+		(y + m_vScrollPos) * m_opts->m_scale_den / m_opts->m_scale_num };
+}
+
+void ClientConnection::TrackRemotePointerFocus(WPARAM buttons)
+{
+	if (!m_running || m_opts->m_ViewOnly || m_remote_mouse_disable || !IsWindowEnabled(m_hwndMain) ||
+		(buttons & (MK_LBUTTON | MK_MBUTTON | MK_RBUTTON | MK_XBUTTON1 | MK_XBUTTON2)) || GetCapture())
+		return;
+
+	const bool entered = !m_trackingRemotePointer;
+	if (entered) {
+		TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, m_hwndcn, 0 };
+		m_trackingRemotePointer = TrackMouseEvent(&track) != FALSE;
+	}
+	const HWND foreground = GetForegroundWindow();
+	if (foreground != m_hwndMain) {
+		if (!entered || !SetForegroundWindow(m_hwndMain))
+			return;
+		m_focusBeforePointerEntry = foreground;
+	}
+	if (GetForegroundWindow() == m_hwndMain && GetFocus() != m_hwndcn)
+		SetFocus(m_hwndcn);
+}
+
+void ClientConnection::LeaveRemotePointerFocus()
+{
+	m_trackingRemotePointer = false;
+	if (GetCapture() == m_hwndcn)
+		return;
+	const HWND previous = m_focusBeforePointerEntry;
+	m_focusBeforePointerEntry = nullptr;
+	if (GetFocus() != m_hwndcn)
+		return;
+	SetFocus(m_hwndMain);
+	if (previous && GetForegroundWindow() == m_hwndMain) {
+		POINT cursor = {};
+		if (GetCursorPos(&cursor) && GetAncestor(WindowFromPoint(cursor), GA_ROOT) == previous)
+			SetForegroundWindow(previous);
+	}
 }
 
 // We keep a local copy of the whole screen. This is not strictly necessary
@@ -4742,7 +4797,7 @@ void ClientConnection::SetFormatAndEncodings()
 	if (m_opts->m_requestShapeUpdates) {
 		//encs[se->nEncodings++] = Swap32IfLE(rfbEncodingXCursor);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingRichCursor);
-		if (!m_opts->m_ignoreShapeUpdates)
+		if (!m_opts->m_ignoreShapeUpdates && m_opts->m_localCursor != NORMALCURSOR)
 			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingPointerPos); // marscha PointerPos
 	}
 
@@ -5003,6 +5058,8 @@ ClientConnection::~ClientConnection()
 	DisconnectFileClipboard();
 	
 	omni_mutex_lock l(m_bitmapdcMutex);
+	if (m_pendingCursor) DestroyCursor(m_pendingCursor);
+	if (m_nativeCursor) DestroyCursor(m_nativeCursor);
 	if (m_hwndStatus)
 		EndDialog(m_hwndStatus,0);
 	WaitForSingleObject(KillUpdateThreadEvent, 6000);
@@ -5364,24 +5421,20 @@ inline void ClientConnection::SubProcessPointerEvent(int x, int y, DWORD keyflag
 	}
 
 	try {
-		int x_scaled =
-			(x + m_hScrollPos) * m_opts->m_scale_den / m_opts->m_scale_num;
-		int y_scaled =
-			(y + m_vScrollPos) * m_opts->m_scale_den / m_opts->m_scale_num;
+		POINT remote = ViewerToFramebuffer(x, y);
 
 		if (m_opts->m_Directx)
 		{
-			x_scaled = (x ) *  m_si.framebufferWidth /m_cliwidth ;
-			if(m_opts->m_ShowToolbar) y_scaled =(y) * m_si.framebufferHeight / (m_cliheight-m_TBr.bottom) ;
-			else y_scaled =(y) * m_si.framebufferHeight / m_cliheight ;
+			remote.x = x * m_si.framebufferWidth / m_cliwidth;
+			remote.y = y * m_si.framebufferHeight / (m_cliheight - (m_opts->m_ShowToolbar ? m_TBr.bottom : 0));
 		}
 
-		SendPointerEvent(x_scaled, y_scaled, mask);
+		SendPointerEvent(remote.x, remote.y, mask);
 
 		if ((short)HIWORD(keyflags) != 0) {
 			// Immediately send a "button-up" after mouse wheel event.
 			mask &= !(rfbButton4Mask | rfbButton5Mask);
-			SendPointerEvent(x_scaled, y_scaled, mask);
+			SendPointerEvent(remote.x, remote.y, mask);
 		}
 	} catch (Exception &e) {
 		if( m_autoReconnect ==0)
@@ -5518,6 +5571,10 @@ ClientConnection::SendPointerEvent(int x, int y, int buttonMask)
 
 inline void ClientConnection::ProcessKeyEvent(int virtKey, DWORD keyData)
 {
+    if (virtKey == VK_SHIFT && ((keyData >> 16) & 0xff) == 0x36) {
+        virtKey = VK_RSHIFT;
+        keyData |= 1u << 24;
+    }
     bool down = ((keyData & 0x80000000l) == 0);
 
     // if virtkey found in mapping table, send X equivalent
@@ -5789,7 +5846,16 @@ inline void ClientConnection::DoBlit()
 			::Sleep(m_pApp->m_options.m_delay);
 		}
 
-		if (m_opts->m_scaling || (m_opts->m_Directx && !m_opts->m_showExtend))
+		if (UsesAdaptiveViewport() && m_hmemdc) {
+			RECT canvas = {};
+			GetClientRect(m_hwndcn, &canvas);
+			SetStretchBltMode(hdc, HALFTONE);
+			SetBrushOrgEx(hdc, 0, 0, nullptr);
+			ObjectSelector bitmap(m_hmemdc, m_membitmap);
+			StretchBlt(hdc, 0, 0, canvas.right, canvas.bottom, m_hmemdc, 0, 0,
+				m_si.framebufferWidth, m_si.framebufferHeight, SRCCOPY);
+		}
+		else if (m_opts->m_scaling || (m_opts->m_Directx && !m_opts->m_showExtend))
 		{
 
 			if (m_opts->m_Directx && !m_opts->m_showExtend)
@@ -6398,14 +6464,11 @@ bool ClientConnection::SendSW(int x, int y)
 	}
 	else
 	{
-		int x_scaled =
-			(x + m_hScrollPos) * m_opts->m_scale_den / m_opts->m_scale_num;
-		int y_scaled =
-			(y + m_vScrollPos) * m_opts->m_scale_den / m_opts->m_scale_num;
+		const POINT remote = ViewerToFramebuffer(x, y);
 
 		sw.type = rfbSetSW;
-		sw.x = Swap16IfLE(x_scaled);
-		sw.y = Swap16IfLE(y_scaled);
+		sw.x = Swap16IfLE(remote.x);
+		sw.y = Swap16IfLE(remote.y);
 	}
 
     WriteExact_timeout((char*)&sw, sz_rfbSetSWMsg, rfbSetSW,5);
@@ -8696,6 +8759,10 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					}
 				}
 				break;
+			case WM_NCCALCSIZE:
+				if (_this->UsesAdaptiveViewport() && IsZoomed(hwnd))
+					return 0;
+				break;
 
 			case WM_COPYDATA:
 				PCOPYDATASTRUCT pMyCDS;
@@ -9478,6 +9545,8 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 				case WM_SYSKEYDOWN:
 				case WM_SYSKEYUP:
 					{
+						if (_this->UsesAdaptiveViewport())
+							return DefWindowProc(hwnd, iMsg, wParam, lParam);
 						if (!_this->m_running) return 0;
 						if ( _this->m_opts->m_ViewOnly) return 0;
 						_this->ProcessKeyEvent((int) wParam, (DWORD) lParam);
@@ -10050,11 +10119,11 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 				_this->processIdleTimer(hwnd);
 				if (_this->m_SWselect) { return 0; }
 				if (!_this->m_running) return 0;
-				//					if (GetFocus() != hwnd) return 0;
-				//					if (GetFocus() != _this->m_hwnd) return 0;
-				if (GetFocus() != _this->m_hwndMain) return 0;
-				int x = LOWORD(lParam);
-				int y = HIWORD(lParam);
+				if (iMsg == WM_MOUSEMOVE && _this->UsesAdaptiveViewport())
+					_this->TrackRemotePointerFocus(wParam);
+				if (GetFocus() != hwnd && GetFocus() != _this->m_hwndMain) return 0;
+				int x = static_cast<short>(LOWORD(lParam));
+				int y = static_cast<short>(HIWORD(lParam));
 				wParam = MAKEWPARAM(LOWORD(wParam), 0);
 				if (_this->InFullScreenMode()) {
 					if (_this->BumpScroll(x, y))
@@ -10078,6 +10147,9 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 					}
 					return 0;
 				}
+			case WM_MOUSELEAVE:
+				_this->LeaveRemotePointerFocus();
+				return 0;
 #ifdef _Gii
 			case WM_TOUCH:
 				//view_only is also for the touch
@@ -10248,6 +10320,10 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 				return 0;
 
 
+			case WM_NATIVE_CURSOR:
+				_this->ApplyNativeCursor();
+				return 0;
+
 			case WM_SETCURSOR:
 			{
 				// if we have the focus, let the cursor change as normal
@@ -10260,7 +10336,7 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 						h= LoadCursor(hInstance, MAKEINTRESOURCE(IDC_NOCURSOR));
 						break;
 					case NORMALCURSOR:
-						h= LoadCursor(NULL, IDC_ARROW);
+						h = !_this->m_opts->m_ignoreShapeUpdates && _this->m_nativeCursor ? _this->m_nativeCursor : LoadCursor(nullptr, IDC_ARROW);
 						break;
 					case DOTCURSOR:
 					default:

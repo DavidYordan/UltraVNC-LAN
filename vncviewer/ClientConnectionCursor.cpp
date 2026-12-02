@@ -14,6 +14,79 @@
 #include "ClientConnection.h"
 #include "ViewerBounds.h"
 #include "Exception.h"
+#include <algorithm>
+
+namespace {
+	HCURSOR CreateNativeCursor(int width, int height, int hotX, int hotY, const COLORREF* colors,
+		const bool* opaque, const rfbPixelFormat& format, bool colorsAreRgb)
+	{
+		if (width > 256 || height > 256)
+			return nullptr;
+		BITMAPINFO info = {};
+		info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+		info.bmiHeader.biWidth = width;
+		info.bmiHeader.biHeight = -height;
+		info.bmiHeader.biPlanes = 1;
+		info.bmiHeader.biBitCount = 32;
+		const int maskStride = ((width + 15) / 16) * 2;
+		std::vector<BYTE> maskData(static_cast<size_t>(maskStride) * height, 0);
+		void* data = nullptr;
+		HBITMAP color = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &data, nullptr, 0);
+		if (!color)
+			return nullptr;
+		auto* pixels = static_cast<DWORD*>(data);
+		const auto component = [](DWORD value, unsigned shift, unsigned maximum) {
+			return maximum && shift < 32 ? (((value >> shift) & maximum) * 255) / maximum : 0u;
+		};
+		for (int y = 0; y < height; ++y) {
+			for (int x = 0; x < width; ++x) {
+				const int i = y * width + x;
+				if (!opaque[i]) {
+					pixels[i] = 0;
+					maskData[y * maskStride + x / 8] |= 0x80 >> (x % 8);
+					continue;
+				}
+				const DWORD value = colors[i];
+				const unsigned r = colorsAreRgb ? GetRValue(value) : component(value, format.redShift, format.redMax);
+				const unsigned g = colorsAreRgb ? GetGValue(value) : component(value, format.greenShift, format.greenMax);
+				const unsigned b = colorsAreRgb ? GetBValue(value) : component(value, format.blueShift, format.blueMax);
+				pixels[i] = 0xff000000 | (r << 16) | (g << 8) | b;
+			}
+		}
+		HBITMAP mask = CreateBitmap(width, height, 1, 1, maskData.data());
+		HCURSOR cursor = nullptr;
+		if (mask) {
+			ICONINFO icon = { FALSE, static_cast<DWORD>(hotX), static_cast<DWORD>(hotY), mask, color };
+			cursor = reinterpret_cast<HCURSOR>(CreateIconIndirect(&icon));
+			DeleteObject(mask);
+		}
+		DeleteObject(color);
+		return cursor;
+	}
+}
+
+void ClientConnection::QueueNativeCursor(HCURSOR cursor)
+{
+	omni_mutex_lock lock(m_bitmapdcMutex);
+	if (m_pendingCursor) DestroyCursor(m_pendingCursor);
+	m_pendingCursor = cursor;
+	if (!m_cursorMessagePending)
+		m_cursorMessagePending = PostMessage(m_hwndcn, WM_NATIVE_CURSOR, 0, 0) != FALSE;
+}
+
+void ClientConnection::ApplyNativeCursor()
+{
+	omni_mutex_lock lock(m_bitmapdcMutex);
+	if (!m_cursorMessagePending)
+		return;
+	m_cursorMessagePending = false;
+	POINT pointer = {};
+	if (GetCursorPos(&pointer) && WindowFromPoint(pointer) == m_hwndcn && m_opts->m_localCursor == NORMALCURSOR)
+		SetCursor(m_pendingCursor ? m_pendingCursor : LoadCursor(nullptr, IDC_ARROW));
+	if (m_nativeCursor) DestroyCursor(m_nativeCursor);
+	m_nativeCursor = m_pendingCursor;
+	m_pendingCursor = nullptr;
+}
 
 void ClientConnection::ReadCursorShape(rfbFramebufferUpdateRectHeader *pfburh) {
 
@@ -33,13 +106,11 @@ void ClientConnection::ReadCursorShape(rfbFramebufferUpdateRectHeader *pfburh) {
 
 	SoftCursorFree();
 
-	if (cursorPixels == 0)
+	if (cursorPixels == 0) {
+		if (m_opts->m_localCursor == NORMALCURSOR)
+			QueueNativeCursor(nullptr);
 		return;
-
-	if (pfburh->r.x > m_si.framebufferWidth || pfburh->r.y > m_si.framebufferHeight ||
-		pfburh->r.x < 0 || pfburh->r.y < 0)
-		return;
-
+	}
 
 	// Ignore cursor shape updates if requested by user
 	if (m_opts->m_ignoreShapeUpdates) {
@@ -128,6 +199,13 @@ void ClientConnection::ReadCursorShape(rfbFramebufferUpdateRectHeader *pfburh) {
 	}
 
 	// Set remaining data associated with cursor.
+	if (m_opts->m_localCursor == NORMALCURSOR) {
+		const bool rgb = pfburh->encoding == rfbEncodingXCursor || m_myFormat.bitsPerPixel == 8;
+		QueueNativeCursor(CreateNativeCursor(cursorWidth, cursorHeight, std::min<int>(pfburh->r.x, cursorWidth - 1),
+			std::min<int>(pfburh->r.y, cursorHeight - 1), rcSource, rcMask, m_myFormat, rgb));
+		SoftCursorFree();
+		return;
+	}
 
 	omni_mutex_lock l(m_bitmapdcMutex);
 
@@ -392,63 +470,36 @@ void ClientConnection::SoftCursorToScreen(RECT *screenArea, POINT *cursorOffset)
 	}
 }
 
-void ClientConnection::InvalidateScreenRect(const RECT *pRect) {
-	RECT rect;
-
-	// If we're scaling, we transform the coordinates of the rectangle
-	// received into the corresponding window coords, and invalidate
-	// *that* region.
-
-	if (m_opts->m_scaling) {
-		// First, we adjust coords to avoid rounding down when scaling.
-		int n = m_opts->m_scale_num;
-		int d = m_opts->m_scale_den;
-		int left   = (pRect->left / d) * d;
-		int top    = (pRect->top  / d) * d;
-		int right  = (pRect->right  + d - 1) / d * d; // round up
-		int bottom = (pRect->bottom + d - 1) / d * d; // round up
-
-		// Then we scale the rectangle, which should now give whole numbers.
-		rect.left   = (left   * n / d) - m_hScrollPos;
-		rect.top    = (top    * n / d) - m_vScrollPos;
-		rect.right  = (right  * n / d) - m_hScrollPos;
-		rect.bottom = (bottom * n / d) - m_vScrollPos;
-	} else {
-		rect.left   = pRect->left   - m_hScrollPos;
-		rect.top    = pRect->top    - m_vScrollPos;
-		rect.right  = pRect->right  - m_hScrollPos;
-		rect.bottom = pRect->bottom - m_vScrollPos;
+RECT ClientConnection::FramebufferToViewer(const RECT& frame) const
+{
+	if (UsesAdaptiveViewport() && m_si.framebufferWidth > 0 && m_si.framebufferHeight > 0) {
+		const int width = m_si.framebufferWidth;
+		const int height = m_si.framebufferHeight;
+		return {
+			static_cast<LONG>(static_cast<int64_t>(frame.left) * m_cliwidth / width),
+			static_cast<LONG>(static_cast<int64_t>(frame.top) * m_cliheight / height),
+			static_cast<LONG>((static_cast<int64_t>(frame.right) * m_cliwidth + width - 1) / width),
+			static_cast<LONG>((static_cast<int64_t>(frame.bottom) * m_cliheight + height - 1) / height)
+		};
 	}
+	if (m_opts->m_scaling) {
+		const int n = m_opts->m_scale_num;
+		const int d = m_opts->m_scale_den;
+		return { (frame.left / d) * n - m_hScrollPos, (frame.top / d) * n - m_vScrollPos,
+			((frame.right + d - 1) / d) * n - m_hScrollPos,
+			((frame.bottom + d - 1) / d) * n - m_vScrollPos };
+	}
+	return { frame.left - m_hScrollPos, frame.top - m_vScrollPos,
+		frame.right - m_hScrollPos, frame.bottom - m_vScrollPos };
+}
+
+void ClientConnection::InvalidateScreenRect(const RECT *pRect) {
+	const RECT rect = FramebufferToViewer(*pRect);
 	InvalidateRect(m_hwndcn, &rect, FALSE);
 }
 
 void ClientConnection::InvalidateRegion(const RECT *pRect,HRGN *prgn) {
-	RECT rect;
-
-	// If we're scaling, we transform the coordinates of the rectangle
-	// received into the corresponding window coords, and invalidate
-	// *that* region.
-
-	if (m_opts->m_scaling) {
-		// First, we adjust coords to avoid rounding down when scaling.
-		int n = m_opts->m_scale_num;
-		int d = m_opts->m_scale_den;
-		int left   = (pRect->left / d) * d;
-		int top    = (pRect->top  / d) * d;
-		int right  = (pRect->right  + d - 1) / d * d; // round up
-		int bottom = (pRect->bottom + d - 1) / d * d; // round up
-
-		// Then we scale the rectangle, which should now give whole numbers.
-		rect.left   = (left   * n / d) - m_hScrollPos;
-		rect.top    = (top    * n / d) - m_vScrollPos;
-		rect.right  = (right  * n / d) - m_hScrollPos;
-		rect.bottom = (bottom * n / d) - m_vScrollPos;
-	} else {
-		rect.left   = pRect->left   - m_hScrollPos;
-		rect.top    = pRect->top    - m_vScrollPos;
-		rect.right  = pRect->right  - m_hScrollPos;
-		rect.bottom = pRect->bottom - m_vScrollPos;
-	}
+	const RECT rect = FramebufferToViewer(*pRect);
 	HRGN tempregion = CreateRectRgnIndirect(&rect);
 	CombineRgn(*prgn,*prgn,tempregion,RGN_OR);
 	DeleteObject(tempregion);

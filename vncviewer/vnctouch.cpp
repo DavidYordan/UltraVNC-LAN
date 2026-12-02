@@ -332,11 +332,12 @@ int vnctouch::GetContactIndex(int dwID){
 //////////////////////////////////////////////////////////////////////////////////////////////////////////
 int vnctouch::scale_coordinates(int x, int y, int *nx, int *ny)
 {
-	int x_scaled = (x + cc->m_hScrollPos) * cc->m_opts->m_scale_den / cc->m_opts->m_scale_num;
+	const POINT remote = cc->ViewerToFramebuffer(x, y);
+	int x_scaled = remote.x;
 	if (cc->m_opts->m_Directx) x_scaled = (x)*  cc->m_si.framebufferWidth / cc->m_cliwidth;
 	*nx = x_scaled;
 
-	int y_scaled = (y + cc->m_vScrollPos) * cc->m_opts->m_scale_den / cc->m_opts->m_scale_num;
+	int y_scaled = remote.y;
 	if (cc->m_opts->m_Directx)
 	{
 		if (cc->m_opts->m_ShowToolbar) y_scaled = (y)* cc->m_si.framebufferHeight / (cc->m_cliheight - cc->m_TBr.bottom);

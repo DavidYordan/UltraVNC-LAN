@@ -94,6 +94,7 @@ extern const UINT FileTransferSendPacketMessage;
 #define WM_SETVIEWONLY WM_USER+102
 #define WM_GETSCALING WM_USER+103
 #define WM_SHARE_PASTE (WM_USER + 104)
+#define WM_NATIVE_CURSOR (WM_USER + 105)
 
 
 #define TIGHT_ZLIB_BUFFER_SIZE 512 // Tight encoding
@@ -335,6 +336,12 @@ private:
 	void SizeWindow(bool noPosChange = true, bool noSizeChange = false);
 	bool UsesAdaptiveViewport() const;
 	bool LayoutAdaptiveViewport();
+	POINT ViewerToFramebuffer(int x, int y) const;
+	RECT FramebufferToViewer(const RECT& rect) const;
+	void TrackRemotePointerFocus(WPARAM buttons);
+	void LeaveRemotePointerFocus();
+	bool m_trackingRemotePointer = false;
+	HWND m_focusBeforePointerEntry = nullptr;
 	static constexpr UINT_PTR WindowedOverlayTimer = 32017;
 	bool ScrollScreen(int dx, int dy, bool absolute = false);
 	void UpdateScrollbars();
@@ -422,6 +429,11 @@ private:
 	void SoftCursorUnlockScreen();
 	void SoftCursorMove(int x, int y);
 	void SoftCursorFree();
+	void QueueNativeCursor(HCURSOR cursor);
+	void ApplyNativeCursor();
+	HCURSOR m_nativeCursor = nullptr;
+	HCURSOR m_pendingCursor = nullptr;
+	bool m_cursorMessagePending = false;
 	bool SoftCursorInLockedArea();
 	void SoftCursorSaveArea();
 	void SoftCursorRestoreArea();
@@ -513,6 +525,7 @@ private:
 	// Modif sf@2002 - File Transfer
 	friend class FileTransfer;  
 	friend class VNCviewerApp;
+	friend class vnctouch;
 	friend struct TLSPlugin;
 
 	// Modif sf@2002 - Server Scaling

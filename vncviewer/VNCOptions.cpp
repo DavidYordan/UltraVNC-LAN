@@ -159,7 +159,7 @@ VNCOptions::VNCOptions()
 	m_NoBorder = false;
 	m_DeiconifyOnBell = false;
 	m_DisableClipboard = false;
-	m_localCursor = DOTCURSOR; // NOCURSOR;
+	m_localCursor = NORMALCURSOR;
 	m_scaling = false;
 	m_fAutoScaling = true;
 	m_fAutoScalingEven = false;

@@ -44,25 +44,31 @@ namespace {
 		return info.hwndFocus;
 	}
 
-	bool ForwardPrintScreen(HWND viewport, WPARAM message, const KBDLLHOOKSTRUCT& key, bool down)
+	struct FocusedKeyPress {
+		bool down = false;
+		HWND viewport = nullptr;
+	};
+
+	bool ForwardFocusedKey(FocusedKeyPress& press, HWND viewport, WPARAM message,
+		const KBDLLHOOKSTRUCT& key, bool down)
 	{
-		static bool pressed = false;
-		static HWND pressedIn = nullptr;
-		const bool freshPress = down && !pressed;
-		pressed = down;
+		const bool freshPress = down && !press.down;
+		press.down = down;
 
 		if (freshPress)
-			pressedIn = viewport;
+			press.viewport = viewport;
 
-		const HWND destination = pressedIn;
+		const HWND destination = press.viewport;
 		if (!down)
-			pressedIn = nullptr;
+			press.viewport = nullptr;
 		if (!destination)
 			return false;
 
 		// The connection releases its keys on focus loss. Keep the rest of this
 		// key press away from the local desktop and any newly focused session.
 		if (destination != viewport)
+			return true;
+		if (down && !freshPress && key.vkCode != VK_SNAPSHOT)
 			return true;
 
 		DWORD keyData = 1 | ((key.scanCode & 0xff) << 16);
@@ -73,10 +79,10 @@ namespace {
 		if (!down)
 			keyData |= 3u << 30;
 
-		if (PostMessageW(destination, static_cast<UINT>(message), VK_SNAPSHOT, keyData))
+		if (PostMessageW(destination, static_cast<UINT>(message), key.vkCode, keyData))
 			return true;
 		if (freshPress) {
-			pressedIn = nullptr;
+			press.viewport = nullptr;
 			return false;
 		}
 		return true;
@@ -91,8 +97,17 @@ namespace {
 		const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
 		const HWND viewport = FocusedRemoteViewport();
 
-		if (key.vkCode == VK_SNAPSHOT) {
-			if (ForwardPrintScreen(viewport, message, key, down))
+		static FocusedKeyPress printScreen;
+		static FocusedKeyPress capsLock;
+		static FocusedKeyPress numLock;
+		FocusedKeyPress* press = nullptr;
+		switch (key.vkCode) {
+		case VK_SNAPSHOT: press = &printScreen; break;
+		case VK_CAPITAL: press = &capsLock; break;
+		case VK_NUMLOCK: press = &numLock; break;
+		}
+		if (press) {
+			if (ForwardFocusedKey(*press, viewport, message, key, down))
 				return 1;
 			return CallNextHookEx(nullptr, code, message, data);
 		}
