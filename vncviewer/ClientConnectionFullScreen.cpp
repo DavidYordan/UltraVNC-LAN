@@ -99,6 +99,7 @@ void ClientConnection::RealiseFullScreenMode()
 		BorderlessMode();
 		return;
 	}
+	const bool leavingFullScreen = m_FullScreen && !m_opts->m_FullScreen;
 	if (m_FullScreen != m_opts->m_FullScreen) {
 		m_FullScreen = m_opts->m_FullScreen;
 		m_fScalingDone = false;
@@ -157,9 +158,10 @@ void ClientConnection::RealiseFullScreenMode()
 			SetWindowPos(m_hwndcn, m_hwndTBwin, 0, 0, m_winwidth, m_winheight, SWP_SHOWWINDOW);
 			SetWindowPos(m_hwndTBwin, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW);
 		}
-		ShowWindow(m_hwndMain, SW_NORMAL);
+		if (leavingFullScreen)
+			ShowWindow(m_hwndMain, SW_NORMAL);
 		style = GetWindowLong(m_hwndMain, GWL_STYLE);
-		style &= ~(WS_MAXIMIZE | WS_POPUP);
+		style &= ~WS_POPUP;
 		style |= WS_DLGFRAME | WS_THICKFRAME | WS_CAPTION;
 		SetWindowLong(m_hwndMain, GWL_STYLE, style);
 		SetWindowPos(m_hwndMain, HWND_NOTOPMOST, 0,0,100,100, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED |SWP_NOREDRAW); //Modified by: Lars Werner (http://lars.werner.no) - Reason: Bugfix, The framework got invisible after moving, so a NCCALCSIZE needed to be called!

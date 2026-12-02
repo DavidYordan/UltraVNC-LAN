@@ -4190,6 +4190,11 @@ bool ClientConnection::IsOnlyOneMonitor()
 
 void ClientConnection::SizeWindow(bool noPosChange, bool noSizeChange)
 {
+	const bool maximized = IsZoomed(m_hwndMain) && !m_opts->m_FullScreen && !m_FullScreen;
+	if (maximized) {
+		noPosChange = true;
+		noSizeChange = true;
+	}
 	int uni_screenWidth = extSDisplay ? widthExtSDisplay : m_si.framebufferWidth;
 	int uni_screenHeight = extSDisplay ? heightExtSDisplay : m_si.framebufferHeight;
 
@@ -4493,6 +4498,9 @@ void ClientConnection::SizeWindow(bool noPosChange, bool noSizeChange)
 		ShowWindow(m_hwndTBwin, SW_SHOW);
 	else
 		ShowWindow(m_hwndTBwin, SW_HIDE);
+
+	if (maximized)
+		SendMessage(m_hwndMain, WM_SIZE, SIZE_MAXIMIZED, 0);
 }
 
 // We keep a local copy of the whole screen. This is not strictly necessary
@@ -8717,10 +8725,6 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 							ShowWindow(_this->m_hwndStatus,SW_MINIMIZE);
 						break;
 
-					case SC_MAXIMIZE:					
-						_this->SetFullScreenMode(!_this->InFullScreenMode());
-						break;
-
 					case SC_RESTORE:
 						_this->SetDormant(false);
 						if (_this->m_hwndStatus)ShowWindow(_this->m_hwndStatus,SW_NORMAL);
@@ -9487,8 +9491,6 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 							_this->Scrollbar_RecalculateSize(hwnd);
 
 						}
-						if (wParam == SIZE_MAXIMIZED && _this->InFullScreenMode() == FALSE)
-							SendMessage(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
 						break;
 					}
 
@@ -10993,7 +10995,7 @@ void ClientConnection::Scollbar_wm_sizing(WPARAM wParam, LPARAM lParam)
 
 void ClientConnection::Scrollbar_RecalculateSize(HWND hwnd)
 {
-	if (!InFullScreenMode() && !m_opts->m_Directx) {
+	if (!InFullScreenMode() && !IsZoomed(hwnd) && !m_opts->m_Directx) {
 		RECT rect;
 		GetWindowRect(hwnd, &rect);
 		int hScrollSize = SB_HORZ_BOOL ? GetSystemMetrics(SM_CYHSCROLL) : 0;
