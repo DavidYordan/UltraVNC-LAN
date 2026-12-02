@@ -13,6 +13,7 @@
 #pragma warning(disable: 4996)
 
 #include "stdhdrs.h"
+#include "common/ClipboardShare.h"
 #include "vncviewer.h"
 #include "common/LanguageResources.h"
 #include "Exception.h"
@@ -347,6 +348,9 @@ static BOOL read_reg_string(HKEY key, LPCTSTR sub_key, LPCTSTR val_name, LPBYTE 
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR szCmdLine, int nCmdShow)
 {
+	int shareExit = 0;
+	if (ClipboardFiles::RunShareCommand(shareExit))
+		return shareExit;
 	HMODULE hUser32 = LoadLibraryEx(_T("user32.dll"), NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
 	HMODULE shcoreDLL = LoadLibraryExW(_T("SHCORE.DLL"), NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
 	//Min  Vista

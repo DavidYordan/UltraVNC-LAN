@@ -23,6 +23,9 @@ set(${PROJECT_NAME}_SOURCES
     ../common/Clipboard.cpp
     ../common/ClipboardFiles.cpp
     ../common/ClipboardFileChannel.cpp
+    ../common/ClipboardShare.cpp
+    ../common/ClipboardFileSession.cpp
+    ../common/ClipboardShareCommand.cpp
     ../common/ClipboardFileProtocol.cpp
     ../common/ClipboardFileRemote.cpp
     ../common/Hyperlinks.cpp

@@ -16,6 +16,8 @@
 #include "LowLevelHook.h"
 #include "UltraVNCHelperFunctions.h"
 #include "common/win32_helpers.h"
+#include "common/ClipboardFileSession.h"
+#include "common/ClipboardShare.h"
 using namespace helper;
 extern wchar_t sz_A2[64];
 extern wchar_t sz_B1[64];
@@ -117,9 +119,78 @@ void VNCviewerApp::DeregisterConnection(ClientConnection *pConn) {
 	PostQuitMessage(1);
 }
 
+struct VNCviewerApp::LocalShares {
+	HANDLE token = ClipboardFiles::OpenShareUserToken();
+	ClipboardFiles::SourceSession source;
+	std::vector<std::wstring> seen;
+	std::shared_ptr<ClipboardFiles::RemoteSession> remote;
+
+	~LocalShares()
+	{
+		if (token)
+			CloseHandle(token);
+	}
+
+	bool Receive(const ClipboardFiles::Wire::Packet& request)
+	{
+		using namespace ClipboardFiles;
+		if (!ImpersonateLoggedOnUser(token))
+			return false;
+		struct RestoreUser { ~RestoreUser() { RevertToSelf(); } } restore;
+		switch (request.command) {
+		case Wire::Command::Refresh:
+		{
+			std::vector<Candidate> selections;
+			if (ReadSharedSelections(seen, selections) == S_OK) {
+				for (auto& selection : selections) {
+					Wire::Packet offer;
+					if (source.Offer(std::move(selection), offer) == S_OK)
+						remote->Receive(std::move(offer));
+				}
+			}
+			return true;
+		}
+		case Wire::Command::Begin:
+			remote->Receive(source.Begin(request.offer, request.task));
+			return true;
+		case Wire::Command::Read:
+			remote->Receive(source.Read(request));
+			return true;
+		case Wire::Command::Cancel:
+			source.Cancel(request.task);
+			return true;
+		default:
+			return false;
+		}
+	}
+};
+
+std::shared_ptr<ClipboardFiles::RemoteSession> VNCviewerApp::LocalFileShares()
+{
+	std::lock_guard<std::mutex> lock(m_localSharesMutex);
+	if (!m_localShares) {
+		auto local = std::make_shared<LocalShares>();
+		if (!local->token)
+			return {};
+		const std::weak_ptr<LocalShares> weak = local;
+		local->remote = ClipboardFiles::RemoteSession::Attach([weak](const ClipboardFiles::Wire::Packet& request) {
+			const auto local = weak.lock();
+			return local && local->Receive(request);
+		});
+		m_localShares = std::move(local);
+	}
+	return m_localShares->remote->Refresh() ? m_localShares->remote : nullptr;
+}
+
 std::vector<VNCviewerApp::ClipboardPeer> VNCviewerApp::FileClipboardPeers(const ClientConnection* target)
 {
 	std::vector<ClipboardPeer> peers;
+	if (auto local = LocalFileShares()) {
+		wchar_t computer[MAX_COMPUTERNAME_LENGTH + 1]{};
+		DWORD length = ARRAYSIZE(computer);
+		if (GetComputerNameW(computer, &length))
+			peers.push_back({std::wstring(computer, length), std::move(local)});
+	}
 	omni_mutex_lock lock(m_clilistMutex);
 	for (const auto connection : m_clilist) {
 		if (!connection || connection == target)
@@ -149,6 +220,8 @@ bool VNCviewerApp::ManagedClipboard()
 
 
 VNCviewerApp::~VNCviewerApp() {
+	if (m_localShares)
+		m_localShares->remote->Disconnect();
 	LowLevelHook::Release();
 		
 	

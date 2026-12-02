@@ -79,6 +79,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\common\ClipboardFileChannel.cpp" />
+    <ClCompile Include="..\common\ClipboardShare.cpp" />
+    <ClCompile Include="..\common\ClipboardFileSession.cpp" />
+    <ClCompile Include="..\common\ClipboardShareCommand.cpp" />
     <ClCompile Include="..\common\ClipboardFileProtocol.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

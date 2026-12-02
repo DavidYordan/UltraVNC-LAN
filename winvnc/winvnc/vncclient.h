@@ -165,7 +165,6 @@ public:
 	virtual void UpdateClipTextEx(ClipboardData& clipboardData, CARD32 overrideFlags = 0);
 	bool SupportsExtendedClipboard() const { return m_clipboard.settings.m_bSupportsEx; }
 	bool HasFileClipboard() const { return m_hasFileClipboard.load(); }
-	void ObserveFileClipboard(std::shared_ptr<const ClipboardFiles::ClipboardPaths> selection);
 	void AcceptClipboardData(const ClipboardData& data);
 	virtual void UpdatePalette(bool lock);
 	virtual void UpdateLocalFormat(bool lock);

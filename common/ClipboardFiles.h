@@ -14,6 +14,7 @@ namespace ClipboardFiles {
 constexpr size_t MaxClipboardPaths = 1024;
 constexpr size_t MaxClipboardPathUnits = 256 * 1024;
 constexpr size_t MaxFileDescriptors = 4096;
+constexpr size_t SharedHistoryLimit = 10;
 constexpr DWORD MaxReadBytes = 1024 * 1024;
 
 struct ClipboardPaths {

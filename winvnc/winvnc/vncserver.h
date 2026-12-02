@@ -156,7 +156,6 @@ public:
 	// adzm - 2010-07 - Extended clipboard
 	//virtual void UpdateClipText(const char* text);
 	virtual void UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient = NULL);
-	void ObserveFileClipboard();
 	bool ManagedClipboard();
 	virtual void UpdatePalette(bool lock);
 	virtual void UpdateLocalFormat(bool lock);

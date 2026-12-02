@@ -10,7 +10,7 @@ namespace ClipboardFiles {
 
 class SourceSession {
 public:
-    static constexpr size_t HistoryLimit = 10;
+    static constexpr size_t HistoryLimit = SharedHistoryLimit;
     static constexpr size_t TaskLimit = 4;
 
     // The candidate is collected under the Windows session's user identity.

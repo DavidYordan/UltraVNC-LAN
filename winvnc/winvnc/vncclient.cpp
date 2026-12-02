@@ -87,6 +87,7 @@
 #include "common/ClipboardFileRemote.h"
 #include "common/ClipboardFilePaste.h"
 #include "common/ClipboardFileChannel.h"
+#include "common/ClipboardShare.h"
 #include <condition_variable>
 #include <thread>
 using namespace std;
@@ -340,28 +341,18 @@ public:
 		DWORD session = 0;
 		if (!ProcessIdToSessionId(GetCurrentProcessId(), &session) || session == 0)
 			return nullptr;
-		HANDLE token = nullptr;
+		HANDLE impersonation = nullptr;
 		if (settings->RunningFromExternalService()) {
+			HANDLE token = nullptr;
 			if (!WTSQueryUserToken(session, &token))
 				return nullptr;
+			DuplicateTokenEx(token, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+				SecurityImpersonation, TokenImpersonation, &impersonation);
+			CloseHandle(token);
 		}
-		else {
-			DWORD shellPid = 0;
-			GetWindowThreadProcessId(GetShellWindow(), &shellPid);
-			const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shellPid);
-			if (!process)
-				return nullptr;
-			const bool opened = OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE, &token) != FALSE;
-			CloseHandle(process);
-			if (!opened)
-				return nullptr;
-		}
-
-		HANDLE impersonation = nullptr;
-		const bool duplicated = DuplicateTokenEx(token, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
-			SecurityImpersonation, TokenImpersonation, &impersonation) != FALSE;
-		CloseHandle(token);
-		if (!duplicated)
+		else
+			impersonation = ClipboardFiles::OpenShareUserToken();
+		if (!impersonation)
 			return nullptr;
 		try {
 			return std::make_unique<FileClipboard>(client, impersonation);
@@ -398,7 +389,7 @@ public:
 				std::lock_guard<std::mutex> lock(mutex_);
 				if (stopping_ || queue_.size() >= 8)
 					return false;
-				queue_.push_back({std::move(packet), {}});
+				queue_.push_back(std::move(packet));
 			}
 			wake_.notify_one();
 			return true;
@@ -406,20 +397,6 @@ public:
 		catch (const std::bad_alloc&) {
 			return false;
 		}
-	}
-
-	void Observe(std::shared_ptr<const ClipboardFiles::ClipboardPaths> selection)
-	{
-		std::lock_guard<std::mutex> lock(mutex_);
-		if (stopping_ || queue_.size() >= 8)
-			return;
-		try {
-			queue_.push_back({{}, std::move(selection)});
-		}
-		catch (const std::bad_alloc&) {
-			return;
-		}
-		wake_.notify_one();
 	}
 
 private:
@@ -438,11 +415,6 @@ private:
 		channel->Stop();
 		std::atomic_store(&channel_, std::shared_ptr<Channel::Connection>{});
 	}
-
-	struct Job {
-		ClipboardFiles::Wire::Packet request;
-		std::shared_ptr<const ClipboardFiles::ClipboardPaths> selection;
-	};
 
 	bool ReceivePaste(ClipboardFiles::Wire::Packet packet)
 	{
@@ -605,7 +577,7 @@ private:
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
-				[task](const Job& job) { return job.request.task == task; }), queue_.end());
+				[task](const ClipboardFiles::Wire::Packet& packet) { return packet.task == task; }), queue_.end());
 			if (workingTask_ == task)
 				cancelled_ = true;
 		}
@@ -662,22 +634,26 @@ private:
 			ARRAYSIZE(utf8), nullptr, nullptr) > 0 && ValidateFileTransferPath(utf8, root_.c_str(), canonical);
 	}
 
-	bool Capture(const ClipboardFiles::ClipboardPaths& paths, ClipboardFiles::Wire::Packet& summary)
+	bool ReadLocalShares(bool publish)
 	{
 		using namespace ClipboardFiles;
-		Candidate candidate;
-		return CaptureCandidate(paths, candidate) == S_OK &&
-			std::all_of(candidate.files.begin(), candidate.files.end(),
-				[this](const CandidateFile& file) { return Allowed(file.path); }) &&
-			session_.Offer(std::move(candidate), summary) == S_OK;
+		std::vector<Candidate> selections;
+		if (ReadSharedSelections(seenShares_, selections) != S_OK)
+			return true;
+		for (auto& selection : selections) {
+			if (!std::all_of(selection.files.begin(), selection.files.end(),
+				[this](const CandidateFile& file) { return Allowed(file.path); }))
+				continue;
+			Wire::Packet summary;
+			if (session_.Offer(std::move(selection), summary) == S_OK && publish && !Send(summary))
+				return false;
+		}
+		return true;
 	}
 
 	bool Refresh()
 	{
-		ClipboardFiles::ClipboardPaths paths;
-		ClipboardFiles::Wire::Packet summary;
-		if (ClipboardFiles::ReadClipboardPaths(nullptr, paths) == S_OK)
-			Capture(paths, summary);
+		ReadLocalShares(false);
 		for (const auto& offer : session_.Offers()) {
 			if (!Send(offer))
 				return false;
@@ -725,29 +701,34 @@ private:
 			return;
 		}
 		try {
+			using Clock = std::chrono::steady_clock;
+			auto nextScan = Clock::now() + std::chrono::seconds(1);
 			for (;;) {
-				Job job;
+				ClipboardFiles::Wire::Packet request;
+				bool available = false;
 				{
 					std::unique_lock<std::mutex> lock(mutex_);
-					wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+					wake_.wait_until(lock, nextScan, [this] { return stopping_ || !queue_.empty(); });
 					if (stopping_)
 						break;
-					job = std::move(queue_.front());
-					queue_.pop_front();
-					workingTask_ = job.request.task;
-					cancelled_ = false;
+					available = !queue_.empty();
+					if (available) {
+						request = std::move(queue_.front());
+						queue_.pop_front();
+						workingTask_ = request.task;
+						cancelled_ = false;
+					}
 				}
-				bool success;
-				if (job.selection) {
-					ClipboardFiles::Wire::Packet summary;
-					success = !CanRead(true) || !Capture(*job.selection, summary) || Send(summary);
-				}
-				else {
-					success = Process(job.request);
-				}
-				if (!success) {
+				if (available && !Process(request)) {
 					client_.m_socket->Close();
 					break;
+				}
+				if (Clock::now() >= nextScan) {
+					nextScan = Clock::now() + std::chrono::seconds(1);
+					if (CanRead(false) && !ReadLocalShares(true)) {
+						client_.m_socket->Close();
+						break;
+					}
 				}
 			}
 		}
@@ -761,9 +742,10 @@ private:
 	HANDLE token_;
 	const std::string root_;
 	ClipboardFiles::SourceSession session_;
+	std::vector<std::wstring> seenShares_;
 	std::mutex mutex_;
 	std::condition_variable wake_;
-	std::deque<Job> queue_;
+	std::deque<ClipboardFiles::Wire::Packet> queue_;
 	uint64_t workingTask_ = 0;
 	bool cancelled_ = false;
 	bool stopping_ = false;
@@ -6612,14 +6594,6 @@ void vncClient::AcceptClipboardData(const ClipboardData& data)
 {
 	omni_mutex_lock l(GetUpdateLock(), 95);
 	m_clipboard.AcceptRemoteData(data);
-}
-
-// adzm - 2010-07 - Extended clipboard
-void vncClient::ObserveFileClipboard(std::shared_ptr<const ClipboardFiles::ClipboardPaths> selection)
-{
-	std::lock_guard<std::mutex> lock(m_fileClipboardLock);
-	if (m_fileClipboard)
-		m_fileClipboard->Observe(std::move(selection));
 }
 
 void

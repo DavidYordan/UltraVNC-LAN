@@ -22,6 +22,7 @@ class VNCviewerApp;
 
 #include "ClientConnection.h"
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,10 @@ public:
 	HINSTANCE  m_instance;
 
 private:
+	struct LocalShares;
+	std::shared_ptr<ClipboardFiles::RemoteSession> LocalFileShares();
+	std::mutex m_localSharesMutex;
+	std::shared_ptr<LocalShares> m_localShares;
 	ClientConnection *m_clilist[MAX_CONNECTIONS];
 	omni_mutex m_clilistMutex;
 };

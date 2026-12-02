@@ -1049,26 +1049,6 @@ bool vncServer::ManagedClipboard()
 	});
 }
 
-void vncServer::ObserveFileClipboard()
-{
-	if (!settings->getEnableFileTransfer() || !IsClipboardFormatAvailable(CF_HDROP) || !ManagedClipboard())
-		return;
-	try {
-		auto paths = std::make_shared<ClipboardFiles::ClipboardPaths>();
-		if (ClipboardFiles::ReadClipboardPaths(nullptr, *paths) != S_OK)
-			return;
-		omni_mutex_lock lock(m_clientsLock, 48);
-		for (const auto id : m_authClients) {
-			const auto client = GetClient(id);
-			if (client && client->HasFileClipboard())
-				client->ObserveFileClipboard(paths);
-		}
-	}
-	catch (const std::bad_alloc&) {
-		return;
-	}
-}
-
 // adzm - 2010-07 - Extended clipboard
 void
 vncServer::UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient)

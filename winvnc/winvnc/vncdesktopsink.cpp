@@ -413,7 +413,6 @@ DesktopWndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 		if (_this->can_be_hooked && !_this->m_settingClipboardViewer &&
 			_this->m_clipboard_active && GetClipboardOwner() != _this->Window())
 		{
-			_this->m_server->ObserveFileClipboard();
 			if (!_this->m_server->IsThereFileTransBusy())
 			{
 				omni_mutex_lock l(_this->m_update_lock,277);

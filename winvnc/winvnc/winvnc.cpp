@@ -18,6 +18,7 @@
 ////////////////////////////
 // System headers
 #include "stdhdrs.h"
+#include "common/ClipboardShare.h"
 #include "mmsystem.h"
 ////////////////////////////
 // Custom headers
@@ -448,6 +449,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PSTR szCmdLine2
 {
 	SetDllDirectory(TEXT(""));
 	SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+	int shareExit = 0;
+	if (ClipboardFiles::RunShareCommand(shareExit))
+		return shareExit;
 	settings = SettingsManager::getInstance();
 
 	typedef BOOL (WINAPI *pSetProcessMitigationPolicy_t)(PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
