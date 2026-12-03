@@ -351,7 +351,6 @@ private:
 	void TrackRemotePointerFocus(WPARAM buttons);
 	void LeaveRemotePointerFocus();
 	bool m_trackingRemotePointer = false;
-	HWND m_focusBeforePointerEntry = nullptr;
 	static constexpr UINT_PTR WindowedOverlayTimer = 32017;
 	bool ScrollScreen(int dx, int dy, bool absolute = false);
 	void UpdateScrollbars();

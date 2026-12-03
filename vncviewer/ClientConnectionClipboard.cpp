@@ -44,14 +44,6 @@ HWND LocalPasteOwner()
 	return nullptr;
 }
 
-HRESULT CALLBACK FocusLocalPaste(HWND window, UINT notification, WPARAM, LPARAM, LONG_PTR)
-{
-	if (notification == TDN_CREATED && !SetForegroundWindow(window)) {
-		FLASHWINFO flash{sizeof(flash), window, FLASHW_ALL, 3, 0};
-		FlashWindowEx(&flash);
-	}
-	return S_OK;
-}
 }
 
 bool ClientConnection::QueueFileClipboardPaste(std::shared_ptr<ClipboardFiles::RemoteSession> remote,
@@ -73,11 +65,8 @@ void ClientConnection::ShowQueuedFileClipboardPaste()
 	const auto intent = local ? local : std::atomic_load(&m_clipboardPasteIntent);
 	if (!intent || m_clipboardPickerOpen || (m_clipboardPasteUi && !m_clipboardPasteUi->finished.load()))
 		return;
-	if (intent->remote && GetAncestor(GetForegroundWindow(), GA_ROOT) != m_hwndMain) {
-		FLASHWINFO info{sizeof(info), m_hwndMain, FLASHW_TRAY, 2, 0};
-		FlashWindowEx(&info);
+	if (intent->remote && GetAncestor(GetForegroundWindow(), GA_ROOT) != m_hwndMain)
 		return;
-	}
 	ShowFileClipboardPaste();
 }
 
@@ -233,11 +222,8 @@ void ClientConnection::ShowFileClipboardPaste()
 			dialog.cButtons = static_cast<UINT>(buttons.size());
 			dialog.pButtons = buttons.data();
 			dialog.nDefaultButton = IDCANCEL;
-			if (local) {
-				if (promptOwner)
-					dialog.dwFlags |= TDF_POSITION_RELATIVE_TO_WINDOW;
-				dialog.pfCallback = FocusLocalPaste;
-			}
+			if (local && promptOwner)
+				dialog.dwFlags |= TDF_POSITION_RELATIVE_TO_WINDOW;
 			if (FAILED(TaskDialogIndirect(&dialog, &id, nullptr, nullptr))) {
 				MessageBoxW(promptOwner, PasteText(IDS_FILE_PASTE_UNAVAILABLE).c_str(), title.c_str(), MB_ICONINFORMATION | promptFlags);
 				return;

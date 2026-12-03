@@ -4580,9 +4580,12 @@ void ClientConnection::TrackRemotePointerFocus(WPARAM buttons)
 	}
 	const HWND foreground = GetForegroundWindow();
 	if (foreground != m_hwndMain) {
-		if (!entered || !SetForegroundWindow(m_hwndMain))
+		// Hover can move focus between Viewer frames on this UI thread. Windows
+		// handles activation from other applications through a click or Alt+Tab.
+		if (!entered || !foreground || foreground != GetActiveWindow() ||
+			!FindWindowEx(foreground, nullptr, VWR_WND_CLASS_NAME_VIEWER, nullptr))
 			return;
-		m_focusBeforePointerEntry = foreground;
+		SetActiveWindow(m_hwndMain);
 	}
 	if (GetForegroundWindow() == m_hwndMain && GetFocus() != m_hwndcn)
 		SetFocus(m_hwndcn);
@@ -4591,18 +4594,8 @@ void ClientConnection::TrackRemotePointerFocus(WPARAM buttons)
 void ClientConnection::LeaveRemotePointerFocus()
 {
 	m_trackingRemotePointer = false;
-	if (GetCapture() == m_hwndcn)
-		return;
-	const HWND previous = m_focusBeforePointerEntry;
-	m_focusBeforePointerEntry = nullptr;
-	if (GetFocus() != m_hwndcn)
-		return;
-	SetFocus(m_hwndMain);
-	if (previous && GetForegroundWindow() == m_hwndMain) {
-		POINT cursor = {};
-		if (GetCursorPos(&cursor) && GetAncestor(WindowFromPoint(cursor), GA_ROOT) == previous)
-			SetForegroundWindow(previous);
-	}
+	if (GetCapture() != m_hwndcn && GetFocus() == m_hwndcn)
+		SetFocus(m_hwndMain);
 }
 
 // We keep a local copy of the whole screen. This is not strictly necessary
