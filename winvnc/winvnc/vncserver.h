@@ -40,6 +40,7 @@ class VirtualDisplay;
 // Includes
 #include "stdhdrs.h"
 #include <omnithread.h>
+#include <atomic>
 #include <list>
 #include <thread>
 #include <string>
@@ -157,6 +158,8 @@ public:
 	//virtual void UpdateClipText(const char* text);
 	virtual void UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient = NULL);
 	bool ManagedClipboard();
+	void NoteClipboardChange() { ++m_clipboardVersion; }
+	uint64_t ClipboardVersion() const { return m_clipboardVersion.load(); }
 	virtual void UpdatePalette(bool lock);
 	virtual void UpdateLocalFormat(bool lock);
 
@@ -319,6 +322,7 @@ protected:
 	
 	// The client lists - list of clients being authorised and ones
 	// already authorised
+	std::atomic<uint64_t> m_clipboardVersion{0};
 	vncClientList		m_unauthClients;
 	vncClientList		m_authClients;
 	vncClient			*m_clientmap[MAX_CLIENTS];

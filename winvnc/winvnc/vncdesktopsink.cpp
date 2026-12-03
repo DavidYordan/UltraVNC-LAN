@@ -250,6 +250,7 @@ DesktopWndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 		DestroyWindow(hwnd);
 		break;
 	case WM_DESTROY:
+		RemoveClipboardFormatListener(hwnd);
 		KillTimer(hwnd, 100);
 		if (_this->m_hnextviewer!=NULL) ChangeClipboardChain(hwnd, _this->m_hnextviewer);
 		_this->m_hnextviewer=NULL;
@@ -408,6 +409,10 @@ DesktopWndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 
 		return 0;
 
+	case WM_CLIPBOARDUPDATE:
+		_this->m_server->NoteClipboardChange();
+		return 0;
+
 	case WM_DRAWCLIPBOARD:
 		// adzm - 2010-07 - Fix clipboard hangs
 		if (_this->can_be_hooked && !_this->m_settingClipboardViewer &&
@@ -528,6 +533,7 @@ vncDesktop::InitWindow()
 	m_settingClipboardViewer = true;
 	m_hnextviewer = SetClipboardViewer(m_hwnd);
 	m_settingClipboardViewer = false;		
+	AddClipboardFormatListener(m_hwnd);
 	vnclog.Print(LL_INTERR, VNCLOG("OOOOOOOOOOOO load hookdll's\n"));
 	////////////////////////
 	hModuleVNCHook =NULL;

@@ -335,8 +335,10 @@ public:
 		if (!nativeFilesEnabled_.load())
 			return;
 		const auto now = GetTickCount64();
-		if (now >= nativeInputUntil_.load())
+		if (now >= nativeInputUntil_.load()) {
 			nativeInputSequence_.store(GetClipboardSequenceNumber());
+			nativeInputVersion_.store(client_.m_server->ClipboardVersion());
+		}
 		nativeInputUntil_.store(now + 2000);
 	}
 
@@ -718,29 +720,39 @@ private:
 		using namespace ClipboardFiles;
 		if (GetTickCount64() >= nativeInputUntil_.load() || !CanRead(false))
 			return true;
+		const uint64_t version = client_.m_server->ClipboardVersion();
 		const DWORD sequence = GetClipboardSequenceNumber();
-		if (!sequence || sequence == nativeInputSequence_.load() || sequence == nativeSequence_)
+		if (!sequence || (sequence == nativeInputSequence_.load() && version == nativeInputVersion_.load()) ||
+			(sequence == nativeSequence_ && version == nativeVersion_))
 			return true;
 		if (!IsClipboardFormatAvailable(CF_HDROP)) {
 			nativeSequence_ = sequence;
+			nativeVersion_ = version;
 			return true;
 		}
+		// An Explorer copy can announce delayed data before its sequence advances.
+		const HWND owner = GetClipboardOwner();
 		ClipboardPaths selection;
 		if (ReadClipboardPaths(nullptr, selection) != S_OK)
 			return true;
-		nativeSequence_ = selection.sequence;
-		if (selection.cut)
+		if (selection.cut) {
+			nativeSequence_ = selection.sequence;
+			nativeVersion_ = version;
 			return true;
+		}
 		Candidate candidate;
-		if (CaptureCandidate(selection, candidate) != S_OK || !GetClipboardSequenceNumber() ||
+		if (CaptureCandidate(selection, candidate) != S_OK || GetClipboardOwner() != owner ||
 			GetClipboardSequenceNumber() != selection.sequence ||
 			!std::all_of(candidate.files.begin(), candidate.files.end(),
 				[this](const CandidateFile& file) { return Allowed(file.path); }))
 			return true;
+		nativeSequence_ = selection.sequence;
+		nativeVersion_ = version;
 		Wire::Packet summary;
 		if (session_.Offer(std::move(candidate), summary) != S_OK)
 			return true;
 		summary.command = Wire::Command::NativeOffer;
+		vnclog.Print(LL_INTINFO, VNCLOG("Sending native file clipboard offer\n"));
 		return Send(summary);
 	}
 
@@ -870,7 +882,9 @@ private:
 	std::atomic<bool> nativeFilesEnabled_{false};
 	std::atomic<ULONGLONG> nativeInputUntil_{0};
 	std::atomic<DWORD> nativeInputSequence_{0};
+	std::atomic<uint64_t> nativeInputVersion_{0};
 	DWORD nativeSequence_ = 0;
+	uint64_t nativeVersion_ = 0;
 	std::atomic<uint64_t> announcedPaste_{0};
 	std::thread worker_;
 	std::mutex pasteMutex_;

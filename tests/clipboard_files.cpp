@@ -290,8 +290,31 @@ void TestExplorerPaste(HWND window, const ScratchDirectory& scratch, bool change
         const auto nativeFolder = scratch.Path(L"native");
         CHECK_FILE(CreateDirectoryW(nativeFolder.c_str(), nullptr));
         MakeFile(nativeFolder + L"\\" + fileName);
+        PIDLIST_ABSOLUTE path = nullptr;
+        CHECK_FILE(SUCCEEDED(SHParseDisplayName(nativeFolder.c_str(), nullptr, &path, 0, nullptr)));
+        std::unique_ptr<ITEMIDLIST, decltype(&CoTaskMemFree)> itemPath(path, CoTaskMemFree);
+        ComPtr<IShellFolder> parent;
+        PCUITEMID_CHILD selection = nullptr;
+        CHECK_FILE(SUCCEEDED(SHBindToParent(path, IID_PPV_ARGS(parent.GetAddressOf()), &selection)));
+        ComPtr<IContextMenu> copy;
+        CHECK_FILE(SUCCEEDED(parent->GetUIObjectOf(window, 1, &selection, IID_IContextMenu, nullptr,
+            reinterpret_cast<void**>(copy.GetAddressOf()))));
+        CHECK_FILE(AddClipboardFormatListener(window));
+        struct ListenerScope { HWND window; ~ListenerScope() { RemoveClipboardFormatListener(window); } } listener{window};
+        CMINVOKECOMMANDINFO copying = {};
+        copying.cbSize = sizeof(copying);
+        copying.hwnd = window;
+        copying.lpVerb = "copy";
+        copying.nShow = SW_SHOWNORMAL;
+        CHECK_FILE(SUCCEEDED(copy->InvokeCommand(&copying)));
+        MSG update{};
+        CHECK_FILE(PeekMessageW(&update, window, WM_CLIPBOARDUPDATE, WM_CLIPBOARDUPDATE, PM_REMOVE));
+        ClipboardPaths copied;
+        CHECK_FILE(ReadClipboardPaths(window, copied) == S_OK);
+        CHECK_FILE(!copied.cut && copied.paths.size() == 1);
+        CHECK_FILE(std::filesystem::equivalent(copied.paths.front(), nativeFolder));
         Candidate nativeCandidate;
-        CHECK_FILE(CaptureCandidate(ClipboardPaths{{nativeFolder}, false, 0}, nativeCandidate) == S_OK);
+        CHECK_FILE(CaptureCandidate(copied, nativeCandidate) == S_OK);
         SourceSession sending;
         Wire::Packet offer;
         CHECK_FILE(sending.Offer(std::move(nativeCandidate), offer) == S_OK);
@@ -330,8 +353,21 @@ void TestExplorerPaste(HWND window, const ScratchDirectory& scratch, bool change
         const HMENU entries = CreatePopupMenu();
         CHECK_FILE(entries != nullptr);
         const HRESULT queried = menu->QueryContextMenu(entries, 0, 1, 0x6fff, CMF_NORMAL);
+        bool pasteEnabled = false;
+        for (int index = 0; index < GetMenuItemCount(entries); ++index) {
+            MENUITEMINFOW item{sizeof(item)};
+            item.fMask = MIIM_ID | MIIM_STATE;
+            if (!GetMenuItemInfoW(entries, index, TRUE, &item) || item.wID < 1 || item.wID >= 0x6fff)
+                continue;
+            wchar_t verb[32]{};
+            if (menu->GetCommandString(item.wID - 1, GCS_VERBW, nullptr,
+                reinterpret_cast<LPSTR>(verb), ARRAYSIZE(verb)) == S_OK && wcscmp(verb, L"paste") == 0) {
+                pasteEnabled = !(item.fState & MFS_DISABLED);
+                break;
+            }
+        }
         DestroyMenu(entries);
-        CHECK_FILE(SUCCEEDED(queried));
+        CHECK_FILE(SUCCEEDED(queried) && pasteEnabled);
         CMINVOKECOMMANDINFO command = {};
         command.cbSize = sizeof(command);
         command.hwnd = window;
