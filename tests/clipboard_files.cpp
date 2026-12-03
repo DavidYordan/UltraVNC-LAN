@@ -218,6 +218,8 @@ private:
     std::atomic<bool> changed_{false};
 };
 
+Wire::Packet RoundTrip(const Wire::Packet& input);
+
 void TestExplorerPaste(HWND window, const ScratchDirectory& scratch, bool changeWhileReading)
 {
     const auto sourceFolder = scratch.Path(L"source");
@@ -283,6 +285,67 @@ void TestExplorerPaste(HWND window, const ScratchDirectory& scratch, bool change
     CHECK_FILE(match);
     CHECK_FILE(std::filesystem::is_directory(targetFolder + L"\\source\\empty"));
     CHECK_FILE(FileMatches(sourceFolder + L"\\" + fileName));
+
+    if (!changeWhileReading) {
+        const auto nativeFolder = scratch.Path(L"native");
+        CHECK_FILE(CreateDirectoryW(nativeFolder.c_str(), nullptr));
+        MakeFile(nativeFolder + L"\\" + fileName);
+        Candidate nativeCandidate;
+        CHECK_FILE(CaptureCandidate(ClipboardPaths{{nativeFolder}, false, 0}, nativeCandidate) == S_OK);
+        SourceSession sending;
+        Wire::Packet offer;
+        CHECK_FILE(sending.Offer(std::move(nativeCandidate), offer) == S_OK);
+        offer.command = Wire::Command::NativeOffer;
+        auto invalid = offer;
+        invalid.cut = true;
+        std::vector<BYTE> frame;
+        CHECK_FILE(!Wire::Encode(invalid, frame));
+        std::shared_ptr<RemoteSession> receiving;
+        receiving = RemoteSession::Attach([&](const Wire::Packet& frame) {
+            const auto packet = RoundTrip(frame);
+            if (packet.command == Wire::Command::Begin)
+                receiving->Receive(RoundTrip(sending.Begin(packet.offer, packet.task)));
+            else if (packet.command == Wire::Command::Read)
+                receiving->Receive(RoundTrip(sending.Read(packet)));
+            else if (packet.command == Wire::Command::Cancel)
+                sending.Cancel(packet.task);
+            return true;
+        });
+        receiving->Receive(RoundTrip(offer));
+        unsigned opens = 0;
+        ComPtr<IDataObject> native;
+        CHECK_FILE(CreateLazyDataObject([&](std::shared_ptr<Source>& opened) {
+            ++opens;
+            return receiving->Open(offer.offer, opened);
+        }, native.GetAddressOf()) == S_OK);
+        auto descriptors = Format(L"FileGroupDescriptorW", TYMED_HGLOBAL);
+        CHECK_FILE(native->QueryGetData(&descriptors) == S_OK && opens == 0);
+        const ClipboardStamp old;
+        PutClipboardData(window, CF_UNICODETEXT, before, sizeof(before), true);
+        CHECK_FILE(PublishFileClipboard(native.Get(), old, focused) == HRESULT_FROM_WIN32(ERROR_RETRY));
+        CHECK_FILE(ClipboardTextEquals(window, before) && opens == 0);
+        CHECK_FILE(PublishFileClipboard(native.Get(), {}, focused) == S_OK && opens == 0);
+        ComPtr<IContextMenu> menu;
+        CHECK_FILE(SUCCEEDED(view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(menu.GetAddressOf()))));
+        const HMENU entries = CreatePopupMenu();
+        CHECK_FILE(entries != nullptr);
+        const HRESULT queried = menu->QueryContextMenu(entries, 0, 1, 0x6fff, CMF_NORMAL);
+        DestroyMenu(entries);
+        CHECK_FILE(SUCCEEDED(queried));
+        CMINVOKECOMMANDINFO command = {};
+        command.cbSize = sizeof(command);
+        command.hwnd = window;
+        command.lpVerb = "paste";
+        command.nShow = SW_SHOWNORMAL;
+        CHECK_FILE(SUCCEEDED(menu->InvokeCommand(&command)));
+        const auto nativeTarget = targetFolder + L"\\native\\" + fileName;
+        for (unsigned i = 0; i < 200 && !FileMatches(nativeTarget); ++i)
+            PumpWindowsMessages();
+        CHECK_FILE(FileMatches(nativeTarget) && opens > 0);
+        PutClipboardData(window, CF_UNICODETEXT, later, sizeof(later), true);
+        ReleaseFileClipboard(native.Get());
+        CHECK_FILE(ClipboardTextEquals(window, later));
+    }
 }
 
 void TestNames()

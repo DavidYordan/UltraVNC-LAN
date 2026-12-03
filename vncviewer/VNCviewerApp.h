@@ -21,6 +21,7 @@ class VNCviewerApp;
 #define MAX_CONNECTIONS 128
 
 #include "ClientConnection.h"
+#include "common/ClipboardFilePaste.h"
 #include <memory>
 #include <mutex>
 #include <string>
@@ -51,6 +52,8 @@ public:
 	};
 	std::vector<ClipboardPeer> FileClipboardPeers(const ClientConnection* target, bool includeLocal = true);
 	bool ManagedClipboard();
+	void NoteNativeFileClipboardInput(HWND window);
+	void PublishNativeFileOffer(HWND window, std::shared_ptr<ClipboardFiles::RemoteSession> source, uint64_t offer);
 	
 	VNCOptions m_options;
 	HINSTANCE  m_instance;
@@ -60,6 +63,11 @@ private:
 	void PollLocalFilePaste();
 	UINT_PTR m_localPasteTimer = 0;
 	uint64_t m_lastLocalPaste = 0;
+	struct NativeFileClipboard;
+	std::unique_ptr<NativeFileClipboard> m_nativeFileClipboard;
+	HWND m_nativeClipboardViewport = nullptr;
+	ULONGLONG m_nativeClipboardInputUntil = 0;
+	ClipboardFiles::ClipboardStamp m_nativeClipboardStamp;
 	struct LocalShares;
 	std::shared_ptr<ClipboardFiles::RemoteSession> LocalFileShares();
 	std::mutex m_localSharesMutex;

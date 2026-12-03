@@ -85,6 +85,8 @@ HRESULT CopyToDirectory(const SharedDestination& destination, Source& source, co
 // Accepts both a local source and a source supplied by a negotiated transfer.
 HRESULT CreateDataObject(std::shared_ptr<Source> source, IDataObject** object,
     std::shared_ptr<PasteOperation> operation = {});
+using OpenClipboardSource = std::function<HRESULT(std::shared_ptr<Source>&)>;
+HRESULT CreateLazyDataObject(OpenClipboardSource open, IDataObject** object);
 
 // FILEDESCRIPTORW has a fixed-size name field. These names are relative to the paste target.
 bool IsDescriptorName(const std::wstring& name);

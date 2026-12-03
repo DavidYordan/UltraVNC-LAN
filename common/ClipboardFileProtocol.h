@@ -38,6 +38,7 @@ enum class Command : uint8_t {
     FinishMove,
     MoveEnd,
     OfferRemoved,
+    NativeOffer,
 };
 
 struct Header {

@@ -96,6 +96,7 @@ extern const UINT FileTransferSendPacketMessage;
 #define WM_SETVIEWONLY WM_USER+102
 #define WM_GETSCALING WM_USER+103
 #define WM_SHARE_PASTE (WM_USER + 104)
+#define WM_NATIVE_FILE_OFFER (WM_APP + 43)
 #define WM_NATIVE_CURSOR (WM_USER + 105)
 #define WM_EXTENDED_KEY_SUPPORT (WM_USER + 106)
 
@@ -563,6 +564,7 @@ private:
 	void PollFileClipboardPaste();
 	void AddFileClipboardButton();
 	std::shared_ptr<ClipboardFiles::RemoteSession> m_remoteFileClipboard;
+	std::atomic<uint64_t> m_nativeFileOffer{0};
 	struct FileClipboardChannel;
 	std::shared_ptr<FileClipboardChannel> m_fileClipboardChannel;
 	struct ClipboardPasteIntent {
@@ -571,6 +573,7 @@ private:
 		std::wstring path;
 	};
 	std::shared_ptr<ClipboardPasteIntent> m_clipboardPasteIntent;
+	std::shared_ptr<ClipboardPasteIntent> m_localClipboardPasteIntent;
 	bool m_clipboardPickerOpen = false;
 	struct ClipboardPasteUi {
 		enum class Phase { Copying, Cancelled, Moving };

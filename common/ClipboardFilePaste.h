@@ -15,6 +15,15 @@ struct ExplorerFolder {
     std::wstring path;
 };
 
+struct ClipboardStamp {
+    DWORD sequence = GetClipboardSequenceNumber();
+    HWND owner = GetClipboardOwner();
+};
+
+// Called on an OLE-initialized STA. The clipboard lock covers the final ownership check.
+HRESULT PublishFileClipboard(IDataObject* object, ClipboardStamp expected, const std::function<bool()>& stillCurrent);
+void ReleaseFileClipboard(IDataObject* object);
+
 // Both operations must run on an OLE-initialized STA in the interactive desktop.
 HRESULT CaptureExplorerFolder(ExplorerFolder& target);
 HRESULT PasteIntoExplorer(const ExplorerFolder& target, std::shared_ptr<Source> source,

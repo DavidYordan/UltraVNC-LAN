@@ -106,7 +106,8 @@ bool CheckLength(Command command, size_t length)
 {
     switch (command) {
     case Command::Refresh: return length == 0;
-    case Command::Offer: return length >= 13 && length <= MaxBodyBytes;
+    case Command::Offer:
+    case Command::NativeOffer: return length >= 13 && length <= MaxBodyBytes;
     case Command::Begin:
     case Command::BeginMove: return length == 16;
     case Command::Manifest: return length >= 12 && length <= MaxBodyBytes;
@@ -163,10 +164,12 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
     switch (header.command) {
     case Command::Refresh:
         break;
-    case Command::Offer: {
+    case Command::Offer:
+    case Command::NativeOffer: {
         packet.offer = input.Number(8);
         const auto cut = input.Number(1);
-        if (!packet.offer || cut > 1 || !input.Files(packet.files, MaxClipboardPaths, true))
+        if (!packet.offer || cut > 1 || (cut && header.command == Command::NativeOffer) ||
+            !input.Files(packet.files, MaxClipboardPaths, true))
             return false;
         packet.cut = cut != 0;
         break;
@@ -259,7 +262,9 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
     case Command::Refresh:
         return true;
     case Command::Offer:
-        if (!packet.offer || !CheckFiles(packet.files, MaxClipboardPaths, true))
+    case Command::NativeOffer:
+        if (!packet.offer || (packet.cut && packet.command == Command::NativeOffer) ||
+            !CheckFiles(packet.files, MaxClipboardPaths, true))
             return false;
         output.Number(packet.offer, 8);
         output.Number(packet.cut, 1);

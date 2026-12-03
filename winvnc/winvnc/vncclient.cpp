@@ -325,6 +325,21 @@ public:
 		offerRemovalEnabled_.store(true);
 	}
 
+	void EnableNativeFiles()
+	{
+		nativeFilesEnabled_.store(true);
+	}
+
+	void NoteClipboardInput()
+	{
+		if (!nativeFilesEnabled_.load())
+			return;
+		const auto now = GetTickCount64();
+		if (now >= nativeInputUntil_.load())
+			nativeInputSequence_.store(GetClipboardSequenceNumber());
+		nativeInputUntil_.store(now + 2000);
+	}
+
 	void OfferChannel()
 	{
 		if (channelInvitation_ || !ClipboardPermission())
@@ -698,6 +713,37 @@ private:
 		return Send(intent);
 	}
 
+	bool ReadNativeFiles()
+	{
+		using namespace ClipboardFiles;
+		if (GetTickCount64() >= nativeInputUntil_.load() || !CanRead(false))
+			return true;
+		const DWORD sequence = GetClipboardSequenceNumber();
+		if (!sequence || sequence == nativeInputSequence_.load() || sequence == nativeSequence_)
+			return true;
+		if (!IsClipboardFormatAvailable(CF_HDROP)) {
+			nativeSequence_ = sequence;
+			return true;
+		}
+		ClipboardPaths selection;
+		if (ReadClipboardPaths(nullptr, selection) != S_OK)
+			return true;
+		nativeSequence_ = selection.sequence;
+		if (selection.cut)
+			return true;
+		Candidate candidate;
+		if (CaptureCandidate(selection, candidate) != S_OK || !GetClipboardSequenceNumber() ||
+			GetClipboardSequenceNumber() != selection.sequence ||
+			!std::all_of(candidate.files.begin(), candidate.files.end(),
+				[this](const CandidateFile& file) { return Allowed(file.path); }))
+			return true;
+		Wire::Packet summary;
+		if (session_.Offer(std::move(candidate), summary) != S_OK)
+			return true;
+		summary.command = Wire::Command::NativeOffer;
+		return Send(summary);
+	}
+
 	bool Refresh()
 	{
 		if (!ReadLocalShares(false))
@@ -761,12 +807,14 @@ private:
 		try {
 			using Clock = std::chrono::steady_clock;
 			auto nextScan = Clock::now() + std::chrono::seconds(1);
+			auto nextNativeScan = Clock::now();
 			for (;;) {
 				ClipboardFiles::Wire::Packet request;
 				bool available = false;
 				{
 					std::unique_lock<std::mutex> lock(mutex_);
-					wake_.wait_until(lock, nextScan, [this] { return stopping_ || !queue_.empty(); });
+					const auto next = nativeFilesEnabled_.load() ? (std::min)(nextScan, nextNativeScan) : nextScan;
+					wake_.wait_until(lock, next, [this] { return stopping_ || !queue_.empty(); });
 					if (stopping_)
 						break;
 					available = !queue_.empty();
@@ -780,6 +828,13 @@ private:
 				if (available && !Process(request)) {
 					client_.m_socket->Close();
 					break;
+				}
+				if (nativeFilesEnabled_.load() && Clock::now() >= nextNativeScan) {
+					nextNativeScan = Clock::now() + std::chrono::milliseconds(75);
+					if (!ReadNativeFiles()) {
+						client_.m_socket->Close();
+						break;
+					}
 				}
 				if (Clock::now() >= nextScan) {
 					nextScan = Clock::now() + std::chrono::seconds(1);
@@ -812,6 +867,10 @@ private:
 	std::atomic<bool> shellPasteEnabled_{false};
 	std::atomic<bool> moveEnabled_{false};
 	std::atomic<bool> offerRemovalEnabled_{false};
+	std::atomic<bool> nativeFilesEnabled_{false};
+	std::atomic<ULONGLONG> nativeInputUntil_{0};
+	std::atomic<DWORD> nativeInputSequence_{0};
+	DWORD nativeSequence_ = 0;
 	std::atomic<uint64_t> announcedPaste_{0};
 	std::thread worker_;
 	std::mutex pasteMutex_;
@@ -3732,6 +3791,7 @@ vncClientThread::run(void* arg)
 				bool fileDestinationRequested = false;
 				bool fileMoveRequested = false;
 				bool fileOfferRemovalRequested = false;
+				bool fileNativeFilesRequested = false;
 				bool serverStateRequested = false;
 #ifdef _Gii
 				BOOL gii_set = FALSE;
@@ -3815,6 +3875,10 @@ vncClientThread::run(void* arg)
 					}
 					if (Swap32IfLE(encoding) == rfbEncodingClipboardOfferRemovalV1) {
 						fileOfferRemovalRequested = true;
+						continue;
+					}
+					if (Swap32IfLE(encoding) == rfbEncodingClipboardNativeFilesV1) {
+						fileNativeFilesRequested = true;
 						continue;
 					}
 
@@ -4029,6 +4093,8 @@ vncClientThread::run(void* arg)
 					m_client->m_hasFileClipboard.store(m_client->m_fileClipboard != nullptr);
 					if (fileOfferRemovalRequested && m_client->m_fileClipboard)
 						m_client->m_fileClipboard->EnableOfferRemoval();
+					if (fileNativeFilesRequested && m_client->m_fileClipboard)
+						m_client->m_fileClipboard->EnableNativeFiles();
 					if (fileMoveRequested) {
 						if (m_client->m_fileClipboard)
 							m_client->m_fileClipboard->EnableMove();
@@ -4521,6 +4587,8 @@ vncClientThread::run(void* arg)
 					if (m_client->m_keyboardenabled)
 					{
 						msg.ke.key = Swap32IfLE(msg.ke.key);
+						if (msg.ke.down && m_client->m_fileClipboard)
+							m_client->m_fileClipboard->NoteClipboardInput();
 
 						// Get the keymapper to do the work
 						// m_client->m_keymap.DoXkeysym(msg.ke.key, msg.ke.down);
@@ -4548,6 +4616,8 @@ vncClientThread::run(void* arg)
 				break;
 			}
 			const bool down = msg.extendedKey.down != 0;
+			if (down && m_client->m_keyboardenabled && m_client->m_fileClipboard)
+				m_client->m_fileClipboard->NoteClipboardInput();
 			if ((down ? m_client->m_keyboardenabled : pressedScanCodes[keycode]) &&
 				vncKeymap::scanCodeEvent(keycode, down)) {
 				pressedScanCodes[keycode] = down;
@@ -4588,6 +4658,9 @@ vncClientThread::run(void* arg)
 				if (PreConnect) break;
 				if (m_client->m_pointerenabled)
 				{
+					if (((msg.pe.buttonMask ^ m_client->m_ptrevent.buttonMask) &
+						(rfbButton1Mask | rfbButton2Mask | rfbButton3Mask)) && m_client->m_fileClipboard)
+						m_client->m_fileClipboard->NoteClipboardInput();
 					// Convert the coords to Big Endian
 					// Modif sf@2002 - Scaling
 					msg.pe.x = (Swap16IfLE(msg.pe.x));

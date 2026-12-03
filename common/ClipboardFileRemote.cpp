@@ -65,7 +65,7 @@ void RemoteSession::Receive(Wire::Packet packet)
         ready_.notify_all();
         return;
     }
-    if (packet.command == Wire::Command::Offer) {
+    if (packet.command == Wire::Command::Offer || packet.command == Wire::Command::NativeOffer) {
         static std::atomic<uint64_t> nextOrder{0};
         auto position = std::lower_bound(offers_.begin(), offers_.end(), packet.offer,
             [](const ReceivedOffer& entry, uint64_t id) { return entry.packet.offer < id; });

@@ -658,11 +658,13 @@ private:
     uint64_t position_;
 };
 
+HRESULT CheckManifest(const std::vector<Descriptor>& files);
+
 class FileDataObject final : public IDataObject, public IDataObjectAsyncCapability {
 public:
     FileDataObject(std::shared_ptr<Source> source, CLIPFORMAT descriptors, CLIPFORMAT contents,
-        CLIPFORMAT dropEffect, std::shared_ptr<PasteOperation> operation)
-        : source_(std::move(source)), operation_(std::move(operation)),
+        CLIPFORMAT dropEffect, std::shared_ptr<PasteOperation> operation, OpenClipboardSource open)
+        : source_(std::move(source)), operation_(std::move(operation)), open_(std::move(open)),
           descriptors_(descriptors), contents_(contents), dropEffect_(dropEffect) {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override
@@ -696,17 +698,25 @@ public:
         const HRESULT status = ValidateFormat(format, false);
         if (FAILED(status))
             return status;
+        std::shared_ptr<Source> source;
+        if (format->cfFormat != dropEffect_) {
+            const HRESULT opened = GetSource(source);
+            if (FAILED(opened))
+                return opened;
+        }
         if (format->cfFormat == contents_) {
-            medium->pstm = new (std::nothrow) FileStream(source_, static_cast<size_t>(format->lindex));
+            const auto index = static_cast<size_t>(format->lindex);
+            if (index >= source->Files().size() || source->Files()[index].directory)
+                return DV_E_LINDEX;
+            medium->pstm = new (std::nothrow) FileStream(source, index);
             if (!medium->pstm)
                 return E_OUTOFMEMORY;
             medium->tymed = TYMED_ISTREAM;
             return S_OK;
         }
-        const auto& files = source_->Files();
         const bool descriptors = format->cfFormat == descriptors_;
         const size_t bytes = descriptors ? FIELD_OFFSET(FILEGROUPDESCRIPTORW, fgd) +
-            files.size() * sizeof(FILEDESCRIPTORW) : sizeof(DWORD);
+            source->Files().size() * sizeof(FILEDESCRIPTORW) : sizeof(DWORD);
         HGLOBAL global = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
         if (!global)
             return E_OUTOFMEMORY;
@@ -716,6 +726,7 @@ public:
             return STG_E_MEDIUMFULL;
         }
         if (descriptors) {
+            const auto& files = source->Files();
             auto group = static_cast<FILEGROUPDESCRIPTORW*>(data);
             group->cItems = static_cast<UINT>(files.size());
             auto entry = reinterpret_cast<FILEDESCRIPTORW*>(static_cast<BYTE*>(data) + FIELD_OFFSET(FILEGROUPDESCRIPTORW, fgd));
@@ -806,14 +817,44 @@ public:
     {
         auto count = operations_.load();
         while (count != 0 && !operations_.compare_exchange_weak(count, count - 1)) {}
-        if (count == 1 && operation_) {
-            operation_->result.store(result);
-            operation_->finished.store(true);
+        if (count == 1) {
+            if (operation_) {
+                operation_->result.store(result);
+                operation_->finished.store(true);
+            }
+            if (open_) {
+                std::lock_guard<std::mutex> lock(sourceMutex_);
+                source_.reset();
+            }
         }
         return count ? S_OK : E_UNEXPECTED;
     }
 
 private:
+    HRESULT GetSource(std::shared_ptr<Source>& source)
+    {
+        std::lock_guard<std::mutex> lock(sourceMutex_);
+        if (!source_) {
+            try {
+                std::shared_ptr<Source> opened;
+                const HRESULT result = open_(opened);
+                if (FAILED(result))
+                    return result;
+                if (!opened || opened->Files().empty() || opened->Files().size() > MaxFileDescriptors)
+                    return E_INVALIDARG;
+                const HRESULT checked = CheckManifest(opened->Files());
+                if (FAILED(checked))
+                    return checked;
+                source_ = std::move(opened);
+            }
+            catch (const std::bad_alloc&) {
+                return E_OUTOFMEMORY;
+            }
+        }
+        source = source_;
+        return S_OK;
+    }
+
     HRESULT ValidateFormat(const FORMATETC* format, bool query) const
     {
         if (!format)
@@ -826,6 +867,10 @@ private:
             if (!(format->tymed & TYMED_ISTREAM))
                 return DV_E_TYMED;
             if (query && format->lindex == -1)
+                return S_OK;
+            if (format->lindex < 0)
+                return DV_E_LINDEX;
+            if (open_)
                 return S_OK;
             const auto index = static_cast<size_t>(format->lindex);
             return index < source_->Files().size() && !source_->Files()[index].directory ? S_OK : DV_E_LINDEX;
@@ -842,6 +887,8 @@ private:
     std::atomic<unsigned> operations_{0};
     std::shared_ptr<Source> source_;
     std::shared_ptr<PasteOperation> operation_;
+    OpenClipboardSource open_;
+    std::mutex sourceMutex_;
     CLIPFORMAT descriptors_;
     CLIPFORMAT contents_;
     CLIPFORMAT dropEffect_;
@@ -1175,29 +1222,42 @@ HRESULT CopyToDirectory(const SharedDestination& destination, Source& source, co
     return CopyToDirectory(destination.path, &destination.identity, source, cancelled);
 }
 
-HRESULT CreateDataObject(std::shared_ptr<Source> source, IDataObject** object,
-    std::shared_ptr<PasteOperation> operation)
+static HRESULT CreateFileDataObject(std::shared_ptr<Source> source, IDataObject** object,
+    std::shared_ptr<PasteOperation> operation, OpenClipboardSource open)
 {
     if (!object)
         return E_POINTER;
     *object = nullptr;
-    if (!source || source->Files().empty() || source->Files().size() > MaxFileDescriptors)
+    if (!open && (!source || source->Files().empty() || source->Files().size() > MaxFileDescriptors))
         return E_INVALIDARG;
     try {
-        const HRESULT status = CheckManifest(source->Files());
-        if (FAILED(status))
-            return status;
+        if (source) {
+            const HRESULT status = CheckManifest(source->Files());
+            if (FAILED(status))
+                return status;
+        }
         const auto descriptors = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileGroupDescriptorW"));
         const auto contents = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileContents"));
         const auto effect = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"Preferred DropEffect"));
         if (!descriptors || !contents || !effect)
             return LastError();
-        *object = new FileDataObject(std::move(source), descriptors, contents, effect, std::move(operation));
+        *object = new FileDataObject(std::move(source), descriptors, contents, effect, std::move(operation), std::move(open));
         return S_OK;
     }
     catch (const std::bad_alloc&) {
         return E_OUTOFMEMORY;
     }
+}
+
+HRESULT CreateDataObject(std::shared_ptr<Source> source, IDataObject** object,
+    std::shared_ptr<PasteOperation> operation)
+{
+    return CreateFileDataObject(std::move(source), object, std::move(operation), {});
+}
+
+HRESULT CreateLazyDataObject(OpenClipboardSource open, IDataObject** object)
+{
+    return CreateFileDataObject({}, object, {}, std::move(open));
 }
 
 }

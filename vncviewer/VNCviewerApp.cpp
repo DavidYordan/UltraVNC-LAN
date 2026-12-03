@@ -18,6 +18,8 @@
 #include "common/win32_helpers.h"
 #include "common/ClipboardFileSession.h"
 #include "common/ClipboardShare.h"
+#include <thread>
+#include <wrl/client.h>
 using namespace helper;
 extern wchar_t sz_A2[64];
 extern wchar_t sz_B1[64];
@@ -260,10 +262,120 @@ void VNCviewerApp::PollLocalFilePaste()
 	omni_mutex_lock lock(m_clilistMutex);
 	for (const auto connection : m_clilist) {
 		if (connection && connection->m_hwndcn && connection->FileClipboardSession() &&
+			!connection->m_clipboardPickerOpen &&
+			(!connection->m_clipboardPasteUi || connection->m_clipboardPasteUi->finished.load()) &&
 			connection->QueueFileClipboardPaste(nullptr, request.id, request.destination.path)) {
 			m_lastLocalPaste = request.id;
 			break;
 		}
+	}
+}
+
+struct VNCviewerApp::NativeFileClipboard {
+	struct Offer {
+		std::shared_ptr<ClipboardFiles::RemoteSession> source;
+		uint64_t id = 0;
+		ClipboardFiles::ClipboardStamp stamp;
+		uint64_t generation = 0;
+	};
+
+	HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+	std::atomic<bool> stopping{false};
+	std::atomic<uint64_t> generation{1};
+	std::mutex mutex;
+	Offer pending;
+	std::thread worker;
+
+	~NativeFileClipboard()
+	{
+		if (worker.joinable()) {
+			stopping.store(true);
+			SetEvent(wake);
+			worker.join();
+		}
+		if (wake)
+			CloseHandle(wake);
+	}
+
+	void Queue(std::shared_ptr<ClipboardFiles::RemoteSession> source, uint64_t id, ClipboardFiles::ClipboardStamp stamp)
+	{
+		if (!wake)
+			return;
+		if (!worker.joinable())
+			worker = std::thread(&NativeFileClipboard::Run, this);
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			pending = {std::move(source), id, stamp, ++generation};
+		}
+		SetEvent(wake);
+	}
+
+	void Run()
+	{
+		using namespace ClipboardFiles;
+		using Microsoft::WRL::ComPtr;
+		if (FAILED(OleInitialize(nullptr)))
+			return;
+		ComPtr<IDataObject> clipboard;
+		while (!stopping.load()) {
+			const DWORD result = MsgWaitForMultipleObjectsEx(1, &wake, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+			if (result == WAIT_OBJECT_0) {
+				Offer offer;
+				{
+					std::lock_guard<std::mutex> lock(mutex);
+					offer = std::move(pending);
+				}
+				if (!offer.source || stopping.load() || offer.generation != generation.load())
+					continue;
+				try {
+					ComPtr<IDataObject> next;
+					const HRESULT status = CreateLazyDataObject([source = offer.source, id = offer.id](std::shared_ptr<Source>& opened) {
+						return source->Open(id, opened);
+					}, next.GetAddressOf());
+					if (SUCCEEDED(status) && SUCCEEDED(PublishFileClipboard(next.Get(), offer.stamp,
+						[this, &offer] { return !stopping.load() && offer.generation == generation.load(); })))
+						clipboard = std::move(next);
+				}
+				catch (const std::bad_alloc&) {
+				}
+			}
+			else if (result == WAIT_OBJECT_0 + 1) {
+				MSG message{};
+				while (!stopping.load() && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+					DispatchMessageW(&message);
+				if (clipboard && OleIsCurrentClipboard(clipboard.Get()) != S_OK)
+					clipboard.Reset();
+			}
+			else
+				break;
+		}
+		ReleaseFileClipboard(clipboard.Get());
+		clipboard.Reset();
+		OleUninitialize();
+	}
+};
+
+void VNCviewerApp::NoteNativeFileClipboardInput(HWND window)
+{
+	if (GetAncestor(window, GA_ROOT) != GetForegroundWindow())
+		return;
+	if (window != m_nativeClipboardViewport && m_nativeFileClipboard)
+		++m_nativeFileClipboard->generation;
+	m_nativeClipboardViewport = window;
+	m_nativeClipboardStamp = ClipboardFiles::ClipboardStamp{};
+	m_nativeClipboardInputUntil = GetTickCount64() + 3000;
+}
+
+void VNCviewerApp::PublishNativeFileOffer(HWND window, std::shared_ptr<ClipboardFiles::RemoteSession> source, uint64_t offer)
+{
+	if (!source || !offer || window != m_nativeClipboardViewport || GetTickCount64() >= m_nativeClipboardInputUntil)
+		return;
+	try {
+		if (!m_nativeFileClipboard)
+			m_nativeFileClipboard = std::make_unique<NativeFileClipboard>();
+		m_nativeFileClipboard->Queue(std::move(source), offer, m_nativeClipboardStamp);
+	}
+	catch (const std::exception&) {
 	}
 }
 
@@ -305,6 +417,7 @@ bool VNCviewerApp::ManagedClipboard()
 
 
 VNCviewerApp::~VNCviewerApp() {
+	m_nativeFileClipboard.reset();
 	if (m_localPasteTimer) {
 		KillTimer(nullptr, m_localPasteTimer);
 		m_localPasteTimer = 0;

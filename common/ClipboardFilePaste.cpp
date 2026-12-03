@@ -267,6 +267,38 @@ bool Matches(const ExplorerFolder& expected, const ExplorerFolder& actual)
 
 }
 
+HRESULT PublishFileClipboard(IDataObject* object, ClipboardStamp expected, const std::function<bool()>& stillCurrent)
+{
+    if (!object || !expected.sequence)
+        return E_INVALIDARG;
+    ComPtr<IDataObject> current;
+    const HRESULT result = OleGetClipboard(current.GetAddressOf());
+    if (FAILED(result))
+        return result;
+    current.Reset();
+    const HWND window = OleClipboardWindow();
+    if (!window)
+        return Unsupported;
+    const ClipboardLock lock(window);
+    if (!lock.open)
+        return CLIPBRD_E_CANT_OPEN;
+    if (GetClipboardSequenceNumber() != expected.sequence || GetClipboardOwner() != expected.owner || !stillCurrent())
+        return Changed;
+    return OleSetClipboard(object);
+}
+
+void ReleaseFileClipboard(IDataObject* object)
+{
+    if (!object)
+        return;
+    const HWND window = OleClipboardWindow();
+    if (!window)
+        return;
+    const ClipboardLock lock(window);
+    if (lock.open && GetClipboardOwner() == window && OleIsCurrentClipboard(object) == S_OK)
+        OleSetClipboard(nullptr);
+}
+
 HRESULT CaptureExplorerFolder(ExplorerFolder& target)
 {
     try {

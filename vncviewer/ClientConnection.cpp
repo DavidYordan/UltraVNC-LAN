@@ -4847,6 +4847,7 @@ void ClientConnection::SetFormatAndEncodings()
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardDestinationV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardMoveV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardOfferRemovalV1);
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardNativeFilesV1);
 		if (!m_Is_Listening && m_connectionType == DIRECT_TCP)
 			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardChannelV1);
 	}
@@ -10159,6 +10160,10 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 			case WM_SHARE_PASTE:
 				_this->ShowQueuedFileClipboardPaste();
 				return 0;
+			case WM_NATIVE_FILE_OFFER:
+				_this->m_pApp->PublishNativeFileOffer(hwnd, _this->FileClipboardSession(),
+					_this->m_nativeFileOffer.exchange(0));
+				return 0;
 			case WM_UPDATEREMOTECLIPBOARD:
 				_this->UpdateRemoteClipboard(wParam);
 				return 0;
@@ -10287,6 +10292,8 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 				}
 				if (mouse_enable != true) return 0;
 #endif
+					if (iMsg != WM_MOUSEMOVE && !_this->m_opts->m_DisableClipboard)
+						_this->m_pApp->NoteNativeFileClipboardInput(hwnd);
 					//adzm 2010-09
 						if (_this->ProcessPointerEvent(x,y, wParam, iMsg)) {
 						_this->FlushWriteQueue(true, 5);
@@ -10323,6 +10330,8 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 						(wParam == VK_MENU || wParam == VK_LMENU || wParam == VK_RMENU) &&
 						physicalKeys)
 						return 0;
+					if (!(lParam & (1u << 31)) && !_this->m_opts->m_DisableClipboard)
+						_this->m_pApp->NoteNativeFileClipboardInput(hwnd);
 					_this->ProcessKeyEvent((int) wParam, (DWORD) lParam);
 					//adzm 2010-09
 					_this->FlushWriteQueue(true, 5);

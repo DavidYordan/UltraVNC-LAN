@@ -33,19 +33,44 @@ std::wstring PasteText(UINT id)
 		LoadStringW(GetModuleHandleW(nullptr), id, value, ARRAYSIZE(value));
 	return value;
 }
+
+HWND LocalPasteOwner()
+{
+	const HWND foreground = GetForegroundWindow();
+	wchar_t name[40] = {};
+	if (GetClassNameW(foreground, name, ARRAYSIZE(name)) &&
+		(wcscmp(name, L"CabinetWClass") == 0 || wcscmp(name, L"ExploreWClass") == 0))
+		return foreground;
+	return nullptr;
+}
+
+HRESULT CALLBACK FocusLocalPaste(HWND window, UINT notification, WPARAM, LPARAM, LONG_PTR)
+{
+	if (notification == TDN_CREATED && !SetForegroundWindow(window)) {
+		FLASHWINFO flash{sizeof(flash), window, FLASHW_ALL, 3, 0};
+		FlashWindowEx(&flash);
+	}
+	return S_OK;
+}
 }
 
 bool ClientConnection::QueueFileClipboardPaste(std::shared_ptr<ClipboardFiles::RemoteSession> remote,
 	uint64_t destination, std::wstring path)
 {
 	const auto intent = std::make_shared<ClipboardPasteIntent>(ClipboardPasteIntent{std::move(remote), destination, std::move(path)});
-	std::atomic_store(&m_clipboardPasteIntent, intent);
-	return PostMessageW(m_hwndcn, WM_SHARE_PASTE, 0, 0) != FALSE;
+	auto& slot = intent->remote ? m_clipboardPasteIntent : m_localClipboardPasteIntent;
+	const auto previous = std::atomic_exchange(&slot, intent);
+	if (PostMessageW(m_hwndcn, WM_SHARE_PASTE, 0, 0))
+		return true;
+	auto queued = intent;
+	std::atomic_compare_exchange_strong(&slot, &queued, previous);
+	return false;
 }
 
 void ClientConnection::ShowQueuedFileClipboardPaste()
 {
-	const auto intent = std::atomic_load(&m_clipboardPasteIntent);
+	const auto local = std::atomic_load(&m_localClipboardPasteIntent);
+	const auto intent = local ? local : std::atomic_load(&m_clipboardPasteIntent);
 	if (!intent || m_clipboardPickerOpen || (m_clipboardPasteUi && !m_clipboardPasteUi->finished.load()))
 		return;
 	if (intent->remote && GetAncestor(GetForegroundWindow(), GA_ROOT) != m_hwndMain) {
@@ -124,7 +149,14 @@ void ClientConnection::ShowFileClipboardPaste()
 	if (m_clipboardPickerOpen)
 		return;
 	m_clipboardPickerOpen = true;
-	struct ClosePicker { bool& open; ~ClosePicker() { open = false; } } picker{m_clipboardPickerOpen};
+	struct ClosePicker {
+		ClientConnection& connection;
+		~ClosePicker() {
+			connection.m_clipboardPickerOpen = false;
+			if (std::atomic_load(&connection.m_localClipboardPasteIntent) || std::atomic_load(&connection.m_clipboardPasteIntent))
+				PostMessageW(connection.m_hwndcn, WM_SHARE_PASTE, 0, 0);
+		}
+	} picker{*this};
 	try {
 		const auto title = PasteText(IDS_FILE_PASTE);
 		const auto active = m_clipboardPasteUi;
@@ -142,12 +174,16 @@ void ClientConnection::ShowFileClipboardPaste()
 			}
 			return;
 		}
-		const auto intent = std::atomic_exchange(&m_clipboardPasteIntent, std::shared_ptr<ClipboardPasteIntent>{});
+		auto intent = std::atomic_exchange(&m_localClipboardPasteIntent, std::shared_ptr<ClipboardPasteIntent>{});
+		if (!intent)
+			intent = std::atomic_exchange(&m_clipboardPasteIntent, std::shared_ptr<ClipboardPasteIntent>{});
 		const bool local = intent && !intent->remote;
+		const HWND promptOwner = local ? LocalPasteOwner() : m_hwndMain;
+		const UINT promptFlags = local ? MB_SETFOREGROUND : 0;
 		const auto target = FileClipboardSession();
 		if ((!local && (!target || !target->CanPaste() || (intent && intent->remote != target))) ||
 			m_opts->m_ViewOnly || m_opts->m_DisableClipboard) {
-			MessageBoxW(m_hwndMain, PasteText(IDS_FILE_PASTE_UNAVAILABLE).c_str(), title.c_str(), MB_ICONINFORMATION);
+			MessageBoxW(promptOwner, PasteText(IDS_FILE_PASTE_UNAVAILABLE).c_str(), title.c_str(), MB_ICONINFORMATION | promptFlags);
 			return;
 		}
 		struct Choice {
@@ -172,7 +208,7 @@ void ClientConnection::ShowFileClipboardPaste()
 			}
 		}
 		if (choices.empty()) {
-			MessageBoxW(m_hwndMain, PasteText(IDS_FILE_PASTE_EMPTY).c_str(), title.c_str(), MB_ICONINFORMATION);
+			MessageBoxW(promptOwner, PasteText(IDS_FILE_PASTE_EMPTY).c_str(), title.c_str(), MB_ICONINFORMATION | promptFlags);
 			return;
 		}
 		std::sort(choices.begin(), choices.end(), [](const Choice& a, const Choice& b) { return a.order > b.order; });
@@ -189,7 +225,7 @@ void ClientConnection::ShowFileClipboardPaste()
 				buttons.push_back({100 + static_cast<int>(index), labels[index].c_str()});
 			TASKDIALOGCONFIG dialog{};
 			dialog.cbSize = sizeof(dialog);
-			dialog.hwndParent = m_hwndMain;
+			dialog.hwndParent = promptOwner;
 			dialog.pszWindowTitle = title.c_str();
 			dialog.pszContent = intent->path.c_str();
 			dialog.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
@@ -197,8 +233,15 @@ void ClientConnection::ShowFileClipboardPaste()
 			dialog.cButtons = static_cast<UINT>(buttons.size());
 			dialog.pButtons = buttons.data();
 			dialog.nDefaultButton = IDCANCEL;
-			if (FAILED(TaskDialogIndirect(&dialog, &id, nullptr, nullptr)))
+			if (local) {
+				if (promptOwner)
+					dialog.dwFlags |= TDF_POSITION_RELATIVE_TO_WINDOW;
+				dialog.pfCallback = FocusLocalPaste;
+			}
+			if (FAILED(TaskDialogIndirect(&dialog, &id, nullptr, nullptr))) {
+				MessageBoxW(promptOwner, PasteText(IDS_FILE_PASTE_UNAVAILABLE).c_str(), title.c_str(), MB_ICONINFORMATION | promptFlags);
 				return;
+			}
 			id -= 99;
 		}
 		else {
@@ -230,7 +273,7 @@ void ClientConnection::ShowFileClipboardPaste()
 		std::wstring question(preview.data());
 		if (choice.cut && !choice.move)
 			question += L"\n\n" + PasteText(IDS_FILE_PASTE_CUT);
-		if (MessageBoxW(m_hwndMain, question.c_str(), title.c_str(), MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+		if (MessageBoxW(promptOwner, question.c_str(), title.c_str(), MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2 | promptFlags) != IDYES)
 			return;
 
 		if (!SetTimer(m_hwndMain, CLIPBOARD_PASTE_TIMER, 250, nullptr))
@@ -267,7 +310,7 @@ void ClientConnection::PollFileClipboardPaste()
 	const HRESULT result = m_clipboardPasteUi->result.load();
 	m_clipboardPasteUi.reset();
 	KillTimer(m_hwndMain, CLIPBOARD_PASTE_TIMER);
-	if (std::atomic_load(&m_clipboardPasteIntent))
+	if (std::atomic_load(&m_localClipboardPasteIntent) || std::atomic_load(&m_clipboardPasteIntent))
 		PostMessageW(m_hwndcn, WM_SHARE_PASTE, 0, 0);
 	if (SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED))
 		return;
@@ -418,6 +461,12 @@ void ClientConnection::ReadFileClipboard()
 			if (channel && !m_Is_Listening && m_connectionType == DIRECT_TCP && !m_fUsePlugin && transport->CanPaste())
 				FileClipboardChannel::Start(channel, transport, m_sock, packet.channelTicket);
 		}
+		else if (packet.command == Wire::Command::NativeOffer) {
+			const uint64_t offer = packet.offer;
+			transport->Receive(std::move(packet));
+			m_nativeFileOffer.store(offer);
+			PostMessageW(m_hwndcn, WM_NATIVE_FILE_OFFER, 0, 0);
+		}
 		else
 			transport->Receive(std::move(packet));
 	}
@@ -428,6 +477,7 @@ void ClientConnection::ReadFileClipboard()
 
 void ClientConnection::DisconnectFileClipboard()
 {
+	m_nativeFileOffer.store(0);
 	const auto channel = std::atomic_exchange(&m_fileClipboardChannel, std::shared_ptr<FileClipboardChannel>{});
 	if (channel)
 		channel->Stop();
