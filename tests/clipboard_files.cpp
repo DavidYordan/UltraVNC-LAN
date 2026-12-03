@@ -220,6 +220,42 @@ private:
 
 Wire::Packet RoundTrip(const Wire::Packet& input);
 
+void TestNativeText(HWND window)
+{
+    const wchar_t copied[] = L"VS Code \u6587\u672c \U0001f642\r\nsecond line";
+    const wchar_t local[] = L"newer local clipboard";
+    PutClipboardData(window, CF_UNICODETEXT, copied, sizeof(copied), true);
+    Wire::Packet update;
+    update.command = Wire::Command::NativeText;
+    DWORD sequence = 0;
+    CHECK_FILE(ReadClipboardText(update.text, sequence) == S_OK && update.text == copied && sequence != 0);
+    const auto received = RoundTrip(update);
+    CHECK_FILE(received.command == Wire::Command::NativeText && received.text == copied);
+    CHECK_FILE(!Wire::IsSourceRequest(received.command) && !Wire::IsTargetRequest(received.command));
+    const ClipboardStamp stale;
+    PutClipboardData(window, CF_UNICODETEXT, local, sizeof(local), true);
+    const HWND owner = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0,
+        HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CHECK_FILE(owner != nullptr);
+    struct WindowScope { HWND window; ~WindowScope() { DestroyWindow(window); } } scope{owner};
+    const auto current = [] { return true; };
+    CHECK_FILE(PublishTextClipboard(owner, received.text, stale, current) == HRESULT_FROM_WIN32(ERROR_RETRY));
+    CHECK_FILE(ClipboardTextEquals(window, local));
+    CHECK_FILE(PublishTextClipboard(owner, received.text, {}, current) == S_OK);
+    CHECK_FILE(IsClipboardFormatAvailable(CF_UNICODETEXT) && ClipboardTextEquals(window, copied));
+    const HWND edit = CreateWindowExW(0, L"EDIT", nullptr, WS_CHILD | ES_MULTILINE, 0, 0, 200, 100,
+        window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CHECK_FILE(edit != nullptr);
+    const WindowScope editScope{edit};
+    SendMessageW(edit, WM_PASTE, 0, 0);
+    wchar_t pasted[ARRAYSIZE(copied)]{};
+    CHECK_FILE(GetWindowTextW(edit, pasted, ARRAYSIZE(pasted)) == ARRAYSIZE(copied) - 1);
+    CHECK_FILE(wcscmp(pasted, copied) == 0);
+    update.text.assign(1, L'\0');
+    std::vector<BYTE> frame;
+    CHECK_FILE(!Wire::Encode(update, frame));
+}
+
 void TestExplorerPaste(HWND window, const ScratchDirectory& scratch, bool changeWhileReading)
 {
     const auto sourceFolder = scratch.Path(L"source");
@@ -1151,6 +1187,7 @@ int TestClipboardFilesInWindowStation()
     struct WindowScope { HWND window; ~WindowScope() { DestroyWindow(window); } } window{owner};
     const ScratchDirectory scratch;
     TestWindowsClipboard(owner, scratch);
+    TestNativeText(owner);
     TestExplorerPaste(owner, scratch, false);
     const ScratchDirectory withNewClipboard;
     TestExplorerPaste(owner, withNewClipboard, true);

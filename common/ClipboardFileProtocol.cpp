@@ -108,6 +108,7 @@ bool CheckLength(Command command, size_t length)
     case Command::Refresh: return length == 0;
     case Command::Offer:
     case Command::NativeOffer: return length >= 13 && length <= MaxBodyBytes;
+    case Command::NativeText: return length >= 2 && length <= 2 * MaxNativeTextUnits && length % 2 == 0;
     case Command::Begin:
     case Command::BeginMove: return length == 16;
     case Command::Manifest: return length >= 12 && length <= MaxBodyBytes;
@@ -163,6 +164,15 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
     packet.command = header.command;
     switch (header.command) {
     case Command::Refresh:
+        break;
+    case Command::NativeText:
+        packet.text.reserve(body.size() / 2);
+        for (size_t position = 0; position < body.size(); position += 2) {
+            const auto unit = static_cast<wchar_t>(input.Number(2));
+            if (!unit)
+                return false;
+            packet.text.push_back(unit);
+        }
         break;
     case Command::Offer:
     case Command::NativeOffer: {
@@ -260,6 +270,12 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
     Writer output(frame);
     switch (packet.command) {
     case Command::Refresh:
+        return true;
+    case Command::NativeText:
+        if (packet.text.empty() || packet.text.size() > MaxNativeTextUnits || packet.text.find(L'\0') != std::wstring::npos)
+            return false;
+        for (const wchar_t unit : packet.text)
+            output.Number(unit, 2);
         return true;
     case Command::Offer:
     case Command::NativeOffer:

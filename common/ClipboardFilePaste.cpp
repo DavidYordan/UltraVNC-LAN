@@ -287,6 +287,35 @@ HRESULT PublishFileClipboard(IDataObject* object, ClipboardStamp expected, const
     return OleSetClipboard(object);
 }
 
+HRESULT PublishTextClipboard(HWND window, const std::wstring& text, ClipboardStamp expected,
+    const std::function<bool()>& stillCurrent)
+{
+    if (!window || !expected.sequence || text.empty() || text.size() > MaxNativeTextUnits ||
+        text.find(L'\0') != std::wstring::npos)
+        return E_INVALIDARG;
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!memory)
+        return E_OUTOFMEMORY;
+    struct PendingText { HGLOBAL data; ~PendingText() { if (data) GlobalFree(data); } } data{memory};
+    void* contents = GlobalLock(memory);
+    if (!contents)
+        return E_OUTOFMEMORY;
+    memcpy(contents, text.c_str(), bytes);
+    GlobalUnlock(memory);
+    const ClipboardLock lock(window);
+    if (!lock.open)
+        return CLIPBRD_E_CANT_OPEN;
+    if (GetClipboardSequenceNumber() != expected.sequence || GetClipboardOwner() != expected.owner || !stillCurrent())
+        return Changed;
+    if (!EmptyClipboard())
+        return CLIPBRD_E_CANT_EMPTY;
+    if (!SetClipboardData(CF_UNICODETEXT, memory))
+        return CLIPBRD_E_CANT_SET;
+    data.data = nullptr;
+    return S_OK;
+}
+
 void ReleaseFileClipboard(IDataObject* object)
 {
     if (!object)

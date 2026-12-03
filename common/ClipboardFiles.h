@@ -15,6 +15,7 @@ constexpr size_t MaxClipboardPaths = 1024;
 constexpr size_t MaxClipboardPathUnits = 256 * 1024;
 constexpr size_t MaxFileDescriptors = 4096;
 constexpr size_t SharedHistoryLimit = 10;
+constexpr size_t MaxNativeTextUnits = 128 * 1024;
 constexpr DWORD MaxReadBytes = 1024 * 1024;
 
 struct ClipboardPaths {
@@ -76,6 +77,7 @@ struct PasteOperation {
 // Copy the paths out of CF_HDROP before starting any filesystem work.
 // S_FALSE means there is no file selection on the clipboard.
 HRESULT ReadClipboardPaths(HWND window, ClipboardPaths& selection);
+HRESULT ReadClipboardText(std::wstring& text, DWORD& sequence);
 HRESULT CaptureCandidate(const ClipboardPaths& selection, Candidate& candidate);
 HRESULT OpenSource(const Candidate& candidate, std::shared_ptr<Source>& source, bool move = false);
 HRESULT CaptureSharedDestination(std::wstring path, SharedDestination& destination);

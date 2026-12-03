@@ -954,6 +954,36 @@ HRESULT ReadClipboardPaths(HWND window, ClipboardPaths& selection)
     }
 }
 
+HRESULT ReadClipboardText(std::wstring& text, DWORD& sequence)
+{
+    text.clear();
+    sequence = 0;
+    const ClipboardLock clipboard(nullptr);
+    if (!clipboard)
+        return LastError();
+    if (IsClipboardFormatAvailable(CF_HDROP) || !IsClipboardFormatAvailable(CF_UNICODETEXT))
+        return S_FALSE;
+    const HGLOBAL handle = GetClipboardData(CF_UNICODETEXT);
+    if (!handle)
+        return LastError();
+    const size_t units = (std::min)(GlobalSize(handle) / sizeof(wchar_t), MaxNativeTextUnits + 1);
+    const auto data = static_cast<const wchar_t*>(GlobalLock(handle));
+    if (!data)
+        return LastError();
+    struct Unlock { HGLOBAL handle; ~Unlock() { GlobalUnlock(handle); } } unlock{handle};
+    const auto end = std::find(data, data + units, L'\0');
+    if (end == data || end == data + units)
+        return S_FALSE;
+    try {
+        text.assign(data, end);
+        sequence = GetClipboardSequenceNumber();
+        return S_OK;
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+}
+
 HRESULT CaptureCandidate(const ClipboardPaths& selection, Candidate& candidate)
 {
     candidate = {};

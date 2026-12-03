@@ -39,6 +39,7 @@ enum class Command : uint8_t {
     MoveEnd,
     OfferRemoved,
     NativeOffer,
+    NativeText,
 };
 
 struct Header {
@@ -61,6 +62,7 @@ struct Packet {
     std::array<BYTE, ChannelTicketBytes> channelTicket{};
     uint64_t destination = 0;
     std::wstring targetPath;
+    std::wstring text;
 };
 
 bool ReadHeader(const BYTE (&bytes)[HeaderBytes], Header& header);

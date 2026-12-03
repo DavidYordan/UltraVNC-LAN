@@ -522,6 +522,7 @@ typedef struct {
 #define rfbEncodingClipboardMoveV1            0xFFFF800D
 #define rfbEncodingClipboardOfferRemovalV1    0xFFFF800E
 #define rfbEncodingClipboardNativeFilesV1     0xFFFF800F
+#define rfbEncodingClipboardNativeTextV1      0xFFFF8010
 #define rfbEncodingQemuExtendedKeyEvent       0xFFFFFEFE /* -258 */
 
 // Same encoder number as in tight 

@@ -461,11 +461,16 @@ void ClientConnection::ReadFileClipboard()
 			if (channel && !m_Is_Listening && m_connectionType == DIRECT_TCP && !m_fUsePlugin && transport->CanPaste())
 				FileClipboardChannel::Start(channel, transport, m_sock, packet.channelTicket);
 		}
-		else if (packet.command == Wire::Command::NativeOffer) {
-			const uint64_t offer = packet.offer;
-			transport->Receive(std::move(packet));
-			m_nativeFileOffer.store(offer);
-			PostMessageW(m_hwndcn, WM_NATIVE_FILE_OFFER, 0, 0);
+		else if (packet.command == Wire::Command::NativeOffer || packet.command == Wire::Command::NativeText) {
+			auto update = std::make_shared<NativeClipboardUpdate>();
+			if (packet.command == Wire::Command::NativeOffer) {
+				update->fileOffer = packet.offer;
+				transport->Receive(std::move(packet));
+			}
+			else
+				update->text = std::move(packet.text);
+			std::atomic_store(&m_nativeClipboardUpdate, std::move(update));
+			PostMessageW(m_hwndcn, WM_NATIVE_CLIPBOARD, 0, 0);
 		}
 		else
 			transport->Receive(std::move(packet));
@@ -475,9 +480,16 @@ void ClientConnection::ReadFileClipboard()
 	}
 }
 
+void ClientConnection::ApplyNativeClipboardUpdate()
+{
+	auto update = std::atomic_exchange(&m_nativeClipboardUpdate, std::shared_ptr<NativeClipboardUpdate>{});
+	if (update && !m_opts->m_ViewOnly && !m_opts->m_DisableClipboard)
+		m_pApp->PublishNativeClipboard(m_hwndcn, FileClipboardSession(), update->fileOffer, std::move(update->text));
+}
+
 void ClientConnection::DisconnectFileClipboard()
 {
-	m_nativeFileOffer.store(0);
+	std::atomic_store(&m_nativeClipboardUpdate, std::shared_ptr<NativeClipboardUpdate>{});
 	const auto channel = std::atomic_exchange(&m_fileClipboardChannel, std::shared_ptr<FileClipboardChannel>{});
 	if (channel)
 		channel->Stop();

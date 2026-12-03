@@ -325,8 +325,9 @@ public:
 		offerRemovalEnabled_.store(true);
 	}
 
-	void EnableNativeFiles()
+	void EnableNativeClipboard(bool text)
 	{
+		nativeTextEnabled_.store(text);
 		nativeFilesEnabled_.store(true);
 	}
 
@@ -715,7 +716,7 @@ private:
 		return Send(intent);
 	}
 
-	bool ReadNativeFiles()
+	bool ReadNativeClipboard()
 	{
 		using namespace ClipboardFiles;
 		if (GetTickCount64() >= nativeInputUntil_.load() || !CanRead(false))
@@ -725,13 +726,20 @@ private:
 		if (!sequence || (sequence == nativeInputSequence_.load() && version == nativeInputVersion_.load()) ||
 			(sequence == nativeSequence_ && version == nativeVersion_))
 			return true;
+		const HWND owner = GetClipboardOwner();
 		if (!IsClipboardFormatAvailable(CF_HDROP)) {
-			nativeSequence_ = sequence;
+			Wire::Packet text;
+			DWORD textSequence = 0;
+			const HRESULT status = nativeTextEnabled_.load() ? ReadClipboardText(text.text, textSequence) : S_FALSE;
+			if (FAILED(status) || GetClipboardOwner() != owner ||
+				GetClipboardSequenceNumber() != (status == S_OK ? textSequence : sequence))
+				return true;
+			nativeSequence_ = status == S_OK ? textSequence : sequence;
 			nativeVersion_ = version;
-			return true;
+			text.command = Wire::Command::NativeText;
+			return status != S_OK || Send(text);
 		}
 		// An Explorer copy can announce delayed data before its sequence advances.
-		const HWND owner = GetClipboardOwner();
 		ClipboardPaths selection;
 		if (ReadClipboardPaths(nullptr, selection) != S_OK)
 			return true;
@@ -843,7 +851,7 @@ private:
 				}
 				if (nativeFilesEnabled_.load() && Clock::now() >= nextNativeScan) {
 					nextNativeScan = Clock::now() + std::chrono::milliseconds(75);
-					if (!ReadNativeFiles()) {
+					if (!ReadNativeClipboard()) {
 						client_.m_socket->Close();
 						break;
 					}
@@ -880,6 +888,7 @@ private:
 	std::atomic<bool> moveEnabled_{false};
 	std::atomic<bool> offerRemovalEnabled_{false};
 	std::atomic<bool> nativeFilesEnabled_{false};
+	std::atomic<bool> nativeTextEnabled_{false};
 	std::atomic<ULONGLONG> nativeInputUntil_{0};
 	std::atomic<DWORD> nativeInputSequence_{0};
 	std::atomic<uint64_t> nativeInputVersion_{0};
@@ -3806,6 +3815,7 @@ vncClientThread::run(void* arg)
 				bool fileMoveRequested = false;
 				bool fileOfferRemovalRequested = false;
 				bool fileNativeFilesRequested = false;
+				bool nativeTextRequested = false;
 				bool serverStateRequested = false;
 #ifdef _Gii
 				BOOL gii_set = FALSE;
@@ -3893,6 +3903,10 @@ vncClientThread::run(void* arg)
 					}
 					if (Swap32IfLE(encoding) == rfbEncodingClipboardNativeFilesV1) {
 						fileNativeFilesRequested = true;
+						continue;
+					}
+					if (Swap32IfLE(encoding) == rfbEncodingClipboardNativeTextV1) {
+						nativeTextRequested = true;
 						continue;
 					}
 
@@ -4108,7 +4122,7 @@ vncClientThread::run(void* arg)
 					if (fileOfferRemovalRequested && m_client->m_fileClipboard)
 						m_client->m_fileClipboard->EnableOfferRemoval();
 					if (fileNativeFilesRequested && m_client->m_fileClipboard)
-						m_client->m_fileClipboard->EnableNativeFiles();
+						m_client->m_fileClipboard->EnableNativeClipboard(nativeTextRequested);
 					if (fileMoveRequested) {
 						if (m_client->m_fileClipboard)
 							m_client->m_fileClipboard->EnableMove();

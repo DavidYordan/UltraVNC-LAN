@@ -96,7 +96,7 @@ extern const UINT FileTransferSendPacketMessage;
 #define WM_SETVIEWONLY WM_USER+102
 #define WM_GETSCALING WM_USER+103
 #define WM_SHARE_PASTE (WM_USER + 104)
-#define WM_NATIVE_FILE_OFFER (WM_APP + 43)
+#define WM_NATIVE_CLIPBOARD (WM_APP + 43)
 #define WM_NATIVE_CURSOR (WM_USER + 105)
 #define WM_EXTENDED_KEY_SUPPORT (WM_USER + 106)
 
@@ -557,6 +557,7 @@ private:
     void ReadServerState(ULONG_PTR inputGeneration);
 	void SetFileClipboardSupport(bool enabled);
 	void ReadFileClipboard();
+	void ApplyNativeClipboardUpdate();
 	void DisconnectFileClipboard();
 	void ShowFileClipboardPaste();
 	void ShowQueuedFileClipboardPaste();
@@ -564,7 +565,11 @@ private:
 	void PollFileClipboardPaste();
 	void AddFileClipboardButton();
 	std::shared_ptr<ClipboardFiles::RemoteSession> m_remoteFileClipboard;
-	std::atomic<uint64_t> m_nativeFileOffer{0};
+	struct NativeClipboardUpdate {
+		uint64_t fileOffer = 0;
+		std::wstring text;
+	};
+	std::shared_ptr<NativeClipboardUpdate> m_nativeClipboardUpdate;
 	struct FileClipboardChannel;
 	std::shared_ptr<FileClipboardChannel> m_fileClipboardChannel;
 	struct ClipboardPasteIntent {

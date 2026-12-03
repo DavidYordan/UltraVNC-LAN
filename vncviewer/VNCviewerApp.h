@@ -52,8 +52,9 @@ public:
 	};
 	std::vector<ClipboardPeer> FileClipboardPeers(const ClientConnection* target, bool includeLocal = true);
 	bool ManagedClipboard();
-	void NoteNativeFileClipboardInput(HWND window);
-	void PublishNativeFileOffer(HWND window, std::shared_ptr<ClipboardFiles::RemoteSession> source, uint64_t offer);
+	void NoteNativeClipboardInput(HWND window);
+	void PublishNativeClipboard(HWND window, std::shared_ptr<ClipboardFiles::RemoteSession> source,
+		uint64_t fileOffer, std::wstring text);
 	
 	VNCOptions m_options;
 	HINSTANCE  m_instance;
@@ -63,8 +64,8 @@ private:
 	void PollLocalFilePaste();
 	UINT_PTR m_localPasteTimer = 0;
 	uint64_t m_lastLocalPaste = 0;
-	struct NativeFileClipboard;
-	std::unique_ptr<NativeFileClipboard> m_nativeFileClipboard;
+	struct NativeClipboard;
+	std::unique_ptr<NativeClipboard> m_nativeClipboard;
 	HWND m_nativeClipboardViewport = nullptr;
 	ULONGLONG m_nativeClipboardInputUntil = 0;
 	ClipboardFiles::ClipboardStamp m_nativeClipboardStamp;
