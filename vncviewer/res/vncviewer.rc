@@ -1564,6 +1564,7 @@ BEGIN
     IDS_MENU_KEYBOARD          "Keyboard"
     IDS_MENU_TYPE_CLIPBOARD    "Type Clipboard as Keystrokes\tCtrl+Alt+Shift+V"
     IDS_TEXT_CLIPBOARD_NOT_READY "The destination clipboard changed or could not be prepared. Copy again before retrying the shared paste."
+    IDS_MOVE_TO_NEXT_MONITOR    "Move to the next local display"
     IDS_MENU_CLEAR_PASSWORD    "Clear Saved Password"
 END
 

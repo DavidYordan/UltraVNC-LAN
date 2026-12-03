@@ -266,7 +266,9 @@ void CTitleBar::CreateDisplay()
 				(HMENU)tbIDC_SWITCHMONITOR,
                 hInstance,
 				nullptr);
-	CreateToolTipForRect(SwitchMonitor, SwitchMonitorTip, _T("Switch monitor"));
+	if (!LoadStringW(m_hInstResDLL, IDS_MOVE_TO_NEXT_MONITOR, SwitchMonitorLabel, ARRAYSIZE(SwitchMonitorLabel)))
+		LoadStringW(hInstance, IDS_MOVE_TO_NEXT_MONITOR, SwitchMonitorLabel, ARRAYSIZE(SwitchMonitorLabel));
+	CreateToolTipForRect(SwitchMonitor, SwitchMonitorTip, SwitchMonitorLabel);
 
 	FT = CreateWindow(_T("STATIC"),
 		_T("FT"),

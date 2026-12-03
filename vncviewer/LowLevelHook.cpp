@@ -133,7 +133,7 @@ namespace {
 		// messages can otherwise overtake regular keyboard input.
 		static std::array<FocusedKeyPress, 512> physicalPresses;
 		const unsigned scan = key.scanCode & 0x7f;
-		const unsigned keyIndex = scan ? scan | ((key.flags & LLKHF_EXTENDED) ? 0x80 : 0)
+		const unsigned keyIndex = scan ? PhysicalScanCode(scan, (key.flags & LLKHF_EXTENDED) != 0)
 			: 256 + (key.vkCode & 0xff);
 		const HWND physicalTarget = forwardNewPress ? viewport : nullptr;
 		if (ForwardFocusedKey(physicalPresses[keyIndex], viewport, physicalTarget, WM_REMOTE_PHYSICAL_KEY,

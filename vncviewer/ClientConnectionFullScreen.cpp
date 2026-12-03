@@ -18,6 +18,7 @@
 #include "ClientConnection.h"
 #include "FullScreenTitleBar.h" //Added by: Lars Werner (http://lars.werner.no)
 #include "display.h"
+#include <algorithm>
 
 // Parameters for scrolling in full screen mode
 #define BUMPSCROLLBORDER 8
@@ -25,6 +26,66 @@
 #define BUMPSCROLLAMOUNTY 8
 extern char sz_J1[128];
 extern char sz_J2[64];
+
+namespace {
+struct LocalMonitor {
+    HMONITOR handle;
+    MONITORINFO bounds;
+};
+
+BOOL CALLBACK CollectLocalMonitor(HMONITOR monitor, HDC, RECT*, LPARAM data)
+{
+    auto& monitors = *reinterpret_cast<std::vector<LocalMonitor>*>(data);
+    LocalMonitor display{monitor, {sizeof(MONITORINFO)}};
+    if (GetMonitorInfoW(monitor, &display.bounds))
+        monitors.push_back(display);
+    return TRUE;
+}
+}
+
+void ClientConnection::MoveToNextLocalMonitor()
+{
+    std::vector<LocalMonitor> monitors;
+    EnumDisplayMonitors(nullptr, nullptr, CollectLocalMonitor, reinterpret_cast<LPARAM>(&monitors));
+    if (monitors.size() < 2)
+        return;
+    std::sort(monitors.begin(), monitors.end(), [](const LocalMonitor& a, const LocalMonitor& b) {
+        const RECT& left = a.bounds.rcMonitor;
+        const RECT& right = b.bounds.rcMonitor;
+        return left.left != right.left ? left.left < right.left : left.top < right.top;
+    });
+    const HMONITOR current = MonitorFromWindow(m_hwndMain, MONITOR_DEFAULTTONEAREST);
+    auto target = std::find_if(monitors.begin(), monitors.end(), [current](const LocalMonitor& display) {
+        return display.handle == current;
+    });
+    if (target == monitors.end() || ++target == monitors.end())
+        target = monitors.begin();
+
+    if (m_FullScreen) {
+        const RECT& screen = target->bounds.rcMonitor;
+        SetWindowPos(m_hwndMain, nullptr, screen.left, screen.top, screen.right - screen.left,
+            screen.bottom - screen.top, SWP_NOACTIVATE | SWP_NOZORDER);
+        TitleBar.MoveToMonitor(target->handle);
+        SizeWindow(true, true);
+        return;
+    }
+
+    const bool maximized = IsZoomed(m_hwndMain) != FALSE;
+    if (maximized)
+        ShowWindow(m_hwndMain, SW_SHOWNOACTIVATE);
+    RECT window = {};
+    GetWindowRect(m_hwndMain, &window);
+    const RECT& work = target->bounds.rcWork;
+    const LONG workWidth = work.right - work.left;
+    const LONG workHeight = work.bottom - work.top;
+    const LONG width = (std::min)(window.right - window.left, workWidth);
+    const LONG height = (std::min)(window.bottom - window.top, workHeight);
+    SetWindowPos(m_hwndMain, nullptr, work.left + (workWidth - width) / 2, work.top + (workHeight - height) / 2,
+        width, height, SWP_NOACTIVATE | SWP_NOZORDER);
+    if (maximized)
+        ShowWindow(m_hwndMain, SW_MAXIMIZE);
+    TitleBar.UpdateWindowedOverlay();
+}
 
 void ClientConnection::saveScreenPosition()
 {

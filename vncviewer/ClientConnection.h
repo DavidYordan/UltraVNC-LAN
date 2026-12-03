@@ -348,6 +348,8 @@ private:
 	void SizeWindow(bool noPosChange = true, bool noSizeChange = false);
 	bool UsesAdaptiveViewport() const;
 	bool LayoutAdaptiveViewport();
+	RECT AdaptiveImageRect() const;
+	void MoveToNextLocalMonitor();
 	POINT ViewerToFramebuffer(int x, int y) const;
 	RECT FramebufferToViewer(const RECT& rect) const;
 	void TrackRemotePointerFocus(WPARAM buttons);

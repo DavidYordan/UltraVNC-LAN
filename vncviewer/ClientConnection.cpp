@@ -4554,14 +4554,27 @@ bool ClientConnection::LayoutAdaptiveViewport()
 	return true;
 }
 
+RECT ClientConnection::AdaptiveImageRect() const
+{
+	int width = m_cliwidth;
+	int height = m_cliheight;
+	ViewerBounds::fit(width, height, m_si.framebufferWidth, m_si.framebufferHeight);
+	const LONG left = (m_cliwidth - width) / 2;
+	const LONG top = (m_cliheight - height) / 2;
+	return {left, top, left + width, top + height};
+}
+
 POINT ClientConnection::ViewerToFramebuffer(int x, int y) const
 {
-	if (UsesAdaptiveViewport() && m_cliwidth > 0 && m_cliheight > 0) {
-		x = max(0, min(x, m_cliwidth - 1));
-		y = max(0, min(y, m_cliheight - 1));
+	if (UsesAdaptiveViewport()) {
+		const RECT image = AdaptiveImageRect();
+		const int width = image.right - image.left;
+		const int height = image.bottom - image.top;
+		x = max(0, min(static_cast<int>(x - image.left), width - 1));
+		y = max(0, min(static_cast<int>(y - image.top), height - 1));
 		return {
-			MulDiv(x, m_si.framebufferWidth - 1, max(1, m_cliwidth - 1)),
-			MulDiv(y, m_si.framebufferHeight - 1, max(1, m_cliheight - 1))
+			MulDiv(x, m_si.framebufferWidth - 1, max(1, width - 1)),
+			MulDiv(y, m_si.framebufferHeight - 1, max(1, height - 1))
 		};
 	}
 	return { (x + m_hScrollPos) * m_opts->m_scale_den / m_opts->m_scale_num,
@@ -4595,8 +4608,12 @@ void ClientConnection::TrackRemotePointerFocus(WPARAM buttons)
 void ClientConnection::LeaveRemotePointerFocus()
 {
 	m_trackingRemotePointer = false;
-	if (GetCapture() != m_hwndcn && GetFocus() == m_hwndcn)
-		SetFocus(m_hwndMain);
+	if (GetCapture() != m_hwndcn) {
+		m_PendingMouseMove.bValid = false;
+		prevMouseX = prevMousey = -1;
+		if (GetFocus() == m_hwndcn)
+			SetFocus(m_hwndMain);
+	}
 }
 
 // We keep a local copy of the whole screen. This is not strictly necessary
@@ -4795,7 +4812,9 @@ void ClientConnection::SetFormatAndEncodings()
 	if (m_opts->m_requestShapeUpdates) {
 		//encs[se->nEncodings++] = Swap32IfLE(rfbEncodingXCursor);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingRichCursor);
-		if (!m_opts->m_ignoreShapeUpdates && m_opts->m_localCursor != NORMALCURSOR)
+		// Servers in this family require PointerPos alongside RichCursor to keep
+		// the pointer out of the captured desktop, even for the native cursor.
+		if (!m_opts->m_ignoreShapeUpdates)
 			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingPointerPos); // marscha PointerPos
 	}
 
@@ -5601,7 +5620,7 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 
 	const DWORD scan = (keyData >> 16) & 0xff;
 	const bool extended = (keyData & (1u << 24)) != 0;
-	unsigned keycode = scan | (extended ? 0x80 : 0);
+	unsigned keycode = PhysicalScanCode(scan, extended);
 	switch (virtKey) {
 	case VK_SNAPSHOT: keycode = 0x54; break;
 	case VK_PAUSE:
@@ -5642,7 +5661,7 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 			(virtKey == VK_INSERT && (modifiers & FSHIFT) && !(modifiers & FCONTROL))) &&
 			!PrepareTextClipboard(ClipboardFiles::Wire::PhysicalPasteKey | keycode))
 			return true;
-		const bool symbolExtended = extended || (virtKey == VK_SHIFT && scan == 0x36);
+		const bool symbolExtended = extended || (scan == 0x36 && (virtKey == VK_SHIFT || virtKey == VK_RSHIFT));
 		const auto mapping = std::find_if(std::begin(keyMap), std::end(keyMap),
 			[virtKey, symbolExtended](const vncKeyMapping_t& item) {
 				return item.WinCode == virtKey && item.extVK == symbolExtended;
@@ -5991,12 +6010,20 @@ inline void ClientConnection::DoBlit()
 		}
 
 		if (UsesAdaptiveViewport() && m_hmemdc) {
-			RECT canvas = {};
-			GetClientRect(m_hwndcn, &canvas);
+			const RECT image = AdaptiveImageRect();
+			const RECT bars[] = {
+				{0, 0, m_cliwidth, image.top}, {0, image.bottom, m_cliwidth, m_cliheight},
+				{0, image.top, image.left, image.bottom}, {image.right, image.top, m_cliwidth, image.bottom}
+			};
+			for (const auto& bar : bars) {
+				RECT dirty = {};
+				if (IntersectRect(&dirty, &bar, &ps.rcPaint))
+					FillRect(hdc, &dirty, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+			}
 			SetStretchBltMode(hdc, HALFTONE);
 			SetBrushOrgEx(hdc, 0, 0, nullptr);
 			ObjectSelector bitmap(m_hmemdc, m_membitmap);
-			StretchBlt(hdc, 0, 0, canvas.right, canvas.bottom, m_hmemdc, 0, 0,
+			StretchBlt(hdc, image.left, image.top, image.right - image.left, image.bottom - image.top, m_hmemdc, 0, 0,
 				m_si.framebufferWidth, m_si.framebufferHeight, SRCCOPY);
 		}
 		else if (m_opts->m_scaling || (m_opts->m_Directx && !m_opts->m_showExtend))
@@ -9492,6 +9519,11 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 				case WM_DPICHANGED:
 					_this->m_Dpi = HIWORD(wParam);
 					vnclog.Print(2, _T("DPI changed, new=%d old=%d\n"), _this->m_Dpi, _this->m_DpiOld);
+					if (_this->UsesAdaptiveViewport() && !IsZoomed(hwnd)) {
+						const auto& suggested = *reinterpret_cast<const RECT*>(lParam);
+						SetWindowPos(hwnd, nullptr, suggested.left, suggested.top, suggested.right - suggested.left,
+							suggested.bottom - suggested.top, SWP_NOACTIVATE | SWP_NOZORDER);
+					}
 					_this->m_DpiMove = true;					
 					_this->m_DpiOld = _this->m_Dpi;
 					return 0;
@@ -9908,7 +9940,7 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					return 0;
 
 				case tbWM_SWITCHMONITOR:
-					SendMessage(hwnd, WM_SYSCOMMAND,(WPARAM)ID_DESKTOP,(LPARAM)0);
+					_this->MoveToNextLocalMonitor();
 					return 0;
 
 				case tbWM_FT:
@@ -10298,11 +10330,18 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 				_this->processIdleTimer(hwnd);
 				if (_this->m_SWselect) { return 0; }
 				if (!_this->m_running) return 0;
-				if (iMsg == WM_MOUSEMOVE && _this->UsesAdaptiveViewport())
-					_this->TrackRemotePointerFocus(wParam);
-				if (GetFocus() != hwnd && GetFocus() != _this->m_hwndMain) return 0;
 				int x = static_cast<short>(LOWORD(lParam));
 				int y = static_cast<short>(HIWORD(lParam));
+				if (_this->UsesAdaptiveViewport()) {
+					const RECT image = _this->AdaptiveImageRect();
+					if (!PtInRect(&image, {x, y}) && GetCapture() != hwnd) {
+						_this->LeaveRemotePointerFocus();
+						return 0;
+					}
+					if (iMsg == WM_MOUSEMOVE)
+						_this->TrackRemotePointerFocus(wParam);
+				}
+				if (GetFocus() != hwnd && GetFocus() != _this->m_hwndMain) return 0;
 				wParam = MAKEWPARAM(LOWORD(wParam), 0);
 				if (_this->InFullScreenMode()) {
 					if (_this->BumpScroll(x, y))
@@ -10324,14 +10363,39 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 						_this->m_pApp->NoteNativeClipboardInput(hwnd, _this->FileClipboardSession());
 					if (iMsg == WM_LBUTTONDOWN)
 						_this->PrepareTextClipboard();
+					if (_this->UsesAdaptiveViewport() &&
+						(iMsg == WM_LBUTTONDOWN || iMsg == WM_MBUTTONDOWN || iMsg == WM_RBUTTONDOWN))
+						SetCapture(hwnd);
 					//adzm 2010-09
 						if (_this->ProcessPointerEvent(x,y, wParam, iMsg)) {
 						_this->FlushWriteQueue(true, 5);
+					}
+					if (GetCapture() == hwnd &&
+						(iMsg == WM_LBUTTONUP || iMsg == WM_MBUTTONUP || iMsg == WM_RBUTTONUP) &&
+						!(wParam & (MK_LBUTTON | MK_MBUTTON | MK_RBUTTON))) {
+						ReleaseCapture();
+						const RECT image = _this->AdaptiveImageRect();
+						if (!PtInRect(&image, {x, y}))
+							_this->LeaveRemotePointerFocus();
 					}
 					return 0;
 				}
 			case WM_MOUSELEAVE:
 				_this->LeaveRemotePointerFocus();
+				return 0;
+			case WM_CAPTURECHANGED:
+				if (_this->UsesAdaptiveViewport()) {
+					_this->m_PendingMouseMove.bValid = false;
+					if (_this->m_waitingOnEmulateTimer) {
+						KillTimer(hwnd, _this->m_emulate3ButtonsTimer);
+						_this->m_waitingOnEmulateTimer = false;
+					}
+					_this->m_emulatingMiddleButton = false;
+					if (_this->m_running && _this->oldButtonMask) {
+						_this->SendPointerEvent(_this->oldPointerX, _this->oldPointerY, 0);
+						_this->FlushWriteQueue(true, 5);
+					}
+				}
 				return 0;
 #ifdef _Gii
 			case WM_TOUCH:
@@ -10527,6 +10591,14 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 			{
 				// if we have the focus, let the cursor change as normal
 				if ((lParam & 0xffff) == HTCLIENT) {
+					if (_this->UsesAdaptiveViewport() && GetCapture() != hwnd) {
+						POINT mouse = {};
+						const RECT image = _this->AdaptiveImageRect();
+						if (GetCursorPos(&mouse) && ScreenToClient(hwnd, &mouse) && !PtInRect(&image, mouse)) {
+							SetCursor(LoadCursor(nullptr, IDC_ARROW));
+							return 0;
+						}
+					}
 					HCURSOR h;
 					// Load cursors from main executable, not language DLL
 					extern HINSTANCE hInstance;

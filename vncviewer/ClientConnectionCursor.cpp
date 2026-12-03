@@ -203,7 +203,10 @@ void ClientConnection::ReadCursorShape(rfbFramebufferUpdateRectHeader *pfburh) {
 		const bool rgb = pfburh->encoding == rfbEncodingXCursor || m_myFormat.bitsPerPixel == 8;
 		QueueNativeCursor(CreateNativeCursor(cursorWidth, cursorHeight, std::min<int>(pfburh->r.x, cursorWidth - 1),
 			std::min<int>(pfburh->r.y, cursorHeight - 1), rcSource, rcMask, m_myFormat, rgb));
-		SoftCursorFree();
+		delete[] rcSource;
+		delete[] rcMask;
+		rcSource = nullptr;
+		rcMask = nullptr;
 		return;
 	}
 
@@ -228,6 +231,8 @@ void ClientConnection::ReadCursorShape(rfbFramebufferUpdateRectHeader *pfburh) {
 // marscha PointerPos
 void ClientConnection::ReadCursorPos(rfbFramebufferUpdateRectHeader *pfburh)
 {
+	if (m_opts->m_localCursor == NORMALCURSOR)
+		return;
 	int x = (int)pfburh->r.x / this->m_opts->m_nServerScale;
 	if (x >= m_si.framebufferWidth)
 		x = m_si.framebufferWidth - 1;
@@ -473,13 +478,16 @@ void ClientConnection::SoftCursorToScreen(RECT *screenArea, POINT *cursorOffset)
 RECT ClientConnection::FramebufferToViewer(const RECT& frame) const
 {
 	if (UsesAdaptiveViewport() && m_si.framebufferWidth > 0 && m_si.framebufferHeight > 0) {
+		const RECT image = AdaptiveImageRect();
+		const LONG targetWidth = image.right - image.left;
+		const LONG targetHeight = image.bottom - image.top;
 		const int width = m_si.framebufferWidth;
 		const int height = m_si.framebufferHeight;
 		return {
-			static_cast<LONG>(static_cast<int64_t>(frame.left) * m_cliwidth / width),
-			static_cast<LONG>(static_cast<int64_t>(frame.top) * m_cliheight / height),
-			static_cast<LONG>((static_cast<int64_t>(frame.right) * m_cliwidth + width - 1) / width),
-			static_cast<LONG>((static_cast<int64_t>(frame.bottom) * m_cliheight + height - 1) / height)
+			image.left + static_cast<LONG>(static_cast<int64_t>(frame.left) * targetWidth / width),
+			image.top + static_cast<LONG>(static_cast<int64_t>(frame.top) * targetHeight / height),
+			image.left + static_cast<LONG>((static_cast<int64_t>(frame.right) * targetWidth + width - 1) / width),
+			image.top + static_cast<LONG>((static_cast<int64_t>(frame.bottom) * targetHeight + height - 1) / height)
 		};
 	}
 	if (m_opts->m_scaling) {

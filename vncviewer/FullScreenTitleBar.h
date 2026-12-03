@@ -125,6 +125,7 @@ private:
 
 	HWND ScreenTip;
 	HWND SwitchMonitorTip;
+	wchar_t SwitchMonitorLabel[64] = {};
 	HWND FTTip;
 
 

@@ -20,6 +20,13 @@
 
 inline constexpr UINT WM_REMOTE_PHYSICAL_KEY = WM_APP + 42;
 
+inline constexpr unsigned PhysicalScanCode(unsigned scan, bool extended)
+{
+    // Right Shift has its own scan code, with no E0 prefix. Some injected
+    // Windows events still mark it as extended.
+    return scan | ((extended && scan != 0x36) ? 0x80u : 0u);
+}
+
 class LowLevelHook
 {
 public:

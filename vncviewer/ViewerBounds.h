@@ -3,6 +3,20 @@
 #include <cstddef>
 
 namespace ViewerBounds {
+inline void fit(int& width, int& height, int sourceWidth, int sourceHeight) {
+    if (width <= 0 || height <= 0 || sourceWidth <= 0 || sourceHeight <= 0) {
+        width = height = 0;
+        return;
+    }
+    if (static_cast<long long>(width) * sourceHeight <= static_cast<long long>(height) * sourceWidth) {
+        height = static_cast<int>(static_cast<long long>(width) * sourceHeight / sourceWidth);
+        if (height == 0) height = 1;
+    } else {
+        width = static_cast<int>(static_cast<long long>(height) * sourceWidth / sourceHeight);
+        if (width == 0) width = 1;
+    }
+}
+
 inline bool range(size_t offset, size_t length, size_t capacity) {
     return offset <= capacity && length <= capacity - offset;
 }
