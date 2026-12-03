@@ -52,8 +52,8 @@ public:
 	};
 	std::vector<ClipboardPeer> FileClipboardPeers(const ClientConnection* target, bool includeLocal = true);
 	bool ManagedClipboard();
-	void NoteNativeClipboardInput(HWND window);
-	void PublishNativeClipboard(HWND window, std::shared_ptr<ClipboardFiles::RemoteSession> source,
+	void NoteNativeClipboardInput(HWND window, const std::shared_ptr<ClipboardFiles::RemoteSession>& source);
+	void PublishNativeClipboard(std::shared_ptr<ClipboardFiles::RemoteSession> source,
 		uint64_t fileOffer, std::wstring text);
 	bool TextClipboardFrom(const std::shared_ptr<ClipboardFiles::RemoteSession>& source, DWORD sequence);
 	
@@ -67,8 +67,7 @@ private:
 	uint64_t m_lastLocalPaste = 0;
 	struct NativeClipboard;
 	std::unique_ptr<NativeClipboard> m_nativeClipboard;
-	HWND m_nativeClipboardViewport = nullptr;
-	ULONGLONG m_nativeClipboardInputUntil = 0;
+	std::weak_ptr<ClipboardFiles::RemoteSession> m_nativeClipboardSource;
 	ClipboardFiles::ClipboardStamp m_nativeClipboardStamp;
 	struct LocalShares;
 	std::shared_ptr<ClipboardFiles::RemoteSession> LocalFileShares();

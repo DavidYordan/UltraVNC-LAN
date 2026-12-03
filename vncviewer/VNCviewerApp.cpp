@@ -190,6 +190,15 @@ struct VNCviewerApp::LocalShares {
 						remote->Receive(std::move(offer));
 				}
 			}
+			ClipboardPaths selection;
+			Candidate nativeSelection;
+			if (ReadClipboardPaths(nullptr, selection) == S_OK && !selection.cut &&
+				CaptureCandidate(selection, nativeSelection) == S_OK &&
+				GetClipboardSequenceNumber() == selection.sequence) {
+				Wire::Packet offer;
+				if (source.Offer(std::move(nativeSelection), offer) == S_OK)
+					remote->Receive(std::move(offer));
+			}
 			return true;
 		}
 		case Wire::Command::Begin:
@@ -334,7 +343,9 @@ struct VNCviewerApp::NativeClipboard {
 				if (!offer.source || stopping.load() || offer.generation != generation.load())
 					continue;
 				try {
-					const auto current = [this, &offer] { return !stopping.load() && offer.generation == generation.load(); };
+					const auto current = [this, &offer] {
+						return !stopping.load() && offer.generation == generation.load() && offer.source->IsConnected();
+					};
 					if (!offer.text.empty()) {
 						for (unsigned attempt = 0; attempt < 6 && current(); ++attempt) {
 							DWORD sequence = 0;
@@ -379,21 +390,20 @@ struct VNCviewerApp::NativeClipboard {
 	}
 };
 
-void VNCviewerApp::NoteNativeClipboardInput(HWND window)
+void VNCviewerApp::NoteNativeClipboardInput(HWND window, const std::shared_ptr<ClipboardFiles::RemoteSession>& source)
 {
 	if (GetAncestor(window, GA_ROOT) != GetForegroundWindow())
 		return;
-	if (window != m_nativeClipboardViewport && m_nativeClipboard)
+	if (source != m_nativeClipboardSource.lock() && m_nativeClipboard)
 		++m_nativeClipboard->generation;
-	m_nativeClipboardViewport = window;
+	m_nativeClipboardSource = source;
 	m_nativeClipboardStamp = ClipboardFiles::ClipboardStamp{};
-	m_nativeClipboardInputUntil = GetTickCount64() + 3000;
 }
 
-void VNCviewerApp::PublishNativeClipboard(HWND window, std::shared_ptr<ClipboardFiles::RemoteSession> source,
+void VNCviewerApp::PublishNativeClipboard(std::shared_ptr<ClipboardFiles::RemoteSession> source,
 	uint64_t fileOffer, std::wstring text)
 {
-	if (!source || (!fileOffer && text.empty()) || window != m_nativeClipboardViewport || GetTickCount64() >= m_nativeClipboardInputUntil)
+	if (!source || (!fileOffer && text.empty()) || source != m_nativeClipboardSource.lock())
 		return;
 	try {
 		if (!m_nativeClipboard)

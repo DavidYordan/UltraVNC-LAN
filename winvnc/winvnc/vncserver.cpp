@@ -1041,18 +1041,10 @@ vncServer::UpdateMouse()
 	}
 }
 
-bool vncServer::ManagedClipboard()
+HRESULT vncServer::SetManagedClipboardText(const std::wstring& text, DWORD expectedSequence, HWND expectedOwner,
+	DWORD* publishedSequence)
 {
-	omni_mutex_lock lock(m_clientsLock, 48);
-	return std::any_of(m_authClients.begin(), m_authClients.end(), [this](vncClientId id) {
-		const auto client = GetClient(id);
-		return client && client->HasFileClipboard();
-	});
-}
-
-HRESULT vncServer::SetManagedClipboardText(const std::wstring& text)
-{
-	const ClipboardFiles::ClipboardStamp expected;
+	const ClipboardFiles::ClipboardStamp expected{expectedSequence, expectedOwner};
 	omni_mutex_lock lock(m_desktopLock, 53);
 	if (!m_desktop)
 		return E_ACCESSDENIED;
@@ -1061,7 +1053,7 @@ HRESULT vncServer::SetManagedClipboardText(const std::wstring& text)
 		if (attempt)
 			Sleep(10);
 		status = ClipboardFiles::PublishTextClipboard(m_desktop->Window(), text, expected,
-			[] { return !processHelper::IsWSLocked(); });
+			[] { return !processHelper::IsWSLocked(); }, publishedSequence);
 	}
 	return status;
 }
@@ -1070,8 +1062,15 @@ HRESULT vncServer::SetManagedClipboardText(const std::wstring& text)
 void
 vncServer::UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient)
 {
-	if (ManagedClipboard())
-		return;
+	{
+		omni_mutex_lock lock(m_clientsLock, 48);
+		const bool legacyClient = std::any_of(m_authClients.begin(), m_authClients.end(), [this, excludeClient](vncClientId id) {
+			const auto client = GetClient(id);
+			return client && client != excludeClient && !client->HasManagedClipboard();
+		});
+		if (!legacyClient)
+			return;
+	}
 	ClipboardData clipboardData;
 	ClipboardData extendedData;
 	bool loaded = clipboardData.Load(hwndOwner);
@@ -1083,7 +1082,7 @@ vncServer::UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient)
 		for (i = m_authClients.begin(); i != m_authClients.end(); i++) {
 			// Post the update
 			vncClient* client = GetClient(*i);
-			if (client != excludeClient) {
+			if (client != excludeClient && !client->HasManagedClipboard()) {
 				if (client->SupportsExtendedClipboard()) {
 					if (extendedLoaded)
 						client->UpdateClipTextEx(extendedData);
@@ -1132,9 +1131,9 @@ vncServer::UpdateLocalFormat(bool lock)
 }
 
 void
-vncServer::UpdateLocalClipText(LPSTR text)
+vncServer::UpdateLocalClipText(LPSTR text, vncClient* sourceClient)
 {
-	if (ManagedClipboard())
+	if (sourceClient->HasManagedClipboard())
 		return;
 	//	vnclog.Print(LL_INTINFO, VNCLOG("Lock5\n"));
 	omni_mutex_lock l(m_desktopLock, 52);
@@ -1146,7 +1145,7 @@ vncServer::UpdateLocalClipText(LPSTR text)
 void
 vncServer::UpdateLocalClipTextEx(ExtendedClipboardDataMessage& extendedClipboardDataMessage, vncClient* sourceClient)
 {
-	if (ManagedClipboard())
+	if (sourceClient && sourceClient->HasManagedClipboard())
 		return;
 	ClipboardData data;
 	bool restored;

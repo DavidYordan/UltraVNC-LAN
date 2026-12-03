@@ -409,6 +409,7 @@ void ClientConnection::SetFileClipboardSupport(bool enabled)
 				return false;
 			return Write(reinterpret_cast<char*>(frame.data()), static_cast<int>(frame.size()), false);
 		});
+		m_textAttemptedSequence.store(GetClipboardSequenceNumber());
 		std::atomic_store(&m_fileClipboardChannel, channel);
 		std::atomic_store(&m_remoteFileClipboard, transport);
 		if (!transport->Refresh())
@@ -437,6 +438,16 @@ void ClientConnection::ReadFileClipboard()
 			throw ErrorException(L"Invalid file clipboard data.");
 		if (!transport || m_opts->m_ViewOnly || m_opts->m_DisableClipboard)
 			return;
+		if (packet.command == Wire::Command::NativeTextReady) {
+			if (m_textPrepareSupported.load()) {
+				m_textTargetSequence.store(static_cast<DWORD>(packet.destination));
+				if (packet.request && SUCCEEDED(packet.error))
+					m_textPreparedSequence.store(packet.request);
+				if (packet.request && packet.file && FAILED(packet.error))
+					PostMessageW(m_hwndcn, WM_TEXT_CLIPBOARD_RESULT, packet.request, packet.error);
+			}
+			return;
+		}
 		if (packet.command == Wire::Command::PasteIntent) {
 			if (transport->CanPaste())
 				QueueFileClipboardPaste(transport, packet.destination, std::move(packet.targetPath));
@@ -470,34 +481,80 @@ void ClientConnection::ApplyNativeClipboardUpdate()
 {
 	auto update = std::atomic_exchange(&m_nativeClipboardUpdate, std::shared_ptr<NativeClipboardUpdate>{});
 	if (update && !m_opts->m_ViewOnly && !m_opts->m_DisableClipboard)
-		m_pApp->PublishNativeClipboard(m_hwndcn, FileClipboardSession(), update->fileOffer, std::move(update->text));
+		m_pApp->PublishNativeClipboard(FileClipboardSession(), update->fileOffer, std::move(update->text));
 }
 
-void ClientConnection::SendTextClipboardForPaste()
+bool ClientConnection::UsesLegacyClipboard() const
 {
-	if (!m_textPasteSupported.load() || !m_running || m_opts->m_ViewOnly || m_opts->m_DisableClipboard ||
+	return !m_textPasteSupported.load() && !m_textPrepareSupported.load() &&
+		(!m_pApp->ManagedClipboard() || GetForegroundWindow() == m_hwndMain);
+}
+
+bool ClientConnection::PrepareTextClipboard(uint32_t pasteKey)
+{
+	const bool guarded = m_textPrepareSupported.load();
+	if ((!guarded && !m_textPasteSupported.load()) ||
+		!m_running || m_opts->m_ViewOnly || m_opts->m_DisableClipboard ||
 		m_remote_mouse_disable || GetForegroundWindow() != m_hwndMain ||
 		(GetFocus() != m_hwndcn && GetFocus() != m_hwndMain))
-		return;
+		return true;
 	const auto session = FileClipboardSession();
 	if (!session)
-		return;
+		return true;
 	using namespace ClipboardFiles;
-	Wire::Packet packet;
-	DWORD sequence = 0;
-	if (ReadClipboardText(packet.text, sequence) != S_OK || !sequence ||
-		GetClipboardSequenceNumber() != sequence || m_pApp->TextClipboardFrom(session, sequence))
+	const DWORD current = GetClipboardSequenceNumber();
+	if (current && (current == m_textPreparedSequence.load() ||
+		(!pasteKey && current == m_textAttemptedSequence.load())))
+		return true;
+	try {
+		Wire::Packet packet;
+		DWORD sequence = 0;
+		const HRESULT read = ReadClipboardText(packet.text, sequence);
+		if (FAILED(read) && guarded && pasteKey && current && IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+			m_textGuardedSequence.store(current);
+			PostMessageW(m_hwndcn, WM_TEXT_CLIPBOARD_RESULT, current, read);
+			return false;
+		}
+		if (read != S_OK || !sequence ||
+			GetClipboardSequenceNumber() != sequence || m_pApp->TextClipboardFrom(session, sequence))
+			return true;
+		packet.command = guarded ? Wire::Command::NativeTextPrepare : Wire::Command::NativeTextSet;
+		packet.request = sequence;
+		packet.destination = m_textTargetSequence.load();
+		packet.file = pasteKey;
+		std::vector<BYTE> frame;
+		if (Wire::Encode(packet, frame) && Write(reinterpret_cast<char*>(frame.data()), static_cast<int>(frame.size()), true, true, 5)) {
+			m_textAttemptedSequence.store(sequence);
+			if (guarded && pasteKey)
+				m_textGuardedSequence.store(sequence);
+			return true;
+		}
+	}
+	catch (const std::bad_alloc&) {
+	}
+	return !guarded || !pasteKey;
+}
+
+void ClientConnection::TextClipboardResult(DWORD request, HRESULT status)
+{
+	if (m_textGuardedSequence.load() != request || m_textPreparedSequence.load() == request ||
+		GetClipboardSequenceNumber() != request || GetForegroundWindow() != m_hwndMain)
 		return;
-	packet.command = Wire::Command::NativeTextSet;
-	packet.request = sequence;
-	std::vector<BYTE> frame;
-	if (Wire::Encode(packet, frame))
-		Write(reinterpret_cast<char*>(frame.data()), static_cast<int>(frame.size()), false);
+	m_textGuardedSequence.store(0);
+	if (status == HRESULT_FROM_WIN32(ERROR_RETRY))
+		m_textPreparedSequence.store(request); // A newer copy belongs to the destination.
+	MessageBoxW(m_hwndMain, PasteText(IDS_TEXT_CLIPBOARD_NOT_READY).c_str(),
+		PasteText(IDS_MENU_CLIPBOARD).c_str(), MB_ICONINFORMATION);
 }
 
 void ClientConnection::DisconnectFileClipboard()
 {
 	m_textPasteSupported.store(false);
+	m_textPrepareSupported.store(false);
+	m_textTargetSequence.store(0);
+	m_textAttemptedSequence.store(0);
+	m_textPreparedSequence.store(0);
+	m_textGuardedSequence.store(0);
 	std::atomic_store(&m_nativeClipboardUpdate, std::shared_ptr<NativeClipboardUpdate>{});
 	const auto channel = std::atomic_exchange(&m_fileClipboardChannel, std::shared_ptr<FileClipboardChannel>{});
 	if (channel)
@@ -545,7 +602,7 @@ void ClientConnection::ProcessLocalClipboardChange()
 	/*} else if (!m_initialClipboardSeen) {
 		vnclog.Print(2, _T("Don't send initial clipboard!\n"));
 		m_initialClipboardSeen = true;*/
-	} else if (!m_opts->m_DisableClipboard && !m_opts->m_ViewOnly && !m_pApp->ManagedClipboard()) {
+	} else if (!m_opts->m_DisableClipboard && !m_opts->m_ViewOnly && UsesLegacyClipboard()) {
 		UpdateRemoteClipboard();
 	}
 	// Pass the message to the next window in clipboard viewer chain
@@ -563,7 +620,7 @@ void ClientConnection::ProcessLocalClipboardChange()
 // adzm - 2010-07 - Extended clipboard
 void ClientConnection::UpdateRemoteClipboard(CARD32 overrideFlags)
 {			
-	if (m_pApp->ManagedClipboard())
+	if (!UsesLegacyClipboard())
 		return;
 	// The clipboard should not be modified by more than one thread at once
 	omni_mutex_lock l(m_clipMutex);
@@ -700,7 +757,7 @@ void ClientConnection::UpdateRemoteClipboardCaps(bool bSavePreferences)
 
 void ClientConnection::RequestRemoteClipboard(CARD32 formats, bool automatic)
 {
-	if (m_pApp->ManagedClipboard())
+	if (!UsesLegacyClipboard())
 		return;
 	omni_mutex_lock l(m_clipMutex);
 	if (!m_clipboard.settings.m_bSupportsEx || m_opts->m_DisableClipboard || m_opts->m_ViewOnly || !m_running ||
@@ -731,7 +788,7 @@ void ClientConnection::RequestRemoteClipboard(CARD32 formats, bool automatic)
 // adzm - 2010-07 - Extended clipboard
 void ClientConnection::UpdateLocalClipboard(char *buf, int len)
 {	
-	if (m_opts->m_DisableClipboard || m_opts->m_ViewOnly || m_pApp->ManagedClipboard())
+	if (m_opts->m_DisableClipboard || m_opts->m_ViewOnly || !UsesLegacyClipboard())
 		return;
 
 	// Copy to wincontents replacing LF with CR-LF

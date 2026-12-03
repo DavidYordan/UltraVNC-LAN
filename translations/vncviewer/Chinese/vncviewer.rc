@@ -1532,6 +1532,7 @@ BEGIN
     IDS_MENU_CLIPBOARD_REQUEST "立即请求所有格式..."
     IDS_MENU_KEYBOARD          "键盘"
     IDS_MENU_TYPE_CLIPBOARD    "以按键方式输入剪贴板文本\tCtrl+Alt+Shift+V"
+    IDS_TEXT_CLIPBOARD_NOT_READY "目标剪贴板已变化或暂时无法准备。请重新复制后再试。"
     IDS_MENU_CLEAR_PASSWORD    "清除已保存的密码"
 END
 

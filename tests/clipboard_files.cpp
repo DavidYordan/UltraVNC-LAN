@@ -240,16 +240,38 @@ void TestNativeText(HWND window)
     CHECK_FILE(Wire::IsSourceRequest(paste.command) && !Wire::IsTargetRequest(paste.command));
     CHECK_FILE(paste.request == sequence && paste.text == copied);
     const ClipboardStamp stale;
+    update.command = Wire::Command::NativeTextPrepare;
+    update.destination = stale.sequence;
+    update.file = Wire::PhysicalPasteKey | 0x2f;
+    const auto prepare = RoundTrip(update);
+    CHECK_FILE(Wire::IsSourceRequest(prepare.command) && !Wire::IsTargetRequest(prepare.command));
+    CHECK_FILE(prepare.request == sequence && prepare.destination == stale.sequence &&
+        prepare.file == (Wire::PhysicalPasteKey | 0x2f) && prepare.text == copied);
+    update.destination = UINT64_C(1) << 32;
+    CHECK_FILE(!Wire::Encode(update, frame));
     PutClipboardData(window, CF_UNICODETEXT, local, sizeof(local), true);
     const HWND owner = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0,
         HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
     CHECK_FILE(owner != nullptr);
     struct WindowScope { HWND window; ~WindowScope() { DestroyWindow(window); } } scope{owner};
     const auto current = [] { return true; };
-    CHECK_FILE(PublishTextClipboard(owner, received.text, stale, current) == HRESULT_FROM_WIN32(ERROR_RETRY));
+    Wire::Packet result;
+    result.command = Wire::Command::NativeTextReady;
+    result.request = prepare.request;
+    result.file = prepare.file;
+    result.destination = GetClipboardSequenceNumber();
+    result.error = PublishTextClipboard(owner, prepare.text, stale, current);
+    const auto rejected = RoundTrip(result);
+    CHECK_FILE(!Wire::IsSourceRequest(rejected.command) && !Wire::IsTargetRequest(rejected.command));
+    CHECK_FILE(rejected.request == prepare.request && rejected.destination == result.destination &&
+        rejected.file == prepare.file && rejected.error == HRESULT_FROM_WIN32(ERROR_RETRY));
     CHECK_FILE(ClipboardTextEquals(window, local));
     DWORD installed = 0;
     CHECK_FILE(PublishTextClipboard(owner, paste.text, {}, current, &installed) == S_OK);
+    result.destination = installed;
+    result.error = S_OK;
+    const auto ready = RoundTrip(result);
+    CHECK_FILE(ready.error == S_OK && ready.destination == installed && ready.request == prepare.request);
     CHECK_FILE(installed != 0 && installed == GetClipboardSequenceNumber());
     CHECK_FILE(IsClipboardFormatAvailable(CF_UNICODETEXT) && ClipboardTextEquals(window, copied));
     const HWND edit = CreateWindowExW(0, L"EDIT", nullptr, WS_CHILD | ES_MULTILINE, 0, 0, 200, 100,

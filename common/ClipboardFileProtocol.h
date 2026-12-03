@@ -41,7 +41,12 @@ enum class Command : uint8_t {
     NativeOffer,
     NativeText,
     NativeTextSet,
+    NativeTextPrepare,
+    NativeTextReady,
 };
+
+// The high bit identifies a physical scan code. Other nonzero values are X keysyms.
+constexpr uint32_t PhysicalPasteKey = 0x80000000u;
 
 struct Header {
     Command command = Command::Refresh;

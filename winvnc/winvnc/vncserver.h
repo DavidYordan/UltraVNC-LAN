@@ -157,8 +157,8 @@ public:
 	// adzm - 2010-07 - Extended clipboard
 	//virtual void UpdateClipText(const char* text);
 	virtual void UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient = NULL);
-	bool ManagedClipboard();
-	HRESULT SetManagedClipboardText(const std::wstring& text);
+	HRESULT SetManagedClipboardText(const std::wstring& text, DWORD expectedSequence, HWND expectedOwner,
+		DWORD* publishedSequence = nullptr);
 	void NoteClipboardChange() { ++m_clipboardVersion; }
 	uint64_t ClipboardVersion() const { return m_clipboardVersion.load(); }
 	virtual void UpdatePalette(bool lock);
@@ -174,7 +174,7 @@ public:
 	virtual void SetHookings();
 
 	// Client manipulation of the clipboard
-	virtual void UpdateLocalClipText(LPSTR text);
+	virtual void UpdateLocalClipText(LPSTR text, vncClient* sourceClient);
 	// adzm - 2010-07 - Extended clipboard
 	virtual void UpdateLocalClipTextEx(ExtendedClipboardDataMessage& extendedClipboardDataMessage, vncClient* sourceClient);
 

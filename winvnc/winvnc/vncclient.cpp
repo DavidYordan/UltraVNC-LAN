@@ -336,6 +336,22 @@ public:
 		textPasteEnabled_ = true;
 	}
 
+	void EnableTextPrepare()
+	{
+		if (textPrepareEnabled_.exchange(true))
+			return;
+		SendTextState(0, S_OK, ClipboardFiles::ClipboardStamp{});
+	}
+
+	bool AllowPasteKey(uint32_t key, bool down)
+	{
+		if (!rejectedPasteKey_ || key != rejectedPasteKey_)
+			return true;
+		if (!down)
+			rejectedPasteKey_ = 0;
+		return false;
+	}
+
 	void NoteClipboardInput()
 	{
 		if (!nativeFilesEnabled_.load())
@@ -420,6 +436,8 @@ public:
 				return false;
 			if (Wire::IsTargetRequest(packet.command))
 				return ReceivePaste(std::move(packet));
+			if (packet.command == Wire::Command::NativeTextPrepare && textPrepareEnabled_.load())
+				return ApplyTextPaste(packet);
 			if (packet.command == Wire::Command::NativeTextSet)
 				return textPasteEnabled_ && ApplyTextPaste(packet);
 			if (packet.command == Wire::Command::Cancel) {
@@ -441,18 +459,83 @@ public:
 	}
 
 private:
+	void SendTextState(uint32_t request, HRESULT status, ClipboardFiles::ClipboardStamp stamp, uint32_t pasteKey = 0)
+	{
+		using namespace ClipboardFiles;
+		std::lock_guard<std::mutex> lock(textTargetMutex_);
+		const ClipboardStamp current;
+		const bool currentStamp = current.sequence == stamp.sequence && current.owner == stamp.owner;
+		Wire::Packet response;
+		response.command = Wire::Command::NativeTextReady;
+		response.request = request;
+		response.destination = currentStamp ? stamp.sequence : textTarget_.sequence;
+		response.error = status;
+		response.file = pasteKey;
+		if (Send(response) && currentStamp)
+			textTarget_ = stamp;
+	}
+
 	bool ApplyTextPaste(const ClipboardFiles::Wire::Packet& packet)
 	{
-		if (packet.request == lastTextPaste_ || !ClipboardPermission() || !client_.m_keyboardenabled ||
-			!client_.m_pointerenabled)
+		using namespace ClipboardFiles;
+		const bool prepare = packet.command == Wire::Command::NativeTextPrepare;
+		const auto complete = [&](HRESULT status, ClipboardStamp stamp) {
+			if (prepare) {
+				if (packet.file)
+					rejectedPasteKey_ = FAILED(status) ? packet.file : 0;
+				SendTextState(packet.request, status, stamp, packet.file);
+			}
+		};
+		if (!ClipboardPermission() || !client_.m_keyboardenabled || !client_.m_pointerenabled) {
+			complete(E_ACCESSDENIED, {0, nullptr});
 			return true;
+		}
 		HANDLE previous = nullptr;
 		if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY | TOKEN_IMPERSONATE, TRUE, &previous) &&
-			GetLastError() != ERROR_NO_TOKEN)
+			GetLastError() != ERROR_NO_TOKEN) {
+			complete(E_ACCESSDENIED, {0, nullptr});
 			return true;
+		}
 		const bool impersonating = ImpersonateLoggedOnUser(token_) != FALSE;
-		if (impersonating && OnUserDesktop() && SUCCEEDED(client_.m_server->SetManagedClipboardText(packet.text)))
-			lastTextPaste_ = packet.request;
+		HRESULT status = E_ACCESSDENIED;
+		ClipboardStamp replied{0, nullptr};
+		if (impersonating && OnUserDesktop()) {
+			const ClipboardStamp current;
+			replied = current;
+			ClipboardStamp expected = current;
+			if (prepare) {
+				std::lock_guard<std::mutex> lock(textTargetMutex_);
+				expected = textTarget_;
+			}
+			if (prepare && packet.request == blockedTextRequest_)
+				status = HRESULT_FROM_WIN32(ERROR_RETRY);
+			else if (packet.request == lastTextPaste_) {
+				status = !prepare || (current.sequence == lastTextTarget_.sequence && current.owner == lastTextTarget_.owner)
+					? S_OK : HRESULT_FROM_WIN32(ERROR_RETRY);
+			}
+			else if (prepare && (!packet.destination || packet.destination != expected.sequence ||
+				current.sequence != expected.sequence || current.owner != expected.owner)) {
+				status = HRESULT_FROM_WIN32(ERROR_RETRY);
+			}
+			else {
+				DWORD published = 0;
+				status = client_.m_server->SetManagedClipboardText(packet.text, expected.sequence, expected.owner, &published);
+				if (SUCCEEDED(status) && published) {
+					lastTextPaste_ = packet.request;
+					lastTextTarget_ = ClipboardStamp{};
+					replied = lastTextTarget_;
+					if (lastTextTarget_.sequence != published)
+						status = HRESULT_FROM_WIN32(ERROR_RETRY);
+				}
+				else if (SUCCEEDED(status))
+					status = HRESULT_FROM_WIN32(ERROR_RETRY);
+			}
+			if (prepare && status == HRESULT_FROM_WIN32(ERROR_RETRY)) {
+				blockedTextRequest_ = packet.request;
+				replied = ClipboardStamp{};
+			}
+		}
+		complete(status, replied);
 		const bool restored = !impersonating || (previous ? SetThreadToken(nullptr, previous) : RevertToSelf());
 		if (previous)
 			CloseHandle(previous);
@@ -769,7 +852,9 @@ private:
 			nativeSequence_ = status == S_OK ? textSequence : sequence;
 			nativeVersion_ = version;
 			text.command = Wire::Command::NativeText;
-			return status != S_OK || Send(text);
+			if (status == S_OK && Send(text) && textPrepareEnabled_.load())
+				SendTextState(0, S_OK, {textSequence, owner});
+			return true;
 		}
 		// An Explorer copy can announce delayed data before its sequence advances.
 		ClipboardPaths selection;
@@ -793,7 +878,9 @@ private:
 			return true;
 		summary.command = Wire::Command::NativeOffer;
 		vnclog.Print(LL_INTINFO, VNCLOG("Sending native file clipboard offer\n"));
-		return Send(summary);
+		if (Send(summary) && textPrepareEnabled_.load())
+			SendTextState(0, S_OK, {selection.sequence, owner});
+		return true;
 	}
 
 	bool Refresh()
@@ -922,7 +1009,13 @@ private:
 	std::atomic<bool> nativeFilesEnabled_{false};
 	std::atomic<bool> nativeTextEnabled_{false};
 	bool textPasteEnabled_ = false;
+	std::atomic<bool> textPrepareEnabled_{false};
+	uint32_t rejectedPasteKey_ = 0;
 	uint32_t lastTextPaste_ = 0;
+	uint32_t blockedTextRequest_ = 0;
+	ClipboardFiles::ClipboardStamp lastTextTarget_;
+	std::mutex textTargetMutex_;
+	ClipboardFiles::ClipboardStamp textTarget_;
 	std::atomic<ULONGLONG> nativeInputUntil_{0};
 	std::atomic<DWORD> nativeInputSequence_{0};
 	std::atomic<uint64_t> nativeInputVersion_{0};
@@ -3851,6 +3944,7 @@ vncClientThread::run(void* arg)
 				bool fileNativeFilesRequested = false;
 				bool nativeTextRequested = false;
 				bool textPasteRequested = false;
+				bool textPrepareRequested = false;
 				bool serverStateRequested = false;
 #ifdef _Gii
 				BOOL gii_set = FALSE;
@@ -3946,6 +4040,10 @@ vncClientThread::run(void* arg)
 					}
 					if (Swap32IfLE(encoding) == rfbEncodingClipboardTextPasteV1) {
 						textPasteRequested = true;
+						continue;
+					}
+					if (Swap32IfLE(encoding) == rfbEncodingClipboardTextPrepareV1) {
+						textPrepareRequested = true;
 						continue;
 					}
 
@@ -4157,7 +4255,8 @@ vncClientThread::run(void* arg)
 					}
 					m_client->SendServerStateUpdate(rfbClipboardFilesState,
 						m_client->m_fileClipboard ? rfbServerState_Enabled : rfbServerState_Disabled);
-					m_client->m_hasFileClipboard.store(m_client->m_fileClipboard != nullptr);
+					m_client->m_hasManagedClipboard.store(m_client->m_fileClipboard &&
+						((fileNativeFilesRequested && nativeTextRequested) || textPasteRequested || textPrepareRequested));
 					if (fileOfferRemovalRequested && m_client->m_fileClipboard)
 						m_client->m_fileClipboard->EnableOfferRemoval();
 					if (fileNativeFilesRequested && m_client->m_fileClipboard)
@@ -4167,6 +4266,12 @@ vncClientThread::run(void* arg)
 							m_client->m_fileClipboard->EnableTextPaste();
 						m_client->SendServerStateUpdate(rfbClipboardTextPasteState,
 							m_client->m_fileClipboard ? rfbServerState_Enabled : rfbServerState_Disabled);
+					}
+					if (textPrepareRequested) {
+						m_client->SendServerStateUpdate(rfbClipboardTextPrepareState,
+							m_client->m_fileClipboard ? rfbServerState_Enabled : rfbServerState_Disabled);
+						if (m_client->m_fileClipboard)
+							m_client->m_fileClipboard->EnableTextPrepare();
 					}
 					if (fileMoveRequested) {
 						if (m_client->m_fileClipboard)
@@ -4660,6 +4765,8 @@ vncClientThread::run(void* arg)
 					if (m_client->m_keyboardenabled)
 					{
 						msg.ke.key = Swap32IfLE(msg.ke.key);
+						if (m_client->m_fileClipboard && !m_client->m_fileClipboard->AllowPasteKey(msg.ke.key, msg.ke.down != 0))
+							break;
 						if (msg.ke.down && m_client->m_fileClipboard)
 							m_client->m_fileClipboard->NoteClipboardInput();
 
@@ -4689,6 +4796,9 @@ vncClientThread::run(void* arg)
 				break;
 			}
 			const bool down = msg.extendedKey.down != 0;
+			if (m_client->m_fileClipboard &&
+				!m_client->m_fileClipboard->AllowPasteKey(ClipboardFiles::Wire::PhysicalPasteKey | keycode, down))
+				break;
 			if (down && m_client->m_keyboardenabled && m_client->m_fileClipboard)
 				m_client->m_fileClipboard->NoteClipboardInput();
 			if ((down ? m_client->m_keyboardenabled : pressedScanCodes[keycode]) &&
@@ -5007,7 +5117,7 @@ vncClientThread::run(void* arg)
 					case clipRequest:
 					case clipPeek:
 					{
-						if (m_server->ManagedClipboard())
+						if (m_client->HasManagedClipboard())
 							break;
 						ClipboardData clipboardData;
 
@@ -5019,7 +5129,7 @@ vncClientThread::run(void* arg)
 					break;
 					case clipNotify:	// request formats permitted by local automatic-transfer policy
 						{
-							if (fViewOnly || m_client->m_fFileSessionOpen || m_server->ManagedClipboard() || m_server->IsThereFileTransBusy())
+							if (fViewOnly || m_client->m_fFileSessionOpen || m_client->HasManagedClipboard() || m_server->IsThereFileTransBusy())
 								break;
 							omni_mutex_lock l(m_client->GetUpdateLock(), 82);
 							m_client->m_clipboard.m_notifiedRemoteFormats = extendedClipboardDataMessage.GetFlags() & clipFormatMask;
@@ -5083,7 +5193,7 @@ vncClientThread::run(void* arg)
 						}
 						// Get the server to update the local clipboard
 						if (!fViewOnly)
-							m_server->UpdateLocalClipText(winStr);
+							m_server->UpdateLocalClipText(winStr, m_client);
 
 						// Free the transformed clip text
 						delete[] winStr;
@@ -6301,7 +6411,7 @@ vncClientThread::run(void* arg)
 		std::unique_ptr<vncClient::FileClipboard> clipboard;
 		{
 			std::lock_guard<std::mutex> lock(m_client->m_fileClipboardLock);
-			m_client->m_hasFileClipboard.store(false);
+			m_client->m_hasManagedClipboard.store(false);
 			clipboard = std::move(m_client->m_fileClipboard);
 		}
 	}

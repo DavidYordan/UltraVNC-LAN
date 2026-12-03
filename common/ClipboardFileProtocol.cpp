@@ -110,6 +110,8 @@ bool CheckLength(Command command, size_t length)
     case Command::NativeOffer: return length >= 13 && length <= MaxBodyBytes;
     case Command::NativeText: return length >= 2 && length <= 2 * MaxNativeTextUnits && length % 2 == 0;
     case Command::NativeTextSet: return length >= 6 && length <= 4 + 2 * MaxNativeTextUnits && length % 2 == 0;
+    case Command::NativeTextPrepare: return length >= 14 && length <= 12 + 2 * MaxNativeTextUnits && length % 2 == 0;
+    case Command::NativeTextReady: return length == 16;
     case Command::Begin:
     case Command::BeginMove: return length == 16;
     case Command::Manifest: return length >= 12 && length <= MaxBodyBytes;
@@ -167,10 +169,16 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
     case Command::Refresh:
         break;
     case Command::NativeText:
-    case Command::NativeTextSet: {
-        const size_t prefix = header.command == Command::NativeTextSet ? 4 : 0;
-        if (prefix && !(packet.request = static_cast<uint32_t>(input.Number(prefix))))
+    case Command::NativeTextSet:
+    case Command::NativeTextPrepare: {
+        const bool prepare = header.command == Command::NativeTextPrepare;
+        const size_t prefix = prepare ? 12 : (header.command == Command::NativeTextSet ? 4 : 0);
+        if (prefix && !(packet.request = static_cast<uint32_t>(input.Number(4))))
             return false;
+        if (prepare) {
+            packet.destination = input.Number(4);
+            packet.file = static_cast<uint32_t>(input.Number(4));
+        }
         packet.text.reserve((body.size() - prefix) / 2);
         for (size_t position = prefix; position < body.size(); position += 2) {
             const auto unit = static_cast<wchar_t>(input.Number(2));
@@ -180,6 +188,12 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
         }
         break;
     }
+    case Command::NativeTextReady:
+        packet.request = static_cast<uint32_t>(input.Number(4));
+        packet.destination = input.Number(4);
+        packet.error = static_cast<HRESULT>(input.Number(4));
+        packet.file = static_cast<uint32_t>(input.Number(4));
+        break;
     case Command::Offer:
     case Command::NativeOffer: {
         packet.offer = input.Number(8);
@@ -279,15 +293,30 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
         return true;
     case Command::NativeText:
     case Command::NativeTextSet:
+    case Command::NativeTextPrepare:
         if (packet.text.empty() || packet.text.size() > MaxNativeTextUnits || packet.text.find(L'\0') != std::wstring::npos)
             return false;
-        if (packet.command == Command::NativeTextSet) {
+        if (packet.command != Command::NativeText) {
             if (!packet.request)
                 return false;
             output.Number(packet.request, 4);
         }
+        if (packet.command == Command::NativeTextPrepare) {
+            if (packet.destination > UINT32_MAX)
+                return false;
+            output.Number(packet.destination, 4);
+            output.Number(packet.file, 4);
+        }
         for (const wchar_t unit : packet.text)
             output.Number(unit, 2);
+        return true;
+    case Command::NativeTextReady:
+        if (packet.destination > UINT32_MAX)
+            return false;
+        output.Number(packet.request, 4);
+        output.Number(packet.destination, 4);
+        output.Number(static_cast<uint32_t>(packet.error), 4);
+        output.Number(packet.file, 4);
         return true;
     case Command::Offer:
     case Command::NativeOffer:
@@ -387,7 +416,7 @@ bool IsSourceRequest(Command command)
 {
     return command == Command::Refresh || command == Command::Begin || command == Command::BeginMove ||
         command == Command::Read || command == Command::Cancel || command == Command::FinishMove ||
-        command == Command::NativeTextSet;
+        command == Command::NativeTextSet || command == Command::NativeTextPrepare;
 }
 
 bool IsTargetRequest(Command command)

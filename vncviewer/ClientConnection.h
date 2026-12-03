@@ -97,6 +97,8 @@ extern const UINT FileTransferSendPacketMessage;
 #define WM_GETSCALING WM_USER+103
 #define WM_SHARE_PASTE (WM_USER + 104)
 #define WM_NATIVE_CLIPBOARD (WM_APP + 43)
+#define WM_PREPARE_TEXT_CLIPBOARD (WM_APP + 44)
+#define WM_TEXT_CLIPBOARD_RESULT (WM_APP + 45)
 #define WM_NATIVE_CURSOR (WM_USER + 105)
 #define WM_EXTENDED_KEY_SUPPORT (WM_USER + 106)
 
@@ -557,7 +559,9 @@ private:
 	void SetFileClipboardSupport(bool enabled);
 	void ReadFileClipboard();
 	void ApplyNativeClipboardUpdate();
-	void SendTextClipboardForPaste();
+	bool UsesLegacyClipboard() const;
+	bool PrepareTextClipboard(uint32_t pasteKey = 0);
+	void TextClipboardResult(DWORD request, HRESULT status);
 	void DisconnectFileClipboard();
 	void ShowFileClipboardPaste();
 	void ShowQueuedFileClipboardPaste();
@@ -571,6 +575,12 @@ private:
 	};
 	std::shared_ptr<NativeClipboardUpdate> m_nativeClipboardUpdate;
 	std::atomic<bool> m_textPasteSupported{false};
+	std::atomic<bool> m_textPrepareSupported{false};
+	std::atomic<DWORD> m_textTargetSequence{0};
+	std::atomic<DWORD> m_textAttemptedSequence{0};
+	std::atomic<DWORD> m_textPreparedSequence{0};
+	std::atomic<DWORD> m_textGuardedSequence{0};
+	bool m_prepareLegacyPaste = false;
 	struct FileClipboardChannel;
 	std::shared_ptr<FileClipboardChannel> m_fileClipboardChannel;
 	struct ClipboardPasteIntent {

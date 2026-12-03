@@ -68,6 +68,7 @@ using namespace helper;
 
 #include "UltraVNCHelperFunctions.h"
 #include "rfb/HighResolutionWheel.h"
+#include "common/ClipboardFileProtocol.h"
 extern HINSTANCE m_hInstResDLL;
 
 // [v1.0.2-jp1 fix]
@@ -4843,6 +4844,7 @@ void ClientConnection::SetFormatAndEncodings()
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardNativeFilesV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardNativeTextV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardTextPasteV1);
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardTextPrepareV1);
 		if (!m_Is_Listening && m_connectionType == DIRECT_TCP)
 			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardChannelV1);
 	}
@@ -5637,8 +5639,9 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 		if (!m_opts->m_NoHotKeys && TheAccelKeys.DispatchPhysicalShortcut(m_hwndMain, virtKey, modifiers))
 			return true;
 		if (!(modifiers & FALT) && ((virtKey == 'V' && (modifiers & FCONTROL)) ||
-			(virtKey == VK_INSERT && (modifiers & FSHIFT) && !(modifiers & FCONTROL))))
-			SendTextClipboardForPaste();
+			(virtKey == VK_INSERT && (modifiers & FSHIFT) && !(modifiers & FCONTROL))) &&
+			!PrepareTextClipboard(ClipboardFiles::Wire::PhysicalPasteKey | keycode))
+			return true;
 		const bool symbolExtended = extended || (virtKey == VK_SHIFT && scan == 0x36);
 		const auto mapping = std::find_if(std::begin(keyMap), std::end(keyMap),
 			[virtKey, symbolExtended](const vncKeyMapping_t& item) {
@@ -5704,12 +5707,12 @@ inline void ClientConnection::ProcessKeyEvent(int virtKey, DWORD keyData)
         virtKey = VK_RSHIFT;
         keyData |= 1u << 24;
     }
-    bool down = ((keyData & 0x80000000l) == 0);
+	const bool down = ((keyData & 0x80000000l) == 0);
+	m_prepareLegacyPaste = false;
 	if (down && !(keyData & (1u << 30)) && !(GetKeyState(VK_MENU) & 0x8000)) {
 		const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
 		const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-		if ((virtKey == 'V' && control) || (virtKey == VK_INSERT && shift && !control))
-			SendTextClipboardForPaste();
+		m_prepareLegacyPaste = (virtKey == 'V' && control) || (virtKey == VK_INSERT && shift && !control);
 	}
 
     // if virtkey found in mapping table, send X equivalent
@@ -5781,6 +5784,7 @@ inline void ClientConnection::ProcessKeyEvent(int virtKey, DWORD keyData)
 			PostMessage(m_hwndMain, WM_CLOSE, 4, 1);
 		}
 	}
+	m_prepareLegacyPaste = false;
 }
 
 //
@@ -5791,6 +5795,11 @@ inline void
 ClientConnection::SendKeyEvent(CARD32 key, bool down)
 {
 	if (m_pFileTransfer->m_fFileTransferRunning && ( m_pFileTransfer->m_fVisible || m_pFileTransfer->UsingOldProtocol())) return;
+	if (m_prepareLegacyPaste && down && (key == XK_v || key == XK_V || key == XK_Insert)) {
+		m_prepareLegacyPaste = false;
+		if (!PrepareTextClipboard(key))
+			return;
+	}
 
     rfbKeyEventMsg ke;
 	memset(&ke, 0, sizeof(ke));
@@ -7345,7 +7354,7 @@ void ClientConnection::ReadServerCutText()
 			case clipProvide:
 				{
 					{
-						if (!m_opts->m_DisableClipboard && !m_opts->m_ViewOnly && !m_pApp->ManagedClipboard()) {
+						if (!m_opts->m_DisableClipboard && !m_opts->m_ViewOnly && UsesLegacyClipboard()) {
 							omni_mutex_lock l(m_clipMutex);
 
 							ClipboardData newClipboard;
@@ -7509,6 +7518,9 @@ void ClientConnection::ReadServerState(ULONG_PTR inputGeneration)
 		break;
 	case rfbClipboardTextPasteState:
 		m_textPasteSupported.store(value == rfbServerState_Enabled);
+		break;
+	case rfbClipboardTextPrepareState:
+		m_textPrepareSupported.store(value == rfbServerState_Enabled);
 		break;
 
     default:
@@ -8893,8 +8905,11 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					}
 				break;
 			case WM_ACTIVATE:
-				if (LOWORD(wParam) != WA_INACTIVE && _this->m_hwndcn)
+				if (LOWORD(wParam) != WA_INACTIVE && _this->m_hwndcn) {
 					PostMessageW(_this->m_hwndcn, WM_SHARE_PASTE, 0, 0);
+					if (lParam && !_this->m_trackingRemotePointer)
+						PostMessageW(_this->m_hwndcn, WM_PREPARE_TEXT_CLIPBOARD, 0, 0);
+				}
 				break;
 			case WM_GETMINMAXINFO:
 				if (_this->UsesAdaptiveViewport()) {
@@ -10170,6 +10185,13 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 			case WM_NATIVE_CLIPBOARD:
 				_this->ApplyNativeClipboardUpdate();
 				return 0;
+			case WM_PREPARE_TEXT_CLIPBOARD:
+				_this->PrepareTextClipboard();
+				_this->FlushWriteQueue(true, 5);
+				return 0;
+			case WM_TEXT_CLIPBOARD_RESULT:
+				_this->TextClipboardResult(static_cast<DWORD>(wParam), static_cast<HRESULT>(lParam));
+				return 0;
 			case WM_UPDATEREMOTECLIPBOARD:
 				_this->UpdateRemoteClipboard(wParam);
 				return 0;
@@ -10298,10 +10320,10 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 				}
 				if (mouse_enable != true) return 0;
 #endif
-					if (iMsg != WM_MOUSEMOVE && !_this->m_opts->m_DisableClipboard)
-						_this->m_pApp->NoteNativeClipboardInput(hwnd);
-					if (iMsg == WM_RBUTTONDOWN)
-						_this->SendTextClipboardForPaste();
+					if (iMsg == WM_LBUTTONDOWN || iMsg == WM_MBUTTONDOWN || iMsg == WM_RBUTTONDOWN)
+						_this->m_pApp->NoteNativeClipboardInput(hwnd, _this->FileClipboardSession());
+					if (iMsg == WM_LBUTTONDOWN)
+						_this->PrepareTextClipboard();
 					//adzm 2010-09
 						if (_this->ProcessPointerEvent(x,y, wParam, iMsg)) {
 						_this->FlushWriteQueue(true, 5);
@@ -10339,7 +10361,7 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 						physicalKeys)
 						return 0;
 					if (!(lParam & (1u << 31)) && !_this->m_opts->m_DisableClipboard)
-						_this->m_pApp->NoteNativeClipboardInput(hwnd);
+						_this->m_pApp->NoteNativeClipboardInput(hwnd, _this->FileClipboardSession());
 					_this->ProcessKeyEvent((int) wParam, (DWORD) lParam);
 					//adzm 2010-09
 					_this->FlushWriteQueue(true, 5);

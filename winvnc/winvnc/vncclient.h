@@ -164,7 +164,7 @@ public:
 	// adzm - 2010-07 - Extended clipboard
 	virtual void UpdateClipTextEx(ClipboardData& clipboardData, CARD32 overrideFlags = 0);
 	bool SupportsExtendedClipboard() const { return m_clipboard.settings.m_bSupportsEx; }
-	bool HasFileClipboard() const { return m_hasFileClipboard.load(); }
+	bool HasManagedClipboard() const { return m_hasManagedClipboard.load(); }
 	void AcceptClipboardData(const ClipboardData& data);
 	virtual void UpdatePalette(bool lock);
 	virtual void UpdateLocalFormat(bool lock);
@@ -494,7 +494,7 @@ protected:
 	class FileClipboard;
 	std::mutex m_fileClipboardLock;
 	std::unique_ptr<FileClipboard> m_fileClipboard;
-	std::atomic<bool> m_hasFileClipboard{false};
+	std::atomic<bool> m_hasManagedClipboard{false};
 	std::deque<std::vector<BYTE>> m_fileClipboardReplies; // guarded by GetUpdateLock()
 	int				m_capability;
 	vncClientId		m_id;

@@ -158,6 +158,12 @@ bool RemoteSession::CanPaste() const
     return connected_ && pasteEnabled_;
 }
 
+bool RemoteSession::IsConnected() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return connected_;
+}
+
 void RemoteSession::EnableMove(bool enabled)
 {
     std::lock_guard<std::mutex> lock(mutex_);

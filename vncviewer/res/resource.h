@@ -710,6 +710,7 @@
 #define IDS_MENU_KEYBOARD                50437
 #define IDS_MENU_TYPE_CLIPBOARD          50438
 #define IDS_MENU_CLEAR_PASSWORD          50439
+#define IDS_TEXT_CLIPBOARD_NOT_READY     50440
 #define ID_FILE_PASTE                    50992
 
 // Next default values for new objects
