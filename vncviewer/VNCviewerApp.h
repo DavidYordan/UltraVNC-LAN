@@ -55,6 +55,7 @@ public:
 	void NoteNativeClipboardInput(HWND window);
 	void PublishNativeClipboard(HWND window, std::shared_ptr<ClipboardFiles::RemoteSession> source,
 		uint64_t fileOffer, std::wstring text);
+	bool TextClipboardFrom(const std::shared_ptr<ClipboardFiles::RemoteSession>& source, DWORD sequence);
 	
 	VNCOptions m_options;
 	HINSTANCE  m_instance;

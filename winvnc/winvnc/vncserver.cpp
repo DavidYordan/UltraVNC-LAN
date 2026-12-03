@@ -32,6 +32,7 @@
 #include "SettingsManager.h"
 #include "Localization.h" // ACT : Add localization on messages
 #include "ScSelect.h"
+#include "common/ClipboardFilePaste.h"
 
 #pragma comment(lib, "iphlpapi.lib")
 
@@ -1047,6 +1048,22 @@ bool vncServer::ManagedClipboard()
 		const auto client = GetClient(id);
 		return client && client->HasFileClipboard();
 	});
+}
+
+HRESULT vncServer::SetManagedClipboardText(const std::wstring& text)
+{
+	const ClipboardFiles::ClipboardStamp expected;
+	omni_mutex_lock lock(m_desktopLock, 53);
+	if (!m_desktop)
+		return E_ACCESSDENIED;
+	HRESULT status = CLIPBRD_E_CANT_OPEN;
+	for (unsigned attempt = 0; attempt < 5 && status == CLIPBRD_E_CANT_OPEN; ++attempt) {
+		if (attempt)
+			Sleep(10);
+		status = ClipboardFiles::PublishTextClipboard(m_desktop->Window(), text, expected,
+			[] { return !processHelper::IsWSLocked(); });
+	}
+	return status;
 }
 
 // adzm - 2010-07 - Extended clipboard

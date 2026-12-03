@@ -40,6 +40,7 @@ enum class Command : uint8_t {
     OfferRemoved,
     NativeOffer,
     NativeText,
+    NativeTextSet,
 };
 
 struct Header {

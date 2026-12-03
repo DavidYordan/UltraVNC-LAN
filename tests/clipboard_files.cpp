@@ -232,6 +232,13 @@ void TestNativeText(HWND window)
     const auto received = RoundTrip(update);
     CHECK_FILE(received.command == Wire::Command::NativeText && received.text == copied);
     CHECK_FILE(!Wire::IsSourceRequest(received.command) && !Wire::IsTargetRequest(received.command));
+    update.command = Wire::Command::NativeTextSet;
+    std::vector<BYTE> frame;
+    CHECK_FILE(!Wire::Encode(update, frame));
+    update.request = sequence;
+    const auto paste = RoundTrip(update);
+    CHECK_FILE(Wire::IsSourceRequest(paste.command) && !Wire::IsTargetRequest(paste.command));
+    CHECK_FILE(paste.request == sequence && paste.text == copied);
     const ClipboardStamp stale;
     PutClipboardData(window, CF_UNICODETEXT, local, sizeof(local), true);
     const HWND owner = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0,
@@ -241,7 +248,9 @@ void TestNativeText(HWND window)
     const auto current = [] { return true; };
     CHECK_FILE(PublishTextClipboard(owner, received.text, stale, current) == HRESULT_FROM_WIN32(ERROR_RETRY));
     CHECK_FILE(ClipboardTextEquals(window, local));
-    CHECK_FILE(PublishTextClipboard(owner, received.text, {}, current) == S_OK);
+    DWORD installed = 0;
+    CHECK_FILE(PublishTextClipboard(owner, paste.text, {}, current, &installed) == S_OK);
+    CHECK_FILE(installed != 0 && installed == GetClipboardSequenceNumber());
     CHECK_FILE(IsClipboardFormatAvailable(CF_UNICODETEXT) && ClipboardTextEquals(window, copied));
     const HWND edit = CreateWindowExW(0, L"EDIT", nullptr, WS_CHILD | ES_MULTILINE, 0, 0, 200, 100,
         window, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -252,7 +261,6 @@ void TestNativeText(HWND window)
     CHECK_FILE(GetWindowTextW(edit, pasted, ARRAYSIZE(pasted)) == ARRAYSIZE(copied) - 1);
     CHECK_FILE(wcscmp(pasted, copied) == 0);
     update.text.assign(1, L'\0');
-    std::vector<BYTE> frame;
     CHECK_FILE(!Wire::Encode(update, frame));
 }
 

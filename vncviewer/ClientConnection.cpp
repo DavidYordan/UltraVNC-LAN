@@ -4842,6 +4842,7 @@ void ClientConnection::SetFormatAndEncodings()
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardOfferRemovalV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardNativeFilesV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardNativeTextV1);
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardTextPasteV1);
 		if (!m_Is_Listening && m_connectionType == DIRECT_TCP)
 			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardChannelV1);
 	}
@@ -5635,6 +5636,9 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 			modifiers |= FALT;
 		if (!m_opts->m_NoHotKeys && TheAccelKeys.DispatchPhysicalShortcut(m_hwndMain, virtKey, modifiers))
 			return true;
+		if (!(modifiers & FALT) && ((virtKey == 'V' && (modifiers & FCONTROL)) ||
+			(virtKey == VK_INSERT && (modifiers & FSHIFT) && !(modifiers & FCONTROL))))
+			SendTextClipboardForPaste();
 		const bool symbolExtended = extended || (virtKey == VK_SHIFT && scan == 0x36);
 		const auto mapping = std::find_if(std::begin(keyMap), std::end(keyMap),
 			[virtKey, symbolExtended](const vncKeyMapping_t& item) {
@@ -5701,6 +5705,12 @@ inline void ClientConnection::ProcessKeyEvent(int virtKey, DWORD keyData)
         keyData |= 1u << 24;
     }
     bool down = ((keyData & 0x80000000l) == 0);
+	if (down && !(keyData & (1u << 30)) && !(GetKeyState(VK_MENU) & 0x8000)) {
+		const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+		const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+		if ((virtKey == 'V' && control) || (virtKey == VK_INSERT && shift && !control))
+			SendTextClipboardForPaste();
+	}
 
     // if virtkey found in mapping table, send X equivalent
     // else
@@ -7496,6 +7506,9 @@ void ClientConnection::ReadServerState(ULONG_PTR inputGeneration)
 	case rfbClipboardMoveState:
 		if (const auto fileClipboard = FileClipboardSession())
 			fileClipboard->EnableMove(value == rfbServerState_Enabled);
+		break;
+	case rfbClipboardTextPasteState:
+		m_textPasteSupported.store(value == rfbServerState_Enabled);
 		break;
 
     default:
@@ -10287,6 +10300,8 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 #endif
 					if (iMsg != WM_MOUSEMOVE && !_this->m_opts->m_DisableClipboard)
 						_this->m_pApp->NoteNativeClipboardInput(hwnd);
+					if (iMsg == WM_RBUTTONDOWN)
+						_this->SendTextClipboardForPaste();
 					//adzm 2010-09
 						if (_this->ProcessPointerEvent(x,y, wParam, iMsg)) {
 						_this->FlushWriteQueue(true, 5);

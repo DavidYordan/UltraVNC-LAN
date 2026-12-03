@@ -158,6 +158,7 @@ public:
 	//virtual void UpdateClipText(const char* text);
 	virtual void UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient = NULL);
 	bool ManagedClipboard();
+	HRESULT SetManagedClipboardText(const std::wstring& text);
 	void NoteClipboardChange() { ++m_clipboardVersion; }
 	uint64_t ClipboardVersion() const { return m_clipboardVersion.load(); }
 	virtual void UpdatePalette(bool lock);

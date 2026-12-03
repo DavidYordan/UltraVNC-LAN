@@ -109,6 +109,7 @@ bool CheckLength(Command command, size_t length)
     case Command::Offer:
     case Command::NativeOffer: return length >= 13 && length <= MaxBodyBytes;
     case Command::NativeText: return length >= 2 && length <= 2 * MaxNativeTextUnits && length % 2 == 0;
+    case Command::NativeTextSet: return length >= 6 && length <= 4 + 2 * MaxNativeTextUnits && length % 2 == 0;
     case Command::Begin:
     case Command::BeginMove: return length == 16;
     case Command::Manifest: return length >= 12 && length <= MaxBodyBytes;
@@ -166,14 +167,19 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
     case Command::Refresh:
         break;
     case Command::NativeText:
-        packet.text.reserve(body.size() / 2);
-        for (size_t position = 0; position < body.size(); position += 2) {
+    case Command::NativeTextSet: {
+        const size_t prefix = header.command == Command::NativeTextSet ? 4 : 0;
+        if (prefix && !(packet.request = static_cast<uint32_t>(input.Number(prefix))))
+            return false;
+        packet.text.reserve((body.size() - prefix) / 2);
+        for (size_t position = prefix; position < body.size(); position += 2) {
             const auto unit = static_cast<wchar_t>(input.Number(2));
             if (!unit)
                 return false;
             packet.text.push_back(unit);
         }
         break;
+    }
     case Command::Offer:
     case Command::NativeOffer: {
         packet.offer = input.Number(8);
@@ -272,8 +278,14 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
     case Command::Refresh:
         return true;
     case Command::NativeText:
+    case Command::NativeTextSet:
         if (packet.text.empty() || packet.text.size() > MaxNativeTextUnits || packet.text.find(L'\0') != std::wstring::npos)
             return false;
+        if (packet.command == Command::NativeTextSet) {
+            if (!packet.request)
+                return false;
+            output.Number(packet.request, 4);
+        }
         for (const wchar_t unit : packet.text)
             output.Number(unit, 2);
         return true;
@@ -374,7 +386,8 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
 bool IsSourceRequest(Command command)
 {
     return command == Command::Refresh || command == Command::Begin || command == Command::BeginMove ||
-        command == Command::Read || command == Command::Cancel || command == Command::FinishMove;
+        command == Command::Read || command == Command::Cancel || command == Command::FinishMove ||
+        command == Command::NativeTextSet;
 }
 
 bool IsTargetRequest(Command command)

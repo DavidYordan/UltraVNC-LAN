@@ -331,6 +331,11 @@ public:
 		nativeFilesEnabled_.store(true);
 	}
 
+	void EnableTextPaste()
+	{
+		textPasteEnabled_ = true;
+	}
+
 	void NoteClipboardInput()
 	{
 		if (!nativeFilesEnabled_.load())
@@ -415,6 +420,8 @@ public:
 				return false;
 			if (Wire::IsTargetRequest(packet.command))
 				return ReceivePaste(std::move(packet));
+			if (packet.command == Wire::Command::NativeTextSet)
+				return textPasteEnabled_ && ApplyTextPaste(packet);
 			if (packet.command == Wire::Command::Cancel) {
 				Cancel(packet.task);
 				return true;
@@ -434,6 +441,24 @@ public:
 	}
 
 private:
+	bool ApplyTextPaste(const ClipboardFiles::Wire::Packet& packet)
+	{
+		if (packet.request == lastTextPaste_ || !ClipboardPermission() || !client_.m_keyboardenabled ||
+			!client_.m_pointerenabled)
+			return true;
+		HANDLE previous = nullptr;
+		if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY | TOKEN_IMPERSONATE, TRUE, &previous) &&
+			GetLastError() != ERROR_NO_TOKEN)
+			return true;
+		const bool impersonating = ImpersonateLoggedOnUser(token_) != FALSE;
+		if (impersonating && OnUserDesktop() && SUCCEEDED(client_.m_server->SetManagedClipboardText(packet.text)))
+			lastTextPaste_ = packet.request;
+		const bool restored = !impersonating || (previous ? SetThreadToken(nullptr, previous) : RevertToSelf());
+		if (previous)
+			CloseHandle(previous);
+		return restored;
+	}
+
 	void RunChannel()
 	{
 		using namespace ClipboardFiles;
@@ -727,6 +752,13 @@ private:
 			(sequence == nativeSequence_ && version == nativeVersion_))
 			return true;
 		const HWND owner = GetClipboardOwner();
+		DWORD ownerProcess = 0;
+		GetWindowThreadProcessId(owner, &ownerProcess);
+		if (ownerProcess == GetCurrentProcessId()) {
+			nativeSequence_ = sequence;
+			nativeVersion_ = version;
+			return true;
+		}
 		if (!IsClipboardFormatAvailable(CF_HDROP)) {
 			Wire::Packet text;
 			DWORD textSequence = 0;
@@ -889,6 +921,8 @@ private:
 	std::atomic<bool> offerRemovalEnabled_{false};
 	std::atomic<bool> nativeFilesEnabled_{false};
 	std::atomic<bool> nativeTextEnabled_{false};
+	bool textPasteEnabled_ = false;
+	uint32_t lastTextPaste_ = 0;
 	std::atomic<ULONGLONG> nativeInputUntil_{0};
 	std::atomic<DWORD> nativeInputSequence_{0};
 	std::atomic<uint64_t> nativeInputVersion_{0};
@@ -3816,6 +3850,7 @@ vncClientThread::run(void* arg)
 				bool fileOfferRemovalRequested = false;
 				bool fileNativeFilesRequested = false;
 				bool nativeTextRequested = false;
+				bool textPasteRequested = false;
 				bool serverStateRequested = false;
 #ifdef _Gii
 				BOOL gii_set = FALSE;
@@ -3907,6 +3942,10 @@ vncClientThread::run(void* arg)
 					}
 					if (Swap32IfLE(encoding) == rfbEncodingClipboardNativeTextV1) {
 						nativeTextRequested = true;
+						continue;
+					}
+					if (Swap32IfLE(encoding) == rfbEncodingClipboardTextPasteV1) {
+						textPasteRequested = true;
 						continue;
 					}
 
@@ -4123,6 +4162,12 @@ vncClientThread::run(void* arg)
 						m_client->m_fileClipboard->EnableOfferRemoval();
 					if (fileNativeFilesRequested && m_client->m_fileClipboard)
 						m_client->m_fileClipboard->EnableNativeClipboard(nativeTextRequested);
+					if (textPasteRequested) {
+						if (m_client->m_fileClipboard)
+							m_client->m_fileClipboard->EnableTextPaste();
+						m_client->SendServerStateUpdate(rfbClipboardTextPasteState,
+							m_client->m_fileClipboard ? rfbServerState_Enabled : rfbServerState_Disabled);
+					}
 					if (fileMoveRequested) {
 						if (m_client->m_fileClipboard)
 							m_client->m_fileClipboard->EnableMove();

@@ -285,6 +285,8 @@ struct VNCviewerApp::NativeClipboard {
 	std::atomic<uint64_t> generation{1};
 	std::mutex mutex;
 	Offer pending;
+	std::weak_ptr<ClipboardFiles::RemoteSession> textSource;
+	DWORD textSequence = 0;
 	std::thread worker;
 
 	~NativeClipboard()
@@ -335,9 +337,14 @@ struct VNCviewerApp::NativeClipboard {
 					const auto current = [this, &offer] { return !stopping.load() && offer.generation == generation.load(); };
 					if (!offer.text.empty()) {
 						for (unsigned attempt = 0; attempt < 6 && current(); ++attempt) {
-							const auto status = PublishTextClipboard(textWindow, offer.text, offer.stamp, current);
-							if (SUCCEEDED(status))
+							DWORD sequence = 0;
+							const auto status = PublishTextClipboard(textWindow, offer.text, offer.stamp, current, &sequence);
+							if (SUCCEEDED(status)) {
 								clipboard.Reset();
+								std::lock_guard<std::mutex> lock(mutex);
+								textSource = offer.source;
+								textSequence = sequence;
+							}
 							if (status != CLIPBRD_E_CANT_OPEN)
 								break;
 							Sleep(20);
@@ -395,6 +402,14 @@ void VNCviewerApp::PublishNativeClipboard(HWND window, std::shared_ptr<Clipboard
 	}
 	catch (const std::exception&) {
 	}
+}
+
+bool VNCviewerApp::TextClipboardFrom(const std::shared_ptr<ClipboardFiles::RemoteSession>& source, DWORD sequence)
+{
+	if (!m_nativeClipboard)
+		return false;
+	std::lock_guard<std::mutex> lock(m_nativeClipboard->mutex);
+	return sequence == m_nativeClipboard->textSequence && m_nativeClipboard->textSource.lock() == source;
 }
 
 std::vector<VNCviewerApp::ClipboardPeer> VNCviewerApp::FileClipboardPeers(const ClientConnection* target, bool includeLocal)

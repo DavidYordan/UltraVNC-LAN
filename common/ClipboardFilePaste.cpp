@@ -288,7 +288,7 @@ HRESULT PublishFileClipboard(IDataObject* object, ClipboardStamp expected, const
 }
 
 HRESULT PublishTextClipboard(HWND window, const std::wstring& text, ClipboardStamp expected,
-    const std::function<bool()>& stillCurrent)
+    const std::function<bool()>& stillCurrent, DWORD* sequence)
 {
     if (!window || !expected.sequence || text.empty() || text.size() > MaxNativeTextUnits ||
         text.find(L'\0') != std::wstring::npos)
@@ -303,16 +303,22 @@ HRESULT PublishTextClipboard(HWND window, const std::wstring& text, ClipboardSta
         return E_OUTOFMEMORY;
     memcpy(contents, text.c_str(), bytes);
     GlobalUnlock(memory);
-    const ClipboardLock lock(window);
-    if (!lock.open)
-        return CLIPBRD_E_CANT_OPEN;
-    if (GetClipboardSequenceNumber() != expected.sequence || GetClipboardOwner() != expected.owner || !stillCurrent())
-        return Changed;
-    if (!EmptyClipboard())
-        return CLIPBRD_E_CANT_EMPTY;
-    if (!SetClipboardData(CF_UNICODETEXT, memory))
-        return CLIPBRD_E_CANT_SET;
-    data.data = nullptr;
+    {
+        const ClipboardLock lock(window);
+        if (!lock.open)
+            return CLIPBRD_E_CANT_OPEN;
+        if (GetClipboardSequenceNumber() != expected.sequence || GetClipboardOwner() != expected.owner || !stillCurrent())
+            return Changed;
+        if (!EmptyClipboard())
+            return CLIPBRD_E_CANT_EMPTY;
+        if (!SetClipboardData(CF_UNICODETEXT, memory))
+            return CLIPBRD_E_CANT_SET;
+        data.data = nullptr;
+    }
+    if (sequence) {
+        const DWORD published = GetClipboardSequenceNumber();
+        *sequence = GetClipboardOwner() == window ? published : 0;
+    }
     return S_OK;
 }
 

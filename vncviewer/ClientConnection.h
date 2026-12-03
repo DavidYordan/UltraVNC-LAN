@@ -557,6 +557,7 @@ private:
 	void SetFileClipboardSupport(bool enabled);
 	void ReadFileClipboard();
 	void ApplyNativeClipboardUpdate();
+	void SendTextClipboardForPaste();
 	void DisconnectFileClipboard();
 	void ShowFileClipboardPaste();
 	void ShowQueuedFileClipboardPaste();
@@ -569,6 +570,7 @@ private:
 		std::wstring text;
 	};
 	std::shared_ptr<NativeClipboardUpdate> m_nativeClipboardUpdate;
+	std::atomic<bool> m_textPasteSupported{false};
 	struct FileClipboardChannel;
 	std::shared_ptr<FileClipboardChannel> m_fileClipboardChannel;
 	struct ClipboardPasteIntent {

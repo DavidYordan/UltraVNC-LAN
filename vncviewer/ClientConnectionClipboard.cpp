@@ -473,8 +473,31 @@ void ClientConnection::ApplyNativeClipboardUpdate()
 		m_pApp->PublishNativeClipboard(m_hwndcn, FileClipboardSession(), update->fileOffer, std::move(update->text));
 }
 
+void ClientConnection::SendTextClipboardForPaste()
+{
+	if (!m_textPasteSupported.load() || !m_running || m_opts->m_ViewOnly || m_opts->m_DisableClipboard ||
+		m_remote_mouse_disable || GetForegroundWindow() != m_hwndMain ||
+		(GetFocus() != m_hwndcn && GetFocus() != m_hwndMain))
+		return;
+	const auto session = FileClipboardSession();
+	if (!session)
+		return;
+	using namespace ClipboardFiles;
+	Wire::Packet packet;
+	DWORD sequence = 0;
+	if (ReadClipboardText(packet.text, sequence) != S_OK || !sequence ||
+		GetClipboardSequenceNumber() != sequence || m_pApp->TextClipboardFrom(session, sequence))
+		return;
+	packet.command = Wire::Command::NativeTextSet;
+	packet.request = sequence;
+	std::vector<BYTE> frame;
+	if (Wire::Encode(packet, frame))
+		Write(reinterpret_cast<char*>(frame.data()), static_cast<int>(frame.size()), false);
+}
+
 void ClientConnection::DisconnectFileClipboard()
 {
+	m_textPasteSupported.store(false);
 	std::atomic_store(&m_nativeClipboardUpdate, std::shared_ptr<NativeClipboardUpdate>{});
 	const auto channel = std::atomic_exchange(&m_fileClipboardChannel, std::shared_ptr<FileClipboardChannel>{});
 	if (channel)
