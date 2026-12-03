@@ -398,7 +398,9 @@ private:
 
 	//SINGLE WINDOW
 	void ReadNewFBSize(rfbFramebufferUpdateRectHeader *pfburh);
-	void SendMonitorSizes();
+	bool FollowsLocalDisplay() const;
+	void SendMonitorSizes(bool moved = false);
+	static constexpr UINT_PTR VirtualDisplaySizeTimer = 32018;
 
 	// Caching
 	void SaveArea(RECT &r);
@@ -924,6 +926,8 @@ private:
 
 	jpeg_source_mgr m_jpegSrcManager;
 	bool desktopsize_requested = true;
+	std::atomic<bool> m_virtualDisplayFollowSupported{false};
+	SIZE m_requestedVirtualSize{};
 	int ShowToolbar;
 	bool ExtDesktop;
 	int prevMouseX;

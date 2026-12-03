@@ -3734,6 +3734,7 @@ vncClientThread::run(void* arg)
 	// adzm 2010-09 - Notify streaming DSM plugin support
 	bool need_notify_streaming_DSM = false;
 	bool extendedKeysEnabled = false;
+	bool virtualDisplayFollowEnabled = false;
 	std::bitset<256> pressedScanCodes;
 
 	while (m_client->cl_connected)
@@ -3945,6 +3946,7 @@ vncClientThread::run(void* arg)
 				bool nativeTextRequested = false;
 				bool textPasteRequested = false;
 				bool textPrepareRequested = false;
+				bool virtualDisplayFollowRequested = false;
 				bool serverStateRequested = false;
 #ifdef _Gii
 				BOOL gii_set = FALSE;
@@ -4044,6 +4046,10 @@ vncClientThread::run(void* arg)
 					}
 					if (Swap32IfLE(encoding) == rfbEncodingClipboardTextPrepareV1) {
 						textPrepareRequested = true;
+						continue;
+					}
+					if (Swap32IfLE(encoding) == rfbEncodingVirtualDisplayFollowV1) {
+						virtualDisplayFollowRequested = true;
 						continue;
 					}
 
@@ -4246,6 +4252,11 @@ vncClientThread::run(void* arg)
 				if (m_client->cl_connected && highResolutionWheelRequested && serverStateRequested) {
 					m_client->m_supportsHighResolutionWheel = true;
 					m_client->SendServerStateUpdate(rfbHighResolutionWheelState, rfbServerState_Enabled);
+				}
+				if (m_client->cl_connected && virtualDisplayFollowRequested && serverStateRequested) {
+					virtualDisplayFollowEnabled = m_server->virtualDisplay && m_server->m_virtualDisplaySupported;
+					m_client->SendServerStateUpdate(rfbVirtualDisplayFollowState,
+						virtualDisplayFollowEnabled ? rfbServerState_Enabled : rfbServerState_Disabled);
 				}
 				if (m_client->cl_connected && fileClipboardRequested && serverStateRequested) {
 					if (!m_client->m_fileClipboard) {
@@ -5302,6 +5313,7 @@ vncClientThread::run(void* arg)
 			}
 			{
 				map< pair<int, int>, pair<int, int> > resolutionMap;
+				std::vector<std::pair<int, int>> modeHints;
 				DisplayMode flag = dmDisplay;
 				const int maxScreens = 16;
 				const int maxScreenDim = 16384;
@@ -5318,7 +5330,7 @@ vncClientThread::run(void* arg)
 					int y = Swap16IfLE(eds.y);
 					int w = Swap16IfLE(eds.width);
 					int h = Swap16IfLE(eds.height);
-					flag = DisplayMode(Swap32IfLE(eds.flags));
+					const CARD32 screenFlags = Swap32IfLE(eds.flags);
 #ifdef _DEBUG
 					char			szText[256];
 					sprintf_s(szText, "++++++++++++++++++++++++++++++ DesktopScreen %i %i %i %i \n", x, y, w, h);
@@ -5327,9 +5339,19 @@ vncClientThread::run(void* arg)
 					//add some protection,
 					if (w > maxScreenDim || h > maxScreenDim || (__int64)w * h > 12582912)
 						validLayout = false;
-					else
+					else if (screenFlags == rfbVirtualDisplayModeHint) {
+						if (virtualDisplayFollowEnabled && w > 0 && h > 0)
+							modeHints.emplace_back(w, h);
+						else
+							validLayout = false;
+					}
+					else {
+						flag = DisplayMode(screenFlags);
 						resolutionMap.insert(make_pair(make_pair(x, y), make_pair(w, h)));
+					}
 				}
+				if (!modeHints.empty() && (flag != dmVirtual || resolutionMap.size() != 1))
+					validLayout = false;
 				m_client->m_lastDesktopSizeChangeError = validLayout ? rfbExtDesktopSize_Success : rfbExtDesktopSize_InvalidScreenLayout;
 				if (!validLayout)
 					break;
@@ -5341,10 +5363,10 @@ vncClientThread::run(void* arg)
 				// View-only clients may not change the host's display layout
 				const bool fViewOnlySize = (!m_client->m_keyboardenabled || !m_client->m_pointerenabled);
 				m_client->m_singleExtendMode = (flag == dmExtendOnly);
-				if (!fViewOnlySize && m_server->virtualDisplay && !m_server->AreThereMultipleViewers())
-					m_server->virtualDisplay->attachDisplay(flag, resolutionMap, m_client->m_singleExtendMode, m_client->m_id, m_client->displayname);
-				else if (!fViewOnlySize && m_server->virtualDisplay && m_server->AreThereMultipleViewers() && m_client->m_singleExtendMode)
-					m_server->virtualDisplay->attachDisplay(flag, resolutionMap, m_client->m_singleExtendMode, m_client->m_id, m_client->displayname);
+				if (!fViewOnlySize && m_server->virtualDisplay &&
+					(m_client->m_singleExtendMode || !m_server->AreThereMultipleViewers()))
+					m_server->virtualDisplay->attachDisplay(flag, resolutionMap, m_client->m_singleExtendMode,
+						m_client->m_id, m_client->displayname, modeHints);
 				if (strlen(m_client->displayname) == 0)
 					m_client->m_singleExtendMode = false;
 			}

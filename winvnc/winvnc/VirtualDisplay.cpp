@@ -334,12 +334,15 @@ void VirtualDisplay::virtualMonitors(map< pair<int, int>, pair<int, int> >resolu
 	for (it = resolutionMap.begin(); it != resolutionMap.end(); it++) {
 		int w = (it->second).first;
 		int h = (it->second).second;
-		SetVirtualMonitorsSize(h, w);
+		SetVirtualMonitorsSize((std::min)(w, h), (std::max)(w, h));
 	}
 	char newPrimaryDisplayName[256] = {};
 	for (it = resolutionMap.begin(); it != resolutionMap.end(); it++) {
 		getSetDisplayName(NULL);
-		AddVirtualMonitors(clientId, false);
+		if (!AddVirtualMonitors(clientId, false)) {
+			disconnectAllDisplays();
+			return;
+		}
 		char displayName[256] = {};
 		getSetDisplayName(displayName);
 		if (!displayName[0]) {
@@ -347,6 +350,7 @@ void VirtualDisplay::virtualMonitors(map< pair<int, int>, pair<int, int> >resolu
 			return;
 		}
 		changeDisplaySize((it->second).first, (it->second).second, displayName);
+		strcpy_s(virtualDisplayList.back().devicenaam, displayName);
 		if (it == resolutionMap.begin())
 			strcpy_s(newPrimaryDisplayName, displayName);
 	}
@@ -358,6 +362,7 @@ void VirtualDisplay::virtualMonitors(map< pair<int, int>, pair<int, int> >resolu
 		disconnectAllDisplays();
 		return;
 	}
+	restoreNeeded = true;
 	
 
 	std::list<DISPLAYINFO>::iterator resIter;
@@ -390,7 +395,8 @@ void VirtualDisplay::virtualMonitors(map< pair<int, int>, pair<int, int> >resolu
 
 }
 
-void VirtualDisplay::attachDisplay(DisplayMode flag , map< pair<int, int>, pair<int, int> >resolutionMap, bool singleExtendMode, int clientId, char *displayName)
+void VirtualDisplay::attachDisplay(DisplayMode flag, map< pair<int, int>, pair<int, int> >resolutionMap,
+	bool singleExtendMode, int clientId, char* displayName, const std::vector<std::pair<int, int>>& modeHints)
 {
 	std::lock_guard<std::mutex> lock(displayMutex);
 	if (resolutionMap.empty())
@@ -400,11 +406,22 @@ void VirtualDisplay::attachDisplay(DisplayMode flag , map< pair<int, int>, pair<
 		return;
 	}
 
+	if (flag == dmVirtual && resolutionMap.size() == 1 && virtualDisplayList.size() == 1) {
+		const auto& existing = virtualDisplayList.front();
+		if (existing.clientId == clientId && existing.devicenaam[0]) {
+			const auto& [width, height] = resolutionMap.begin()->second;
+			changeDisplaySize(width, height, existing.devicenaam, false);
+		}
+		return;
+	}
 	if (restoreNeeded || !initializeVirtualDisplays())
 		return;
 
-	if (flag == dmVirtual)
+	if (flag == dmVirtual) {
+		for (const auto& [width, height] : modeHints)
+			SetVirtualMonitorsSize((std::min)(width, height), (std::max)(width, height));
 		virtualMonitors(resolutionMap, clientId);
+	}
 	else if (flag == dmExtend || flag == dmExtendOnly)
 		extendMonitors(resolutionMap, clientId, singleExtendMode, displayName);
 }
@@ -426,10 +443,10 @@ void VirtualDisplay::SetVirtualMonitorsSize(int height, int width)
 	pbuff->counter = count + 1;
 }
 
-void VirtualDisplay::AddVirtualMonitors(int clientId, bool singleExtendMode)
+bool VirtualDisplay::AddVirtualMonitors(int clientId, bool singleExtendMode)
 {
 	if (!initialized)
-		return;
+		return false;
 	HSWDEVICE hSwDevice = NULL;
 	HANDLE hEvent = NULL;
 	WCHAR name[256];
@@ -440,13 +457,15 @@ void VirtualDisplay::AddVirtualMonitors(int clientId, bool singleExtendMode)
 
 	if (AddVirtualDisplay(hSwDevice, hEvent, name))
 	{
-		VIRTUALDISPLAY virtualDisplay;
+		VIRTUALDISPLAY virtualDisplay{};
 		virtualDisplay.hDevice = hSwDevice;
 		virtualDisplay.hEvent = hEvent;
 		virtualDisplay.clientId = clientId;
 		virtualDisplay.singleExtendMode = singleExtendMode;
 		virtualDisplayList.push_back(virtualDisplay);
+		return true;
 	}
+	return false;
 }
 
 bool VirtualDisplay::AddVirtualDisplay(HSWDEVICE& hSwDevice, HANDLE& hEvent, WCHAR* name)
@@ -589,19 +608,31 @@ void VirtualDisplay::getSetDisplayName(char* gdiDeviceName)
 	}
 }
 
-void VirtualDisplay::changeDisplaySize(int w, int h, char gdiDeviceName[256])
+bool VirtualDisplay::changeDisplaySize(int w, int h, const char* gdiDeviceName, bool stage)
 {
 	if (!gdiDeviceName[0] || w <= 0 || h <= 0)
-		return;
+		return false;
+	if (!stage) {
+		DEVMODE current{};
+		current.dmSize = sizeof(current);
+		if (!EnumDisplaySettings(gdiDeviceName, ENUM_CURRENT_SETTINGS, &current))
+			return false;
+		if (current.dmPelsWidth == static_cast<DWORD>(w) && current.dmPelsHeight == static_cast<DWORD>(h))
+			return true;
+	}
 	DEVMODE requested{};
 	requested.dmSize = sizeof(requested);
-	requested.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+	requested.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYORIENTATION;
 	requested.dmPelsWidth = w;
 	requested.dmPelsHeight = h;
-	constexpr DWORD stage = CDS_UPDATEREGISTRY | CDS_NORESET;
-	if (ChangeDisplaySettingsEx(gdiDeviceName, &requested, nullptr, CDS_TEST, nullptr) == DISP_CHANGE_SUCCESSFUL &&
-		ChangeDisplaySettingsEx(gdiDeviceName, &requested, nullptr, stage, nullptr) == DISP_CHANGE_SUCCESSFUL)
-		return;
+	requested.dmDisplayOrientation = h > w ? DMDO_90 : DMDO_DEFAULT;
+	const DWORD flags = stage ? CDS_UPDATEREGISTRY | CDS_NORESET : 0;
+	const auto apply = [&](DEVMODE& mode) {
+		return ChangeDisplaySettingsEx(gdiDeviceName, &mode, nullptr, CDS_TEST, nullptr) == DISP_CHANGE_SUCCESSFUL &&
+			ChangeDisplaySettingsEx(gdiDeviceName, &mode, nullptr, flags, nullptr) == DISP_CHANGE_SUCCESSFUL;
+	};
+	if (apply(requested))
+		return true;
 
 	// Some drivers expose only predefined modes, even when given a custom size.
 	DEVMODE closest{};
@@ -609,23 +640,24 @@ void VirtualDisplay::changeDisplaySize(int w, int h, char gdiDeviceName[256])
 	for (DWORD index = 0; ; ++index) {
 		DEVMODE mode{};
 		mode.dmSize = sizeof(mode);
-		if (!EnumDisplaySettingsEx(gdiDeviceName, index, &mode, 0))
+		if (!EnumDisplaySettingsEx(gdiDeviceName, index, &mode, EDS_ROTATEDMODE))
 			break;
 		if (!mode.dmPelsWidth || !mode.dmPelsHeight || mode.dmPelsWidth > UINT16_MAX || mode.dmPelsHeight > UINT16_MAX)
+			continue;
+		if ((mode.dmPelsHeight > mode.dmPelsWidth) != (h > w) || mode.dmDisplayOrientation != requested.dmDisplayOrientation)
 			continue;
 		const int64_t dx = int64_t(mode.dmPelsWidth) - w;
 		const int64_t dy = int64_t(mode.dmPelsHeight) - h;
 		const auto distance = uint64_t(dx * dx + dy * dy);
 		if (distance >= bestDistance)
 			continue;
-		mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+		mode.dmFields = requested.dmFields;
 		if (ChangeDisplaySettingsEx(gdiDeviceName, &mode, nullptr, CDS_TEST, nullptr) != DISP_CHANGE_SUCCESSFUL)
 			continue;
 		bestDistance = distance;
 		closest = mode;
 	}
-	if (closest.dmSize)
-		ChangeDisplaySettingsEx(gdiDeviceName, &closest, nullptr, stage, nullptr);
+	return closest.dmSize && apply(closest);
 }
 
 HRESULT VirtualDisplay::ChangePrimaryMonitor(char gdiDeviceName[256])

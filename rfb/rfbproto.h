@@ -525,6 +525,7 @@ typedef struct {
 #define rfbEncodingClipboardNativeTextV1      0xFFFF8010
 #define rfbEncodingClipboardTextPasteV1       0xFFFF8011
 #define rfbEncodingClipboardTextPrepareV1     0xFFFF8012
+#define rfbEncodingVirtualDisplayFollowV1     0xFFFF8013
 #define rfbEncodingQemuExtendedKeyEvent       0xFFFFFEFE /* -258 */
 
 // Same encoder number as in tight 
@@ -1271,6 +1272,10 @@ typedef struct rfbSetDesktopSizeMsg {
 
 #define sz_rfbSetDesktopSizeMsg (8)
 
+/* A mode to advertise on the one requested virtual display. This does not
+ * add a screen to the layout and is sent only after capability negotiation. */
+#define rfbVirtualDisplayModeHint 0x80000000u
+
 
 
 
@@ -1325,6 +1330,7 @@ typedef struct {
 #define rfbClipboardMoveState         8
 #define rfbClipboardTextPasteState    9
 #define rfbClipboardTextPrepareState  10
+#define rfbVirtualDisplayFollowState  11
 
 typedef struct {
     CARD8   type;          /* always rfbServerState */

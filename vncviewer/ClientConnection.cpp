@@ -803,10 +803,6 @@ void ClientConnection::DoConnection(bool reconnect)
 	SendClientInit();
 
 	ReadServerInit(reconnect);
-	// A new RFB connection needs its own desktop size request. The Server may
-	// have removed a virtual monitor when the preceding connection closed.
-	desktopsize_requested = true;
-
 	//CreateLocalFramebuffer();
 
 	SetupPixelFormat();
@@ -815,6 +811,8 @@ void ClientConnection::DoConnection(bool reconnect)
 
 	{
 		omni_mutex_lock lock(m_inputMutex);
+		// The Server may have removed the preceding connection's virtual display.
+		desktopsize_requested = true;
 		m_inputConnectionActive = true;
 	}
 
@@ -4853,6 +4851,8 @@ void ClientConnection::SetFormatAndEncodings()
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingHighResolutionWheel);
 	if (!m_fUsePlugin)
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingQemuExtendedKeyEvent);
+	if (!m_fUsePlugin && FollowsLocalDisplay())
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingVirtualDisplayFollowV1);
 	if (!m_fUsePlugin && !m_opts->m_ViewOnly && !m_opts->m_DisableClipboard && !m_opts->m_restricted &&
 		!m_opts->m_szUploadLocal[0] && !m_opts->m_szUploadRemote[0]) {
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardFilesV1);
@@ -5479,6 +5479,8 @@ void ClientConnection::ResetInputProtocol()
 	m_wheelInput.Reset();
 	m_extendedKeysEnabled = false;
 	m_extendedKeysDown.fill(std::nullopt);
+	m_virtualDisplayFollowSupported.store(false);
+	m_requestedVirtualSize = {};
 	LowLevelHook::SetRemoteInputEnabled(m_hwndcn, false);
 }
 
@@ -7549,6 +7551,9 @@ void ClientConnection::ReadServerState(ULONG_PTR inputGeneration)
 	case rfbClipboardTextPrepareState:
 		m_textPrepareSupported.store(value == rfbServerState_Enabled);
 		break;
+	case rfbVirtualDisplayFollowState:
+		m_virtualDisplayFollowSupported.store(value == rfbServerState_Enabled);
+		break;
 
     default:
         vnclog.Print(1, _T("Ignoring unsupported state %u"), state);
@@ -8303,71 +8308,100 @@ void ClientConnection::ReadNewFBSize(rfbFramebufferUpdateRectHeader *pfburh)
 	SendFullFramebufferUpdateRequest(false);
 }
 
-void ClientConnection::SendMonitorSizes()
-{	
-	if (!m_opts->m_ChangeServerRes) {
-		SendFullFramebufferUpdateRequest(false);
-		return;
+bool ClientConnection::FollowsLocalDisplay() const
+{
+	return m_opts->m_ChangeServerRes && m_opts->m_use_virt && !m_opts->m_extendDisplay &&
+		!m_opts->m_useAllMonitors && !m_opts->m_requestedWidth && !m_opts->m_requestedHeight;
+}
+
+void ClientConnection::SendMonitorSizes(bool moved)
+{
+	omni_mutex_lock lock(m_inputMutex);
+	const bool follow = FollowsLocalDisplay();
+	const bool followSupported = m_virtualDisplayFollowSupported.load();
+	if (moved) {
+		if (!m_inputConnectionActive || !m_running || m_opts->m_ViewOnly || m_remote_mouse_disable ||
+			!follow || !followSupported || desktopsize_requested || IsIconic(m_hwndMain))
+			return;
+	} else {
+		if (!m_opts->m_ChangeServerRes) {
+			SendFullFramebufferUpdateRequest(false);
+			return;
+		}
+		if (!desktopsize_requested)
+			return;
+		desktopsize_requested = false;
 	}
 
-	int flag = 0;
-	if (m_opts->m_use_virt)
-		flag = 1;
-	if (m_opts->m_extendDisplay)
-		flag = 2;
-	if (m_opts->m_extendDisplay && m_opts->m_showExtend && !m_opts->m_useAllMonitors)
-		flag = 3;
-	
-	rfbSetDesktopSizeMsg sdmz;
-	memset(&sdmz, 0, sizeof(rfbSetDesktopSizeMsg));
-	tempdisplayclass tdc;
-	if (desktopsize_requested) {	
-		desktopsize_requested = false;
-		tdc.Init();
-		if (m_opts->m_useAllMonitors) {
-			sdmz.numberOfScreens = tdc.nr_monitors;
-			sdmz.height = tdc.monarray[0].height;
-			sdmz.width = tdc.monarray[0].width;
-			sdmz.type = rfbSetDesktopSize;
-			WriteExact((char*)&sdmz, sz_rfbSetDesktopSizeMsg);
-			for (int i = 1; i < tdc.nr_monitors + 1; i++) {
-				rfbExtDesktopScreen eds;
-				eds.id = Swap32IfLE(1);
-				eds.x = Swap16IfLE(tdc.monarray[i].offsetx);
-				eds.y = Swap16IfLE(tdc.monarray[i].offsety);
-				eds.width = Swap16IfLE(tdc.monarray[i].width);
-				eds.height = Swap16IfLE(tdc.monarray[i].height);
-				eds.flags = Swap32IfLE(flag);
-				WriteExact((char*)&eds, sz_rfbExtDesktopScreen);
-			}
+	const CARD32 mode = m_opts->m_extendDisplay ? (m_opts->m_showExtend && !m_opts->m_useAllMonitors ? 3 : 2) :
+		(m_opts->m_use_virt ? 1 : 0);
+	struct {
+		rfbSetDesktopSizeMsg header;
+		rfbExtDesktopScreen screens[16];
+	} request{};
+	static_assert(offsetof(decltype(request), screens) == sz_rfbSetDesktopSizeMsg);
+	auto& header = request.header;
+	header.type = rfbSetDesktopSize;
+	const auto addScreen = [&](int x, int y, int width, int height, CARD32 flags) {
+		if (header.numberOfScreens >= ARRAYSIZE(request.screens))
+			return;
+		request.screens[header.numberOfScreens++] = {Swap32IfLE(1), Swap16IfLE(x), Swap16IfLE(y),
+			Swap16IfLE(width), Swap16IfLE(height), Swap32IfLE(flags)};
+	};
+
+	SIZE size{};
+	MONITORINFO monitor{sizeof(monitor)};
+	const bool haveWorkArea = m_opts->m_use_virt && !m_opts->m_useAllMonitors &&
+		GetMonitorInfo(MonitorFromWindow(m_hwndMain, MONITOR_DEFAULTTONEAREST), &monitor);
+	if (haveWorkArea) {
+		size = {monitor.rcWork.right - monitor.rcWork.left, monitor.rcWork.bottom - monitor.rcWork.top};
+		if (!follow) {
+			if (m_opts->m_requestedWidth) size.cx = m_opts->m_requestedWidth;
+			if (m_opts->m_requestedHeight) size.cy = m_opts->m_requestedHeight;
 		}
-		else {
-			int width = m_opts->m_requestedWidth ? m_opts->m_requestedWidth : tdc.monarray[1].width;
-			int height = m_opts->m_requestedHeight ? m_opts->m_requestedHeight : tdc.monarray[1].height;
-			if (m_opts->m_use_virt && (!m_opts->m_requestedWidth || !m_opts->m_requestedHeight)) {
-				MONITORINFO monitor = { sizeof(monitor) };
-				if (GetMonitorInfo(MonitorFromWindow(m_hwndMain, MONITOR_DEFAULTTONEAREST), &monitor)) {
-					if (!m_opts->m_requestedWidth) width = monitor.rcWork.right - monitor.rcWork.left;
-					if (!m_opts->m_requestedHeight) height = monitor.rcWork.bottom - monitor.rcWork.top;
+	}
+	if (moved && (!haveWorkArea ||
+		(size.cx == m_requestedVirtualSize.cx && size.cy == m_requestedVirtualSize.cy)))
+		return;
+
+	if (!haveWorkArea || (!moved && follow && followSupported)) {
+		tempdisplayclass displays;
+		displays.Init();
+		if (m_opts->m_useAllMonitors) {
+			size = {displays.monarray[0].width, displays.monarray[0].height};
+			for (int i = 1; i <= displays.nr_monitors; ++i) {
+				const auto& display = displays.monarray[i];
+				addScreen(display.offsetx, display.offsety, display.width, display.height, mode);
+			}
+		} else {
+			if (!haveWorkArea) {
+				size = {m_opts->m_requestedWidth ? m_opts->m_requestedWidth : displays.monarray[1].width,
+					m_opts->m_requestedHeight ? m_opts->m_requestedHeight : displays.monarray[1].height};
+			}
+			addScreen(0, 0, size.cx, size.cy, mode);
+			if (follow && followSupported) {
+				// The virtual display driver reads its mode list on attachment.
+				for (int i = 1; i <= displays.nr_monitors; ++i) {
+					const auto& display = displays.monarray[i];
+					const int width = display.wr - display.wl;
+					const int height = display.wb - display.wt;
+					if (width > 0 && height > 0 && width <= 16384 && height <= 16384 &&
+						static_cast<int64_t>(width) * height <= 12582912 && (width != size.cx || height != size.cy))
+						addScreen(0, 0, width, height, rfbVirtualDisplayModeHint);
 				}
 			}
-			sdmz.numberOfScreens = 1;
-			sdmz.height = Swap16IfLE(height);
-			sdmz.width = Swap16IfLE(width);
-			sdmz.type = rfbSetDesktopSize;
-			WriteExact((char*)&sdmz, sz_rfbSetDesktopSizeMsg);
-			rfbExtDesktopScreen eds;
-			eds.id = Swap32IfLE(1);
-			eds.x = Swap16IfLE(0);
-			eds.y = Swap16IfLE(0); 
-			eds.width = Swap16IfLE(width);
-			eds.height = Swap16IfLE(height);
-			eds.flags = Swap32IfLE(flag);
-			WriteExact((char*)&eds, sz_rfbExtDesktopScreen);
-
-		}		
+		}
+	} else {
+		addScreen(0, 0, size.cx, size.cy, mode);
 	}
-	
+	if (!header.numberOfScreens || size.cx <= 0 || size.cy <= 0 || size.cx > UINT16_MAX || size.cy > UINT16_MAX)
+		return;
+	header.width = Swap16IfLE(size.cx);
+	header.height = Swap16IfLE(size.cy);
+	if (follow)
+		m_requestedVirtualSize = size;
+	WriteExact_timeout(reinterpret_cast<char*>(&request), sz_rfbSetDesktopSizeMsg +
+		header.numberOfScreens * sz_rfbExtDesktopScreen, rfbSetDesktopSize, 5);
 }
 
 //
@@ -8922,6 +8956,11 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 			switch (iMsg)
 			{
 			case WM_TIMER:
+				if (wParam == VirtualDisplaySizeTimer) {
+					KillTimer(hwnd, VirtualDisplaySizeTimer);
+					_this->SendMonitorSizes(true);
+					return 0;
+				}
 				if (wParam == CLIPBOARD_PASTE_TIMER) {
 					_this->PollFileClipboardPaste();
 					return 0;
@@ -9760,7 +9799,18 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 				case WM_SYSDEADCHAR:
 					return 0;
 
+				case WM_DISPLAYCHANGE:
+				case WM_SETTINGCHANGE:
+					if (iMsg == WM_DISPLAYCHANGE || wParam == SPI_SETWORKAREA) {
+						if (_this->m_virtualDisplayFollowSupported.load() && _this->FollowsLocalDisplay())
+							SetTimer(hwnd, VirtualDisplaySizeTimer, 250, nullptr);
+					}
+					break;
 				case WM_WINDOWPOSCHANGED:
+					if (_this->m_virtualDisplayFollowSupported.load() && _this->FollowsLocalDisplay() &&
+						!(reinterpret_cast<const WINDOWPOS*>(lParam)->flags & SWP_NOMOVE))
+						SetTimer(hwnd, VirtualDisplaySizeTimer, 250, nullptr);
+					[[fallthrough]];
 				case WM_SIZE:
 					{
 						if (_this->LayoutAdaptiveViewport())

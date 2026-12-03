@@ -317,6 +317,7 @@
 #define IDC_ALLOWSPAN                   2057
 #define IDC_GII                         2059
 #define IDC_SHOW_EXTEND                 2060
+#define IDC_FOLLOW_LOCAL_DISPLAY        2108
 #define IDC_ONLYPASSWORD                2061
 #define IDC_GREEN                       2064
 #define IDC_RED                         2065

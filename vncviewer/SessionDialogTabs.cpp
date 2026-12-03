@@ -345,18 +345,22 @@ BOOL CALLBACK DlgProcDisplay(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 			EnableWindow(GetDlgItem(hwnd, IDC_RADIO_ONLY_VIRTUAL), _this->changeServerRes);
 			EnableWindow(GetDlgItem(hwnd, IDC_RADIO_NOVIRT), _this->changeServerRes);
 			EnableWindow(GetDlgItem(hwnd, IDC_ALLMONS), _this->changeServerRes);
-			EnableWindow(GetDlgItem(hwnd, IDC_SLIDERRES), _this->changeServerRes && !_this->useAllMonitors);
+			_this->UpdateResolutionControls();
 			EnableWindow(GetDlgItem(hwnd, IDC_SHOW_EXTEND), _this->changeServerRes && _this->extendDisplay);
 			break;
 		case IDC_RADIO_NOVIRT:
 		case IDC_RADIO_ONLY_VIRTUAL:
 		case IDC_RADIO_EXTEND:
 			_this->extendDisplay = (SendMessage(GetDlgItem(hwnd, IDC_RADIO_EXTEND), BM_GETCHECK, 0, 0) == BST_CHECKED);
+			_this->UpdateResolutionControls();
 			EnableWindow(GetDlgItem(hwnd, IDC_SHOW_EXTEND), _this->changeServerRes && _this->extendDisplay);
 			break;
 		case IDC_ALLMONS:
 			_this->useAllMonitors = (SendMessage(GetDlgItem(hwnd, IDC_ALLMONS), BM_GETCHECK, 0, 0) == BST_CHECKED);
-			EnableWindow(GetDlgItem(hwnd, IDC_SLIDERRES), _this->changeServerRes && !_this->useAllMonitors);
+			_this->UpdateResolutionControls();
+			break;
+		case IDC_FOLLOW_LOCAL_DISPLAY:
+			_this->UpdateResolutionControls();
 			break;
 		case IDC_SHOW_EXTEND:
 			_this->showExtend =(SendMessage(GetDlgItem(hwnd, IDC_SHOW_EXTEND), BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -937,6 +941,17 @@ void SessionDialog::setDisplays()
 	}
 }
 
+void SessionDialog::UpdateResolutionControls()
+{
+	const HWND follow = GetDlgItem(DisplayHwnd, IDC_FOLLOW_LOCAL_DISPLAY);
+	const bool canFollow = changeServerRes && !useAllMonitors &&
+		IsDlgButtonChecked(DisplayHwnd, IDC_RADIO_ONLY_VIRTUAL) == BST_CHECKED;
+	const bool following = canFollow && IsDlgButtonChecked(DisplayHwnd, IDC_FOLLOW_LOCAL_DISPLAY) == BST_CHECKED;
+	EnableWindow(follow, canFollow);
+	EnableWindow(GetDlgItem(DisplayHwnd, IDC_SLIDERRES), changeServerRes && !useAllMonitors && !following);
+	ShowWindow(GetDlgItem(DisplayHwnd, IDC_RES), following ? SW_HIDE : SW_SHOW);
+}
+
 void SessionDialog::InitDlgProcDisplay()
 {
 	HWND hwnd = DisplayHwnd;
@@ -960,11 +975,12 @@ void SessionDialog::InitDlgProcDisplay()
 
 	HWND hAllMons = GetDlgItem(hwnd, IDC_ALLMONS);
 	SendMessage(hAllMons, BM_SETCHECK, useAllMonitors, 0);
+	CheckDlgButton(hwnd, IDC_FOLLOW_LOCAL_DISPLAY, !requestedWidth && !requestedHeight ? BST_CHECKED : BST_UNCHECKED);
 
 	EnableWindow(hExtendDisplay, changeServerRes);
 	EnableWindow(hUseVirt, changeServerRes);
 	EnableWindow(hAllMons, changeServerRes);
-	EnableWindow(GetDlgItem(hwnd, IDC_SLIDERRES) , changeServerRes && !useAllMonitors);
+	UpdateResolutionControls();
 	EnableWindow(GetDlgItem(hwnd, IDC_SHOW_EXTEND), changeServerRes && extendDisplay);
 	EnableWindow(GetDlgItem(hwnd, IDC_ALLOWSPAN), !showExtend);
 	EnableWindow(GetDlgItem(hwnd, IDC_DIRECTX), !showExtend);
@@ -1259,6 +1275,18 @@ void SessionDialog::ReadDlgProcDisplay()
 	HWND hAllMons = GetDlgItem(hwnd, IDC_ALLMONS);
 	useAllMonitors =
 		(SendMessage(hAllMons, BM_GETCHECK, 0, 0) == BST_CHECKED);
+	if (changeServerRes && use_virt && !useAllMonitors) {
+		if (IsDlgButtonChecked(hwnd, IDC_FOLLOW_LOCAL_DISPLAY) == BST_CHECKED) {
+			requestedWidth = requestedHeight = 0;
+		} else if (!requestedWidth && !requestedHeight && !resolutionMap.empty()) {
+			const LRESULT index = SendDlgItemMessage(hwnd, IDC_SLIDERRES, TBM_GETPOS, 0, 0);
+			if (index >= 0 && static_cast<size_t>(index) < resolutionMap.size()) {
+				const auto mode = std::next(resolutionMap.begin(), index);
+				requestedWidth = mode->first.first;
+				requestedHeight = mode->first.second;
+			}
+		}
+	}
 }
 ////////////////////////////////////////////////////////////////////////////////
 void SessionDialog::ReadDlgProcMisc()

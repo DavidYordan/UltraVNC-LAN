@@ -108,11 +108,11 @@ private:
 	bool ContainDisplayName(char naam[256]);
 	void getSetDisplayName(char* displayName);
 	void recordDisplayNames();
-	void changeDisplaySize(int w, int h, char naam[256]);
+	bool changeDisplaySize(int w, int h, const char* displayName, bool stage = true);
 	bool initializeVirtualDisplays();
 	void disconnectAllDisplays();
 	void SetVirtualMonitorsSize(int height, int width);
-	void AddVirtualMonitors(int clientId, bool singleExtendMode);
+	bool AddVirtualMonitors(int clientId, bool singleExtendMode);
 	bool AddVirtualDisplay(HSWDEVICE& hSwDevice, HANDLE& hEvent, WCHAR* name);
 	HRESULT ChangePrimaryMonitor(char gdiDeviceName[256]);
 
@@ -120,7 +120,8 @@ public:
 	VirtualDisplay();	
 	~VirtualDisplay();
 	static bool InstallDriver(bool fromCommandline);
-	void attachDisplay(DisplayMode flag, map< pair<int, int>, pair<int, int> >resolutionMap, bool singleExtendMode, int clientId, char* displayName);
+	void attachDisplay(DisplayMode flag, map< pair<int, int>, pair<int, int> >resolutionMap, bool singleExtendMode,
+		int clientId, char* displayName, const std::vector<std::pair<int, int>>& modeHints);
 	void disconnectDisplay(int clientId, bool lastViewer);
 };
 

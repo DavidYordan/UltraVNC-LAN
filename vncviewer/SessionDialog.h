@@ -122,6 +122,7 @@ public:
 	void InitDlgProcEncoders();
 	void InitDlgProcKeyboardMouse();
 	void InitDlgProcDisplay();
+	void UpdateResolutionControls();
 	void setDisplays();
 	void InitDlgProcMisc();
 	void InitDlgProcSecurity();	
