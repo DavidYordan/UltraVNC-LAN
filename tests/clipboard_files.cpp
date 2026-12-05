@@ -4,6 +4,7 @@
 #include "common/ClipboardFileRemote.h"
 #include "common/ClipboardFilePaste.h"
 
+#include <richedit.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <winioctl.h>
@@ -305,8 +306,8 @@ void TestNativeClipboardContent(HWND window)
     };
     const wchar_t text[] = L"Rich clipboard";
     const char richText[] = "{\\rtf1\\ansi \\b Rich clipboard\\b0}";
-    const char htmlText[] = "Version:0.9\r\nStartHTML:-1\r\nEndHTML:-1\r\nStartFragment:0000000102\r\n"
-        "EndFragment:0000000123\r\n<!--StartFragment--><b>Rich clipboard</b><!--EndFragment-->";
+    const char htmlText[] = "Version:0.9\r\nStartHTML:-1\r\nEndHTML:-1\r\nStartFragment:0000000109\r\n"
+        "EndFragment:0000000130\r\n<!--StartFragment--><b>Rich clipboard</b><!--EndFragment-->";
     BITMAPINFOHEADER header{};
     header.biSize = sizeof(header);
     header.biWidth = header.biHeight = 2;
@@ -358,14 +359,30 @@ void TestNativeClipboardContent(HWND window)
     CHECK_FILE(PublishNativeClipboardContent(window, prepare.nativeContent, destination, current, &installed) == S_OK);
     CHECK_FILE(installed && installed == GetClipboardSequenceNumber());
     CHECK_FILE(!IsClipboardFormatAvailable(privateFormat) && ClipboardTextEquals(window, text));
-    CHECK_FILE(OpenClipboard(window));
-    const struct Close { ~Close() { CloseClipboard(); } } close;
-    BITMAP bitmap{};
-    const auto handle = GetClipboardData(CF_BITMAP);
-    CHECK_FILE(handle && GetObjectW(handle, sizeof(bitmap), &bitmap) == sizeof(bitmap));
-    CHECK_FILE(bitmap.bmWidth == 2 && bitmap.bmHeight == 2);
-    CHECK_FILE(GetClipboardData(CF_DIBV5));
-    CHECK_FILE(GetClipboardData(png) && GetClipboardData(mimePng) && GetClipboardData(html) && GetClipboardData(rtf));
+    {
+        CHECK_FILE(OpenClipboard(window));
+        const struct Close { ~Close() { CloseClipboard(); } } close;
+        BITMAP bitmap{};
+        const auto handle = GetClipboardData(CF_BITMAP);
+        CHECK_FILE(handle && GetObjectW(handle, sizeof(bitmap), &bitmap) == sizeof(bitmap));
+        CHECK_FILE(bitmap.bmWidth == 2 && bitmap.bmHeight == 2);
+        CHECK_FILE(GetClipboardData(CF_DIBV5));
+        CHECK_FILE(GetClipboardData(png) && GetClipboardData(mimePng) && GetClipboardData(html) && GetClipboardData(rtf));
+    }
+    const HMODULE richEdit = LoadLibraryW(L"msftedit.dll");
+    CHECK_FILE(richEdit != nullptr);
+    const struct Unload { HMODULE dll; ~Unload() { FreeLibrary(dll); } } unload{richEdit};
+    const HWND edit = CreateWindowExW(0, L"RICHEDIT50W", nullptr, WS_CHILD | ES_MULTILINE, 0, 0, 200, 100,
+        window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CHECK_FILE(edit != nullptr);
+    const struct WindowScope { HWND window; ~WindowScope() { DestroyWindow(window); } } scope{edit};
+    SendMessageW(edit, EM_PASTESPECIAL, rtf, 0);
+    wchar_t pasted[ARRAYSIZE(text)]{};
+    CHECK_FILE(GetWindowTextW(edit, pasted, ARRAYSIZE(pasted)) == ARRAYSIZE(text) - 1 && wcscmp(pasted, text) == 0);
+    SendMessageW(edit, EM_SETSEL, 0, 4);
+    CHARFORMATW formatting{sizeof(formatting)};
+    SendMessageW(edit, EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&formatting));
+    CHECK_FILE((formatting.dwMask & CFM_BOLD) && (formatting.dwEffects & CFE_BOLD));
     update.nativeContent.push_back(update.nativeContent.front());
     std::vector<BYTE> frame;
     CHECK_FILE(!Wire::Encode(update, frame));
