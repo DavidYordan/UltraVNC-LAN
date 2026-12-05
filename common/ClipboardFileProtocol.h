@@ -13,6 +13,7 @@ constexpr DWORD ChunkBytes = 64 * 1024;
 constexpr size_t ChannelTicketBytes = 32;
 constexpr size_t MaxTargetPathUnits = 32762;
 constexpr size_t MaxBodyBytes = 8 + 4 + MaxFileDescriptors * (2 + 2 * (MAX_PATH - 1) + 1 + 8 + 8);
+constexpr size_t MaxNativeCompressedBytes = 8 * 1024 * 1024;
 
 enum class Command : uint8_t {
     Refresh = 1,
@@ -43,6 +44,8 @@ enum class Command : uint8_t {
     NativeTextSet,
     NativeTextPrepare,
     NativeTextReady,
+    NativeContent,
+    NativeContentPrepare,
 };
 
 // The high bit identifies a physical scan code. Other nonzero values are X keysyms.
@@ -69,6 +72,7 @@ struct Packet {
     uint64_t destination = 0;
     std::wstring targetPath;
     std::wstring text;
+    NativeClipboardData nativeContent;
 };
 
 bool ReadHeader(const BYTE (&bytes)[HeaderBytes], Header& header);

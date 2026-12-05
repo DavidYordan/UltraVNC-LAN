@@ -1041,7 +1041,7 @@ vncServer::UpdateMouse()
 	}
 }
 
-HRESULT vncServer::SetManagedClipboardText(const std::wstring& text, DWORD expectedSequence, HWND expectedOwner,
+HRESULT vncServer::SetManagedClipboardContent(const ClipboardFiles::NativeClipboardData& content, DWORD expectedSequence, HWND expectedOwner,
 	DWORD* publishedSequence)
 {
 	const ClipboardFiles::ClipboardStamp expected{expectedSequence, expectedOwner};
@@ -1052,7 +1052,7 @@ HRESULT vncServer::SetManagedClipboardText(const std::wstring& text, DWORD expec
 	for (unsigned attempt = 0; attempt < 5 && status == CLIPBRD_E_CANT_OPEN; ++attempt) {
 		if (attempt)
 			Sleep(10);
-		status = ClipboardFiles::PublishTextClipboard(m_desktop->Window(), text, expected,
+		status = ClipboardFiles::PublishNativeClipboardContent(m_desktop->Window(), content, expected,
 			[] { return !processHelper::IsWSLocked(); }, publishedSequence);
 	}
 	return status;

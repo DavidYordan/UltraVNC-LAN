@@ -1,6 +1,12 @@
 #include "ClipboardFileProtocol.h"
 
+#include <algorithm>
 #include <utility>
+#ifdef _VCPKG
+#include <zlib.h>
+#else
+#include "../zlib/zlib.h"
+#endif
 
 namespace ClipboardFiles {
 namespace Wire {
@@ -27,6 +33,40 @@ public:
             Number(file.directory ? 0 : file.size, 8);
             Number((uint64_t(file.written.dwHighDateTime) << 32) | file.written.dwLowDateTime, 8);
         }
+    }
+
+    bool Content(const NativeClipboardData& content)
+    {
+        if (content.empty() || content.size() > NativeFormatCount)
+            return false;
+        unsigned seen = 0;
+        size_t size = 0;
+        for (const auto& entry : content) {
+            const auto type = static_cast<unsigned>(entry.format);
+            if (!type || type > NativeFormatCount || (seen & (1u << type)) || entry.bytes.empty() ||
+                entry.bytes.size() > MaxNativeClipboardBytes - size)
+                return false;
+            seen |= 1u << type;
+            size += entry.bytes.size();
+        }
+        std::vector<BYTE> plain;
+        plain.reserve(size + 1 + 5 * content.size());
+        Writer layouts(plain);
+        layouts.Number(content.size(), 1);
+        for (const auto& entry : content) {
+            layouts.Number(static_cast<unsigned>(entry.format), 1);
+            layouts.Number(entry.bytes.size(), 4);
+            plain.insert(plain.end(), entry.bytes.begin(), entry.bytes.end());
+        }
+        Number(plain.size(), 4);
+        const auto offset = bytes_.size();
+        uLongf compressed = (std::min)(compressBound(static_cast<uLong>(plain.size())),
+            static_cast<uLong>(MaxNativeCompressedBytes));
+        bytes_.resize(offset + compressed);
+        if (compress2(bytes_.data() + offset, &compressed, plain.data(), static_cast<uLong>(plain.size()), Z_BEST_SPEED) != Z_OK)
+            return false;
+        bytes_.resize(offset + compressed);
+        return true;
     }
 
 private:
@@ -87,6 +127,47 @@ public:
         return true;
     }
 
+    bool Content(NativeClipboardData& content)
+    {
+        const auto size = static_cast<size_t>(Number(4));
+        if (!valid_ || size < 7 || size > MaxNativeClipboardBytes + 1 + 5 * NativeFormatCount ||
+            !Remaining() || Remaining() > MaxNativeCompressedBytes)
+            return false;
+        std::vector<BYTE> plain(size);
+        z_stream stream{};
+        stream.next_in = const_cast<Bytef*>(bytes_.data() + position_);
+        stream.avail_in = static_cast<uInt>(Remaining());
+        stream.next_out = plain.data();
+        stream.avail_out = static_cast<uInt>(size);
+        if (inflateInit(&stream) != Z_OK)
+            return false;
+        const auto result = inflate(&stream, Z_FINISH);
+        const bool complete = result == Z_STREAM_END && !stream.avail_in && stream.total_out == size;
+        inflateEnd(&stream);
+        if (!complete)
+            return false;
+        Reader layouts(plain);
+        const auto count = layouts.Number(1);
+        if (!count || count > NativeFormatCount)
+            return false;
+        unsigned seen = 0;
+        size_t total = 0;
+        for (size_t index = 0; index < count; ++index) {
+            const auto type = static_cast<unsigned>(layouts.Number(1));
+            const auto length = static_cast<size_t>(layouts.Number(4));
+            if (!type || type > NativeFormatCount || (seen & (1u << type)) || !length ||
+                length > layouts.Remaining() || length > MaxNativeClipboardBytes - total)
+                return false;
+            const BYTE* start = plain.data() + layouts.position_;
+            content.push_back({static_cast<NativeFormat>(type), {start, start + length}});
+            layouts.position_ += length;
+            seen |= 1u << type;
+            total += length;
+        }
+        position_ = bytes_.size();
+        return layouts.Done();
+    }
+
     bool Done() const { return valid_ && Remaining() == 0; }
 
     static bool SafeDescriptor(const Descriptor& file, bool rootsOnly)
@@ -112,6 +193,8 @@ bool CheckLength(Command command, size_t length)
     case Command::NativeTextSet: return length >= 6 && length <= 4 + 2 * MaxNativeTextUnits && length % 2 == 0;
     case Command::NativeTextPrepare: return length >= 14 && length <= 12 + 2 * MaxNativeTextUnits && length % 2 == 0;
     case Command::NativeTextReady: return length == 16;
+    case Command::NativeContent: return length > 4 && length <= 4 + MaxNativeCompressedBytes;
+    case Command::NativeContentPrepare: return length > 16 && length <= 16 + MaxNativeCompressedBytes;
     case Command::Begin:
     case Command::BeginMove: return length == 16;
     case Command::Manifest: return length >= 12 && length <= MaxBodyBytes;
@@ -193,6 +276,17 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
         packet.destination = input.Number(4);
         packet.error = static_cast<HRESULT>(input.Number(4));
         packet.file = static_cast<uint32_t>(input.Number(4));
+        break;
+    case Command::NativeContentPrepare:
+        packet.request = static_cast<uint32_t>(input.Number(4));
+        packet.destination = input.Number(4);
+        packet.file = static_cast<uint32_t>(input.Number(4));
+        if (!packet.request)
+            return false;
+        [[fallthrough]];
+    case Command::NativeContent:
+        if (!input.Content(packet.nativeContent))
+            return false;
         break;
     case Command::Offer:
     case Command::NativeOffer: {
@@ -318,6 +412,15 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
         output.Number(static_cast<uint32_t>(packet.error), 4);
         output.Number(packet.file, 4);
         return true;
+    case Command::NativeContentPrepare:
+        if (!packet.request || packet.destination > UINT32_MAX)
+            return false;
+        output.Number(packet.request, 4);
+        output.Number(packet.destination, 4);
+        output.Number(packet.file, 4);
+        [[fallthrough]];
+    case Command::NativeContent:
+        return output.Content(packet.nativeContent);
     case Command::Offer:
     case Command::NativeOffer:
         if (!packet.offer || (packet.cut && packet.command == Command::NativeOffer) ||
@@ -416,7 +519,7 @@ bool IsSourceRequest(Command command)
 {
     return command == Command::Refresh || command == Command::Begin || command == Command::BeginMove ||
         command == Command::Read || command == Command::Cancel || command == Command::FinishMove ||
-        command == Command::NativeTextSet || command == Command::NativeTextPrepare;
+        command == Command::NativeTextSet || command == Command::NativeTextPrepare || command == Command::NativeContentPrepare;
 }
 
 bool IsTargetRequest(Command command)

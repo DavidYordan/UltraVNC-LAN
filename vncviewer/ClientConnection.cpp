@@ -4864,6 +4864,7 @@ void ClientConnection::SetFormatAndEncodings()
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardNativeTextV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardTextPasteV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardTextPrepareV1);
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardContentV1);
 		if (!m_Is_Listening && m_connectionType == DIRECT_TCP)
 			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardChannelV1);
 	}
@@ -5661,7 +5662,7 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 			return true;
 		if (!(modifiers & FALT) && ((virtKey == 'V' && (modifiers & FCONTROL)) ||
 			(virtKey == VK_INSERT && (modifiers & FSHIFT) && !(modifiers & FCONTROL))) &&
-			!PrepareTextClipboard(ClipboardFiles::Wire::PhysicalPasteKey | keycode))
+			!PrepareNativeClipboard(ClipboardFiles::Wire::PhysicalPasteKey | keycode))
 			return true;
 		const bool symbolExtended = extended || (scan == 0x36 && (virtKey == VK_SHIFT || virtKey == VK_RSHIFT));
 		const auto mapping = std::find_if(std::begin(keyMap), std::end(keyMap),
@@ -5818,7 +5819,7 @@ ClientConnection::SendKeyEvent(CARD32 key, bool down)
 	if (m_pFileTransfer->m_fFileTransferRunning && ( m_pFileTransfer->m_fVisible || m_pFileTransfer->UsingOldProtocol())) return;
 	if (m_prepareLegacyPaste && down && (key == XK_v || key == XK_V || key == XK_Insert)) {
 		m_prepareLegacyPaste = false;
-		if (!PrepareTextClipboard(key))
+		if (!PrepareNativeClipboard(key))
 			return;
 	}
 
@@ -7553,6 +7554,9 @@ void ClientConnection::ReadServerState(ULONG_PTR inputGeneration)
 		break;
 	case rfbVirtualDisplayFollowState:
 		m_virtualDisplayFollowSupported.store(value == rfbServerState_Enabled);
+		break;
+	case rfbClipboardContentState:
+		m_nativeContentSupported.store(value == rfbServerState_Enabled);
 		break;
 
     default:
@@ -9529,7 +9533,13 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 						//_this->UpdateMenuItems(); // Handled in WM_INITMENUPOPUP
 						break;
 					case ID_CLIPBOARD_SEND:
-						_this->UpdateRemoteClipboard(clipProvide | clipText | clipRTF | clipHTML | clipDIB);
+						if (_this->UsesLegacyClipboard())
+							_this->UpdateRemoteClipboard(clipProvide | clipText | clipRTF | clipHTML | clipDIB);
+						else {
+							_this->m_textAttemptedSequence.store(0);
+							_this->PrepareNativeClipboard();
+							_this->FlushWriteQueue(true, 5);
+						}
 						break;
 					case ID_CLIPBOARD_RECV:
 						_this->RequestRemoteClipboard();
@@ -10268,7 +10278,7 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 				_this->ApplyNativeClipboardUpdate();
 				return 0;
 			case WM_PREPARE_TEXT_CLIPBOARD:
-				_this->PrepareTextClipboard();
+				_this->PrepareNativeClipboard();
 				_this->FlushWriteQueue(true, 5);
 				return 0;
 			case WM_TEXT_CLIPBOARD_RESULT:
@@ -10412,7 +10422,7 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 					if (iMsg == WM_LBUTTONDOWN || iMsg == WM_MBUTTONDOWN || iMsg == WM_RBUTTONDOWN)
 						_this->m_pApp->NoteNativeClipboardInput(hwnd, _this->FileClipboardSession());
 					if (iMsg == WM_LBUTTONDOWN)
-						_this->PrepareTextClipboard();
+						_this->PrepareNativeClipboard();
 					if (_this->UsesAdaptiveViewport() &&
 						(iMsg == WM_LBUTTONDOWN || iMsg == WM_MBUTTONDOWN || iMsg == WM_RBUTTONDOWN))
 						SetCapture(hwnd);

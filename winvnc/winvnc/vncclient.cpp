@@ -325,9 +325,10 @@ public:
 		offerRemovalEnabled_.store(true);
 	}
 
-	void EnableNativeClipboard(bool text)
+	void EnableNativeClipboard(bool text, bool content)
 	{
 		nativeTextEnabled_.store(text);
+		nativeContentEnabled_.store(content);
 		nativeFilesEnabled_.store(true);
 	}
 
@@ -437,9 +438,11 @@ public:
 			if (Wire::IsTargetRequest(packet.command))
 				return ReceivePaste(std::move(packet));
 			if (packet.command == Wire::Command::NativeTextPrepare && textPrepareEnabled_.load())
-				return ApplyTextPaste(packet);
+				return ApplyNativePaste(packet);
+			if (packet.command == Wire::Command::NativeContentPrepare)
+				return nativeContentEnabled_.load() && ApplyNativePaste(packet);
 			if (packet.command == Wire::Command::NativeTextSet)
-				return textPasteEnabled_ && ApplyTextPaste(packet);
+				return textPasteEnabled_ && ApplyNativePaste(packet);
 			if (packet.command == Wire::Command::Cancel) {
 				Cancel(packet.task);
 				return true;
@@ -475,10 +478,10 @@ private:
 			textTarget_ = stamp;
 	}
 
-	bool ApplyTextPaste(const ClipboardFiles::Wire::Packet& packet)
+	bool ApplyNativePaste(const ClipboardFiles::Wire::Packet& packet)
 	{
 		using namespace ClipboardFiles;
-		const bool prepare = packet.command == Wire::Command::NativeTextPrepare;
+		const bool prepare = packet.command != Wire::Command::NativeTextSet;
 		const auto complete = [&](HRESULT status, ClipboardStamp stamp) {
 			if (prepare) {
 				if (packet.file)
@@ -519,7 +522,9 @@ private:
 			}
 			else {
 				DWORD published = 0;
-				status = client_.m_server->SetManagedClipboardText(packet.text, expected.sequence, expected.owner, &published);
+				const auto legacy = packet.nativeContent.empty() ? NativeTextContent(packet.text) : NativeClipboardData{};
+				const auto& data = packet.nativeContent.empty() ? legacy : packet.nativeContent;
+				status = client_.m_server->SetManagedClipboardContent(data, expected.sequence, expected.owner, &published);
 				if (SUCCEEDED(status) && published) {
 					lastTextPaste_ = packet.request;
 					lastTextTarget_ = ClipboardStamp{};
@@ -843,17 +848,19 @@ private:
 			return true;
 		}
 		if (!IsClipboardFormatAvailable(CF_HDROP)) {
-			Wire::Packet text;
-			DWORD textSequence = 0;
-			const HRESULT status = nativeTextEnabled_.load() ? ReadClipboardText(text.text, textSequence) : S_FALSE;
+			Wire::Packet contents;
+			DWORD contentSequence = 0;
+			const bool rich = nativeContentEnabled_.load();
+			const HRESULT status = rich ? ReadNativeClipboardContent(contents.nativeContent, contentSequence) :
+				(nativeTextEnabled_.load() ? ReadClipboardText(contents.text, contentSequence) : S_FALSE);
 			if (FAILED(status) || GetClipboardOwner() != owner ||
-				GetClipboardSequenceNumber() != (status == S_OK ? textSequence : sequence))
+				GetClipboardSequenceNumber() != (status == S_OK ? contentSequence : sequence))
 				return true;
-			nativeSequence_ = status == S_OK ? textSequence : sequence;
+			nativeSequence_ = status == S_OK ? contentSequence : sequence;
 			nativeVersion_ = version;
-			text.command = Wire::Command::NativeText;
-			if (status == S_OK && Send(text) && textPrepareEnabled_.load())
-				SendTextState(0, S_OK, {textSequence, owner});
+			contents.command = rich ? Wire::Command::NativeContent : Wire::Command::NativeText;
+			if (status == S_OK && Send(contents) && textPrepareEnabled_.load())
+				SendTextState(0, S_OK, {contentSequence, owner});
 			return true;
 		}
 		// An Explorer copy can announce delayed data before its sequence advances.
@@ -1008,6 +1015,7 @@ private:
 	std::atomic<bool> offerRemovalEnabled_{false};
 	std::atomic<bool> nativeFilesEnabled_{false};
 	std::atomic<bool> nativeTextEnabled_{false};
+	std::atomic<bool> nativeContentEnabled_{false};
 	bool textPasteEnabled_ = false;
 	std::atomic<bool> textPrepareEnabled_{false};
 	uint32_t rejectedPasteKey_ = 0;
@@ -3946,6 +3954,7 @@ vncClientThread::run(void* arg)
 				bool nativeTextRequested = false;
 				bool textPasteRequested = false;
 				bool textPrepareRequested = false;
+				bool nativeContentRequested = false;
 				bool virtualDisplayFollowRequested = false;
 				bool serverStateRequested = false;
 #ifdef _Gii
@@ -4046,6 +4055,10 @@ vncClientThread::run(void* arg)
 					}
 					if (Swap32IfLE(encoding) == rfbEncodingClipboardTextPrepareV1) {
 						textPrepareRequested = true;
+						continue;
+					}
+					if (Swap32IfLE(encoding) == rfbEncodingClipboardContentV1) {
+						nativeContentRequested = true;
 						continue;
 					}
 					if (Swap32IfLE(encoding) == rfbEncodingVirtualDisplayFollowV1) {
@@ -4270,8 +4283,11 @@ vncClientThread::run(void* arg)
 						((fileNativeFilesRequested && nativeTextRequested) || textPasteRequested || textPrepareRequested));
 					if (fileOfferRemovalRequested && m_client->m_fileClipboard)
 						m_client->m_fileClipboard->EnableOfferRemoval();
+					const bool nativeContent = nativeContentRequested && textPrepareRequested && fileNativeFilesRequested && m_client->m_fileClipboard;
+					if (nativeContentRequested)
+						m_client->SendServerStateUpdate(rfbClipboardContentState, nativeContent ? rfbServerState_Enabled : rfbServerState_Disabled);
 					if (fileNativeFilesRequested && m_client->m_fileClipboard)
-						m_client->m_fileClipboard->EnableNativeClipboard(nativeTextRequested);
+						m_client->m_fileClipboard->EnableNativeClipboard(nativeTextRequested, nativeContent);
 					if (textPasteRequested) {
 						if (m_client->m_fileClipboard)
 							m_client->m_fileClipboard->EnableTextPaste();

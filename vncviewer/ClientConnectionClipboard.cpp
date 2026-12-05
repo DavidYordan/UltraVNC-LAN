@@ -458,14 +458,17 @@ void ClientConnection::ReadFileClipboard()
 			if (channel && !m_Is_Listening && m_connectionType == DIRECT_TCP && !m_fUsePlugin && transport->CanPaste())
 				FileClipboardChannel::Start(channel, transport, m_sock, packet.channelTicket);
 		}
-		else if (packet.command == Wire::Command::NativeOffer || packet.command == Wire::Command::NativeText) {
+		else if (packet.command == Wire::Command::NativeOffer || packet.command == Wire::Command::NativeText ||
+			(packet.command == Wire::Command::NativeContent && m_nativeContentSupported.load())) {
 			auto update = std::make_shared<NativeClipboardUpdate>();
 			if (packet.command == Wire::Command::NativeOffer) {
 				update->fileOffer = packet.offer;
 				transport->Receive(std::move(packet));
 			}
+			else if (packet.command == Wire::Command::NativeText)
+				update->content = ClipboardFiles::NativeTextContent(packet.text);
 			else
-				update->text = std::move(packet.text);
+				update->content = std::move(packet.nativeContent);
 			std::atomic_store(&m_nativeClipboardUpdate, std::move(update));
 			PostMessageW(m_hwndcn, WM_NATIVE_CLIPBOARD, 0, 0);
 		}
@@ -481,7 +484,7 @@ void ClientConnection::ApplyNativeClipboardUpdate()
 {
 	auto update = std::atomic_exchange(&m_nativeClipboardUpdate, std::shared_ptr<NativeClipboardUpdate>{});
 	if (update && !m_opts->m_ViewOnly && !m_opts->m_DisableClipboard)
-		m_pApp->PublishNativeClipboard(FileClipboardSession(), update->fileOffer, std::move(update->text));
+		m_pApp->PublishNativeClipboard(FileClipboardSession(), update->fileOffer, std::move(update->content));
 }
 
 bool ClientConnection::UsesLegacyClipboard() const
@@ -490,9 +493,10 @@ bool ClientConnection::UsesLegacyClipboard() const
 		(!m_pApp->ManagedClipboard() || GetForegroundWindow() == m_hwndMain);
 }
 
-bool ClientConnection::PrepareTextClipboard(uint32_t pasteKey)
+bool ClientConnection::PrepareNativeClipboard(uint32_t pasteKey)
 {
-	const bool guarded = m_textPrepareSupported.load();
+	const bool content = m_nativeContentSupported.load();
+	const bool guarded = content || m_textPrepareSupported.load();
 	if ((!guarded && !m_textPasteSupported.load()) ||
 		!m_running || m_opts->m_ViewOnly || m_opts->m_DisableClipboard ||
 		m_remote_mouse_disable || GetForegroundWindow() != m_hwndMain ||
@@ -503,27 +507,40 @@ bool ClientConnection::PrepareTextClipboard(uint32_t pasteKey)
 		return true;
 	using namespace ClipboardFiles;
 	const DWORD current = GetClipboardSequenceNumber();
-	if (current && (current == m_textPreparedSequence.load() ||
-		(!pasteKey && current == m_textAttemptedSequence.load())))
+	if (!pasteKey && current && current == m_textAttemptedSequence.load())
 		return true;
+	const auto reject = [&](DWORD sequence, HRESULT status) {
+		if (!guarded || !pasteKey)
+			return true;
+		m_textGuardedSequence.store(sequence);
+		PostMessageW(m_hwndcn, WM_TEXT_CLIPBOARD_RESULT, sequence, status);
+		return false;
+	};
 	try {
 		Wire::Packet packet;
 		DWORD sequence = 0;
-		const HRESULT read = ReadClipboardText(packet.text, sequence);
-		if (FAILED(read) && guarded && pasteKey && current && IsClipboardFormatAvailable(CF_UNICODETEXT)) {
-			m_textGuardedSequence.store(current);
-			PostMessageW(m_hwndcn, WM_TEXT_CLIPBOARD_RESULT, current, read);
-			return false;
-		}
-		if (read != S_OK || !sequence ||
-			GetClipboardSequenceNumber() != sequence || m_pApp->TextClipboardFrom(session, sequence))
+		const HRESULT read = content ? ReadNativeClipboardContent(packet.nativeContent, sequence) :
+			ReadClipboardText(packet.text, sequence);
+		if (FAILED(read) && current && (content ? HasNativeClipboardContent() : IsClipboardFormatAvailable(CF_UNICODETEXT)))
+			return reject(current, read);
+		if (read != S_OK || !sequence || sequence == m_textPreparedSequence.load() ||
+			m_pApp->NativeClipboardFrom(session, sequence))
 			return true;
-		packet.command = guarded ? Wire::Command::NativeTextPrepare : Wire::Command::NativeTextSet;
+		if (GetClipboardSequenceNumber() != sequence)
+			return reject(GetClipboardSequenceNumber(), HRESULT_FROM_WIN32(ERROR_RETRY));
+		packet.command = content ? Wire::Command::NativeContentPrepare :
+			(guarded ? Wire::Command::NativeTextPrepare : Wire::Command::NativeTextSet);
 		packet.request = sequence;
 		packet.destination = m_textTargetSequence.load();
 		packet.file = pasteKey;
 		std::vector<BYTE> frame;
-		if (Wire::Encode(packet, frame) && Write(reinterpret_cast<char*>(frame.data()), static_cast<int>(frame.size()), true, true, 5)) {
+		if (!Wire::Encode(packet, frame))
+			return reject(sequence, HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE));
+		// A bitmap can exceed the socket buffer. Finish the framed write before
+		// the following input event uses the short interactive send timeout.
+		const bool largeFrame = frame.size() >= G_SENDBUFFER;
+		if (Write(reinterpret_cast<char*>(frame.data()), static_cast<int>(frame.size()), !largeFrame, true,
+			largeFrame ? 250 : 5)) {
 			m_textAttemptedSequence.store(sequence);
 			if (guarded && pasteKey)
 				m_textGuardedSequence.store(sequence);
@@ -531,6 +548,7 @@ bool ClientConnection::PrepareTextClipboard(uint32_t pasteKey)
 		}
 	}
 	catch (const std::bad_alloc&) {
+		return reject(current, E_OUTOFMEMORY);
 	}
 	return !guarded || !pasteKey;
 }
@@ -543,7 +561,9 @@ void ClientConnection::TextClipboardResult(DWORD request, HRESULT status)
 	m_textGuardedSequence.store(0);
 	if (status == HRESULT_FROM_WIN32(ERROR_RETRY))
 		m_textPreparedSequence.store(request); // A newer copy belongs to the destination.
-	MessageBoxW(m_hwndMain, PasteText(IDS_TEXT_CLIPBOARD_NOT_READY).c_str(),
+	const UINT message = status == DV_E_FORMATETC || status == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) ?
+		IDS_CLIPBOARD_CONTENT_UNAVAILABLE : IDS_TEXT_CLIPBOARD_NOT_READY;
+	MessageBoxW(m_hwndMain, PasteText(message).c_str(),
 		PasteText(IDS_MENU_CLIPBOARD).c_str(), MB_ICONINFORMATION);
 }
 
@@ -551,6 +571,7 @@ void ClientConnection::DisconnectFileClipboard()
 {
 	m_textPasteSupported.store(false);
 	m_textPrepareSupported.store(false);
+	m_nativeContentSupported.store(false);
 	m_textTargetSequence.store(0);
 	m_textAttemptedSequence.store(0);
 	m_textPreparedSequence.store(0);
@@ -578,6 +599,7 @@ void ClientConnection::DisconnectFileClipboard()
 void ClientConnection::ProcessLocalClipboardChange()
 {
 	vnclog.Print(2, _T("Clipboard changed\n"));
+	m_textAttemptedSequence.store(0);
 	
 	HWND hOwner = GetClipboardOwner();
 

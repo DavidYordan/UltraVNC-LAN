@@ -22,6 +22,11 @@ struct ClipboardStamp {
 
 // Called on an OLE-initialized STA. The clipboard lock covers the final ownership check.
 HRESULT PublishFileClipboard(IDataObject* object, ClipboardStamp expected, const std::function<bool()>& stillCurrent);
+bool HasNativeClipboardContent();
+HRESULT ReadNativeClipboardContent(NativeClipboardData& content, DWORD& sequence);
+NativeClipboardData NativeTextContent(const std::wstring& text);
+HRESULT PublishNativeClipboardContent(HWND window, const NativeClipboardData& content, ClipboardStamp expected,
+    const std::function<bool()>& stillCurrent, DWORD* sequence = nullptr);
 HRESULT PublishTextClipboard(HWND window, const std::wstring& text, ClipboardStamp expected,
     const std::function<bool()>& stillCurrent, DWORD* sequence = nullptr);
 void ReleaseFileClipboard(IDataObject* object);

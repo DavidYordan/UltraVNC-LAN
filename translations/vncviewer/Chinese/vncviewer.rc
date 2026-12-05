@@ -1534,6 +1534,7 @@ BEGIN
     IDS_MENU_KEYBOARD          "键盘"
     IDS_MENU_TYPE_CLIPBOARD    "以按键方式输入剪贴板文本\tCtrl+Alt+Shift+V"
     IDS_TEXT_CLIPBOARD_NOT_READY "目标剪贴板已变化或暂时无法准备。请重新复制后再试。"
+    IDS_CLIPBOARD_CONTENT_UNAVAILABLE "剪贴板格式不受支持，或内容超出传输大小。请尝试复制较小的内容或换一种格式。"
     IDS_MOVE_TO_NEXT_MONITOR    "移到下一块本机屏幕"
     IDS_MENU_CLEAR_PASSWORD    "清除已保存的密码"
 END

@@ -119,6 +119,9 @@ void TestWindowsClipboard(HWND window, const ScratchDirectory& scratch)
     memcpy(files.data(), &drop, sizeof(drop));
     memcpy(files.data() + sizeof(drop), path.c_str(), (path.size() + 1) * sizeof(wchar_t));
     PutClipboardData(window, CF_HDROP, files.data(), files.size(), true);
+    NativeClipboardData content;
+    DWORD nativeSequence = 0;
+    CHECK_FILE(!HasNativeClipboardContent() && ReadNativeClipboardContent(content, nativeSequence) == S_FALSE);
     const DWORD move = DROPEFFECT_MOVE;
     const auto effect = Format(L"Preferred DropEffect", TYMED_HGLOBAL);
     PutClipboardData(window, effect.cfFormat, &move, sizeof(move), false);
@@ -283,6 +286,88 @@ void TestNativeText(HWND window)
     CHECK_FILE(GetWindowTextW(edit, pasted, ARRAYSIZE(pasted)) == ARRAYSIZE(copied) - 1);
     CHECK_FILE(wcscmp(pasted, copied) == 0);
     update.text.assign(1, L'\0');
+    CHECK_FILE(!Wire::Encode(update, frame));
+}
+
+void TestNativeClipboardContent(HWND window)
+{
+    const auto png = RegisterClipboardFormatW(L"PNG");
+    const auto mimePng = RegisterClipboardFormatW(L"image/png");
+    const auto html = RegisterClipboardFormatW(L"HTML Format");
+    const auto rtf = RegisterClipboardFormatW(L"Rich Text Format");
+    const auto privateFormat = RegisterClipboardFormatW(L"Clipboard test private image");
+    CHECK_FILE(png && mimePng && html && rtf && privateFormat);
+    const BYTE pngImage[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52,
+        0, 0, 0, 1, 0, 0, 0, 1, 8, 4, 0, 0, 0, 0xb5, 0x1c, 0x0c, 2, 0, 0, 0, 0x0b, 0x49, 0x44,
+        0x41, 0x54, 0x78, 0xda, 0x63, 0xfc, 0xff, 0x1f, 0, 3, 3, 2, 0, 0xef, 0xa2, 0xa7, 0x5b,
+        0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+    };
+    const wchar_t text[] = L"Rich clipboard";
+    const char richText[] = "{\\rtf1\\ansi \\b Rich clipboard\\b0}";
+    const char htmlText[] = "Version:0.9\r\nStartHTML:-1\r\nEndHTML:-1\r\nStartFragment:0000000102\r\n"
+        "EndFragment:0000000123\r\n<!--StartFragment--><b>Rich clipboard</b><!--EndFragment-->";
+    BITMAPINFOHEADER header{};
+    header.biSize = sizeof(header);
+    header.biWidth = header.biHeight = 2;
+    header.biPlanes = 1;
+    header.biBitCount = 32;
+    header.biSizeImage = 16;
+    std::array<BYTE, sizeof(header) + 16> dib{};
+    memcpy(dib.data(), &header, sizeof(header));
+    dib[sizeof(header)] = 0xff;
+    PutClipboardData(window, CF_DIB, dib.data(), dib.size(), true);
+    PutClipboardData(window, mimePng, pngImage, sizeof(pngImage), false);
+    PutClipboardData(window, CF_UNICODETEXT, text, sizeof(text), false);
+    PutClipboardData(window, html, htmlText, sizeof(htmlText), false);
+    PutClipboardData(window, rtf, richText, sizeof(richText), false);
+    PutClipboardData(window, privateFormat, &header, sizeof(header), false);
+
+    Wire::Packet update;
+    update.command = Wire::Command::NativeContent;
+    DWORD source = 0;
+    CHECK_FILE(HasNativeClipboardContent());
+    CHECK_FILE(ReadNativeClipboardContent(update.nativeContent, source) == S_OK && source != 0);
+    CHECK_FILE(update.nativeContent.size() == 5);
+    const auto received = RoundTrip(update);
+    CHECK_FILE(received.nativeContent.size() == update.nativeContent.size());
+    for (size_t i = 0; i < update.nativeContent.size(); ++i) {
+        CHECK_FILE(received.nativeContent[i].format == update.nativeContent[i].format);
+        CHECK_FILE(received.nativeContent[i].bytes == update.nativeContent[i].bytes);
+    }
+    const ClipboardStamp stale;
+    const wchar_t local[] = L"Keep the newer destination";
+    PutClipboardData(window, CF_UNICODETEXT, local, sizeof(local), true);
+    const auto current = [] { return true; };
+    CHECK_FILE(PublishNativeClipboardContent(window, received.nativeContent, stale, current) == HRESULT_FROM_WIN32(ERROR_RETRY));
+    CHECK_FILE(ClipboardTextEquals(window, local));
+
+    const ClipboardStamp destination;
+    update.command = Wire::Command::NativeContentPrepare;
+    update.request = source;
+    update.destination = destination.sequence;
+    update.file = Wire::PhysicalPasteKey | 0x2f;
+    const auto prepare = RoundTrip(update);
+    CHECK_FILE(Wire::IsSourceRequest(prepare.command) && prepare.request == source);
+    CHECK_FILE(prepare.destination == destination.sequence && prepare.file == update.file);
+    auto invalid = prepare.nativeContent;
+    invalid.front().bytes.clear();
+    CHECK_FILE(PublishNativeClipboardContent(window, invalid, destination, current) == DV_E_FORMATETC);
+    CHECK_FILE(ClipboardTextEquals(window, local));
+    DWORD installed = 0;
+    CHECK_FILE(PublishNativeClipboardContent(window, prepare.nativeContent, destination, current, &installed) == S_OK);
+    CHECK_FILE(installed && installed == GetClipboardSequenceNumber());
+    CHECK_FILE(!IsClipboardFormatAvailable(privateFormat) && ClipboardTextEquals(window, text));
+    CHECK_FILE(OpenClipboard(window));
+    const struct Close { ~Close() { CloseClipboard(); } } close;
+    BITMAP bitmap{};
+    const auto handle = GetClipboardData(CF_BITMAP);
+    CHECK_FILE(handle && GetObjectW(handle, sizeof(bitmap), &bitmap) == sizeof(bitmap));
+    CHECK_FILE(bitmap.bmWidth == 2 && bitmap.bmHeight == 2);
+    CHECK_FILE(GetClipboardData(CF_DIBV5));
+    CHECK_FILE(GetClipboardData(png) && GetClipboardData(mimePng) && GetClipboardData(html) && GetClipboardData(rtf));
+    update.nativeContent.push_back(update.nativeContent.front());
+    std::vector<BYTE> frame;
     CHECK_FILE(!Wire::Encode(update, frame));
 }
 
@@ -1218,6 +1303,7 @@ int TestClipboardFilesInWindowStation()
     const ScratchDirectory scratch;
     TestWindowsClipboard(owner, scratch);
     TestNativeText(owner);
+    TestNativeClipboardContent(owner);
     TestExplorerPaste(owner, scratch, false);
     const ScratchDirectory withNewClipboard;
     TestExplorerPaste(owner, withNewClipboard, true);

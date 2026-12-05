@@ -564,7 +564,7 @@ private:
 	void ReadFileClipboard();
 	void ApplyNativeClipboardUpdate();
 	bool UsesLegacyClipboard() const;
-	bool PrepareTextClipboard(uint32_t pasteKey = 0);
+	bool PrepareNativeClipboard(uint32_t pasteKey = 0);
 	void TextClipboardResult(DWORD request, HRESULT status);
 	void DisconnectFileClipboard();
 	void ShowFileClipboardPaste();
@@ -575,11 +575,12 @@ private:
 	std::shared_ptr<ClipboardFiles::RemoteSession> m_remoteFileClipboard;
 	struct NativeClipboardUpdate {
 		uint64_t fileOffer = 0;
-		std::wstring text;
+		ClipboardFiles::NativeClipboardData content;
 	};
 	std::shared_ptr<NativeClipboardUpdate> m_nativeClipboardUpdate;
 	std::atomic<bool> m_textPasteSupported{false};
 	std::atomic<bool> m_textPrepareSupported{false};
+	std::atomic<bool> m_nativeContentSupported{false};
 	std::atomic<DWORD> m_textTargetSequence{0};
 	std::atomic<DWORD> m_textAttemptedSequence{0};
 	std::atomic<DWORD> m_textPreparedSequence{0};

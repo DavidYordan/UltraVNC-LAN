@@ -16,6 +16,7 @@ constexpr size_t MaxClipboardPathUnits = 256 * 1024;
 constexpr size_t MaxFileDescriptors = 4096;
 constexpr size_t SharedHistoryLimit = 10;
 constexpr size_t MaxNativeTextUnits = 128 * 1024;
+constexpr size_t MaxNativeClipboardBytes = 48 * 1024 * 1024;
 constexpr DWORD MaxReadBytes = 1024 * 1024;
 
 struct ClipboardPaths {
@@ -23,6 +24,15 @@ struct ClipboardPaths {
     bool cut = false;
     DWORD sequence = 0;
 };
+
+enum class NativeFormat : uint8_t { Unicode = 1, Html, RichText, Dib, DibV5, Png };
+constexpr size_t NativeFormatCount = static_cast<size_t>(NativeFormat::Png);
+
+struct NativeClipboardEntry {
+    NativeFormat format;
+    std::vector<BYTE> bytes;
+};
+using NativeClipboardData = std::vector<NativeClipboardEntry>;
 
 struct FileIdentity {
     ULONGLONG volume = 0;

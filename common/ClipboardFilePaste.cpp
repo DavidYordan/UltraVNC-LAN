@@ -5,6 +5,9 @@
 #include <servprov.h>
 #include <shlobj.h>
 #include <wrl/client.h>
+#include <algorithm>
+#include <array>
+#include <cstring>
 #include <cwchar>
 #include <utility>
 
@@ -22,6 +25,91 @@ struct ClipboardLock {
     ~ClipboardLock() { if (open) CloseClipboard(); }
     bool open;
 };
+
+UINT ClipboardFormat(NativeFormat format)
+{
+    switch (format) {
+    case NativeFormat::Unicode: return CF_UNICODETEXT;
+    case NativeFormat::Html: return RegisterClipboardFormatW(L"HTML Format");
+    case NativeFormat::RichText: return RegisterClipboardFormatW(L"Rich Text Format");
+    case NativeFormat::Dib: return CF_DIB;
+    case NativeFormat::DibV5: return CF_DIBV5;
+    case NativeFormat::Png: return RegisterClipboardFormatW(L"PNG");
+    }
+    return 0;
+}
+
+bool ValidImageSize(uint64_t width, uint64_t height)
+{
+    return width && height && width <= 16384 && height <= 16384 && width * height <= 16 * 1024 * 1024;
+}
+
+bool ValidDib(const BYTE* bytes, size_t size, bool v5)
+{
+    if (size < sizeof(BITMAPINFOHEADER))
+        return false;
+    BITMAPINFOHEADER header{};
+    memcpy(&header, bytes, sizeof(header));
+    if (header.biSize > size || header.biWidth <= 0 || header.biPlanes != 1 ||
+        (v5 && header.biSize != sizeof(BITMAPV5HEADER)))
+        return false;
+    switch (header.biSize) {
+    case sizeof(BITMAPINFOHEADER): case 52: case 56: case sizeof(BITMAPV4HEADER): case sizeof(BITMAPV5HEADER): break;
+    default: return false;
+    }
+    switch (header.biBitCount) {
+    case 1: case 4: case 8: case 16: case 24: case 32: break;
+    default: return false;
+    }
+    if (header.biCompression != BI_RGB && (header.biCompression != BI_BITFIELDS ||
+        (header.biBitCount != 16 && header.biBitCount != 32)))
+        return false;
+    const uint64_t height = header.biHeight < 0 ? -int64_t(header.biHeight) : header.biHeight;
+    if (!ValidImageSize(header.biWidth, height))
+        return false;
+    const uint64_t palette = header.biClrUsed ? header.biClrUsed :
+        (header.biBitCount <= 8 ? (1u << header.biBitCount) : 0u);
+    const uint64_t masks = header.biSize == sizeof(BITMAPINFOHEADER) && header.biCompression == BI_BITFIELDS ? 12 : 0;
+    const uint64_t stride = ((uint64_t(header.biWidth) * header.biBitCount + 31) / 32) * 4;
+    if (header.biSize + masks + palette * sizeof(RGBQUAD) + stride * height > size)
+        return false;
+    if (header.biSize == sizeof(BITMAPV5HEADER)) {
+        BITMAPV5HEADER extended{};
+        memcpy(&extended, bytes, sizeof(extended));
+        if (extended.bV5CSType == PROFILE_LINKED ||
+            (extended.bV5ProfileSize && (extended.bV5ProfileData < sizeof(extended) ||
+                uint64_t(extended.bV5ProfileData) + extended.bV5ProfileSize > size)))
+            return false;
+    }
+    return true;
+}
+
+bool ValidContent(NativeFormat format, const BYTE* bytes, size_t size)
+{
+    if (!size || size > MaxNativeClipboardBytes)
+        return false;
+    switch (format) {
+    case NativeFormat::Unicode:
+        return size > sizeof(wchar_t) && size <= (MaxNativeTextUnits + 1) * sizeof(wchar_t) &&
+            size % sizeof(wchar_t) == 0 && !bytes[size - 1] && !bytes[size - 2];
+    case NativeFormat::Html:
+    case NativeFormat::RichText:
+        return bytes[0] != 0 && memchr(bytes, 0, size) != nullptr;
+    case NativeFormat::Dib:
+    case NativeFormat::DibV5:
+        return ValidDib(bytes, size, format == NativeFormat::DibV5);
+    case NativeFormat::Png: {
+        const BYTE header[] = {137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+        if (size < 33 || memcmp(bytes, header, sizeof(header)) != 0)
+            return false;
+        const auto dimension = [](const BYTE* p) {
+            return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+        };
+        return ValidImageSize(dimension(bytes + 16), dimension(bytes + 20));
+    }
+    }
+    return false;
+}
 
 bool BackupFormat(UINT format)
 {
@@ -287,22 +375,141 @@ HRESULT PublishFileClipboard(IDataObject* object, ClipboardStamp expected, const
     return OleSetClipboard(object);
 }
 
-HRESULT PublishTextClipboard(HWND window, const std::wstring& text, ClipboardStamp expected,
+bool HasNativeClipboardContent()
+{
+    if (IsClipboardFormatAvailable(CF_HDROP))
+        return false;
+    for (size_t index = 1; index <= NativeFormatCount; ++index) {
+        const UINT format = ClipboardFormat(static_cast<NativeFormat>(index));
+        if (format && IsClipboardFormatAvailable(format))
+            return true;
+    }
+    return IsClipboardFormatAvailable(RegisterClipboardFormatW(L"image/png"));
+}
+
+HRESULT ReadNativeClipboardContent(NativeClipboardData& content, DWORD& sequence)
+{
+    content.clear();
+    sequence = 0;
+    const ClipboardLock lock(nullptr);
+    if (!lock.open)
+        return CLIPBRD_E_CANT_OPEN;
+    if (IsClipboardFormatAvailable(CF_HDROP))
+        return S_FALSE;
+    try {
+        std::array<UINT, NativeFormatCount> formats{};
+        for (size_t index = 0; index < formats.size(); ++index)
+            formats[index] = ClipboardFormat(static_cast<NativeFormat>(index + 1));
+        NativeClipboardData snapshot;
+        const UINT mimePng = RegisterClipboardFormatW(L"image/png");
+        unsigned seen = 0;
+        size_t total = 0;
+        bool haveDib = false;
+        HRESULT readError = S_FALSE;
+        for (UINT id = EnumClipboardFormats(0); id; id = EnumClipboardFormats(id)) {
+            const auto found = std::find(formats.begin(), formats.end(), id == mimePng ? formats.back() : id);
+            if (found == formats.end())
+                continue;
+            const auto format = static_cast<NativeFormat>(found - formats.begin() + 1);
+            const unsigned bit = 1u << static_cast<unsigned>(format);
+            const bool isDib = format == NativeFormat::Dib || format == NativeFormat::DibV5;
+            if ((seen & bit) || (isDib && haveDib))
+                continue; // Windows synthesizes the other bitmap formats.
+            HGLOBAL handle = GetClipboardData(id);
+            auto size = handle ? GlobalSize(handle) : 0;
+            if (!size || size > MaxNativeClipboardBytes - total) {
+                readError = size ? HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) : CLIPBRD_E_CANT_OPEN;
+                continue;
+            }
+            const auto bytes = static_cast<const BYTE*>(GlobalLock(handle));
+            if (!bytes) {
+                readError = E_FAIL;
+                continue;
+            }
+            struct Unlock { HGLOBAL handle; ~Unlock() { GlobalUnlock(handle); } } unlock{handle};
+            if (format == NativeFormat::Unicode) {
+                const auto start = reinterpret_cast<const wchar_t*>(bytes);
+                const auto end = start + (std::min)(size / sizeof(wchar_t), MaxNativeTextUnits + 1);
+                const auto terminator = std::find(start, end, L'\0');
+                size = terminator == end ? 0 : (terminator - start + 1) * sizeof(wchar_t);
+            }
+            if (!ValidContent(format, bytes, size)) {
+                readError = DV_E_FORMATETC;
+                continue;
+            }
+            snapshot.push_back({format, {bytes, bytes + size}});
+            total += size;
+            seen |= bit;
+            haveDib |= isDib;
+        }
+        if (snapshot.empty())
+            return readError;
+        sequence = GetClipboardSequenceNumber();
+        content = std::move(snapshot);
+        return S_OK;
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+}
+
+NativeClipboardData NativeTextContent(const std::wstring& text)
+{
+    if (text.empty() || text.size() > MaxNativeTextUnits || text.find(L'\0') != std::wstring::npos)
+        return {};
+    const auto bytes = reinterpret_cast<const BYTE*>(text.c_str());
+    return {{NativeFormat::Unicode, {bytes, bytes + (text.size() + 1) * sizeof(wchar_t)}}};
+}
+
+HRESULT PublishNativeClipboardContent(HWND window, const NativeClipboardData& content, ClipboardStamp expected,
     const std::function<bool()>& stillCurrent, DWORD* sequence)
 {
-    if (!window || !expected.sequence || text.empty() || text.size() > MaxNativeTextUnits ||
-        text.find(L'\0') != std::wstring::npos)
+    if (sequence)
+        *sequence = 0;
+    if (!window || !expected.sequence || content.empty() || content.size() > NativeFormatCount)
         return E_INVALIDARG;
-    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!memory)
-        return E_OUTOFMEMORY;
-    struct PendingText { HGLOBAL data; ~PendingText() { if (data) GlobalFree(data); } } data{memory};
-    void* contents = GlobalLock(memory);
-    if (!contents)
-        return E_OUTOFMEMORY;
-    memcpy(contents, text.c_str(), bytes);
-    GlobalUnlock(memory);
+    struct PendingFormat {
+        UINT id = 0;
+        HGLOBAL data = nullptr;
+        ~PendingFormat() { if (data) GlobalFree(data); }
+    } pending[NativeFormatCount + 1];
+    size_t total = 0;
+    size_t count = 0;
+    unsigned seen = 0;
+    const auto allocate = [&](UINT format, const std::vector<BYTE>& bytes) -> HRESULT {
+        auto& next = pending[count++];
+        if (!format)
+            return DV_E_FORMATETC;
+        next.id = format;
+        next.data = GlobalAlloc(GMEM_MOVEABLE, bytes.size());
+        if (!next.data)
+            return E_OUTOFMEMORY;
+        void* contents = GlobalLock(next.data);
+        if (!contents)
+            return E_OUTOFMEMORY;
+        memcpy(contents, bytes.data(), bytes.size());
+        GlobalUnlock(next.data);
+        return S_OK;
+    };
+    for (const auto& entry : content) {
+        const auto type = static_cast<unsigned>(entry.format);
+        const auto bytes = entry.bytes.size();
+        if (!type || type > NativeFormatCount || (seen & (1u << type)) || bytes > MaxNativeClipboardBytes - total ||
+            !ValidContent(entry.format, entry.bytes.data(), bytes))
+            return DV_E_FORMATETC;
+        seen |= 1u << type;
+        total += bytes;
+        const auto allocated = allocate(ClipboardFormat(entry.format), entry.bytes);
+        if (FAILED(allocated))
+            return allocated;
+        // Qt applications can request the MIME name while other Windows
+        // applications use the registered PNG format or the DIB alternative.
+        if (entry.format == NativeFormat::Png) {
+            const auto alias = allocate(RegisterClipboardFormatW(L"image/png"), entry.bytes);
+            if (FAILED(alias))
+                return alias;
+        }
+    }
     {
         const ClipboardLock lock(window);
         if (!lock.open)
@@ -311,15 +518,29 @@ HRESULT PublishTextClipboard(HWND window, const std::wstring& text, ClipboardSta
             return Changed;
         if (!EmptyClipboard())
             return CLIPBRD_E_CANT_EMPTY;
-        if (!SetClipboardData(CF_UNICODETEXT, memory))
-            return CLIPBRD_E_CANT_SET;
-        data.data = nullptr;
+        for (size_t i = 0; i < count; ++i) {
+            auto& entry = pending[i];
+            if (!SetClipboardData(entry.id, entry.data))
+                return CLIPBRD_E_CANT_SET;
+            entry.data = nullptr;
+        }
     }
     if (sequence) {
         const DWORD published = GetClipboardSequenceNumber();
         *sequence = GetClipboardOwner() == window ? published : 0;
     }
     return S_OK;
+}
+
+HRESULT PublishTextClipboard(HWND window, const std::wstring& text, ClipboardStamp expected,
+    const std::function<bool()>& stillCurrent, DWORD* sequence)
+{
+    try {
+        return PublishNativeClipboardContent(window, NativeTextContent(text), expected, stillCurrent, sequence);
+    }
+    catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
 }
 
 void ReleaseFileClipboard(IDataObject* object)

@@ -48,6 +48,7 @@ class VirtualDisplay;
 
 // adzm - 2010-07 - Extended clipboard
 #include "common/Clipboard.h"
+#include "common/ClipboardFiles.h"
 
 // Define a datatype to handle lists of windows we wish to notify
 typedef std::list<HWND> vncNotifyList;
@@ -157,7 +158,7 @@ public:
 	// adzm - 2010-07 - Extended clipboard
 	//virtual void UpdateClipText(const char* text);
 	virtual void UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient = NULL);
-	HRESULT SetManagedClipboardText(const std::wstring& text, DWORD expectedSequence, HWND expectedOwner,
+	HRESULT SetManagedClipboardContent(const ClipboardFiles::NativeClipboardData& content, DWORD expectedSequence, HWND expectedOwner,
 		DWORD* publishedSequence = nullptr);
 	void NoteClipboardChange() { ++m_clipboardVersion; }
 	uint64_t ClipboardVersion() const { return m_clipboardVersion.load(); }

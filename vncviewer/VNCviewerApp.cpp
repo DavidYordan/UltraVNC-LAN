@@ -284,7 +284,7 @@ struct VNCviewerApp::NativeClipboard {
 	struct Offer {
 		std::shared_ptr<ClipboardFiles::RemoteSession> source;
 		uint64_t id = 0;
-		std::wstring text;
+		ClipboardFiles::NativeClipboardData content;
 		ClipboardFiles::ClipboardStamp stamp;
 		uint64_t generation = 0;
 	};
@@ -294,8 +294,8 @@ struct VNCviewerApp::NativeClipboard {
 	std::atomic<uint64_t> generation{1};
 	std::mutex mutex;
 	Offer pending;
-	std::weak_ptr<ClipboardFiles::RemoteSession> textSource;
-	DWORD textSequence = 0;
+	std::weak_ptr<ClipboardFiles::RemoteSession> clipboardSource;
+	DWORD clipboardSequence = 0;
 	std::thread worker;
 
 	~NativeClipboard()
@@ -309,7 +309,7 @@ struct VNCviewerApp::NativeClipboard {
 			CloseHandle(wake);
 	}
 
-	void Queue(std::shared_ptr<ClipboardFiles::RemoteSession> source, uint64_t id, std::wstring text,
+	void Queue(std::shared_ptr<ClipboardFiles::RemoteSession> source, uint64_t id, ClipboardFiles::NativeClipboardData content,
 		ClipboardFiles::ClipboardStamp stamp)
 	{
 		if (!wake)
@@ -318,7 +318,7 @@ struct VNCviewerApp::NativeClipboard {
 			worker = std::thread(&NativeClipboard::Run, this);
 		{
 			std::lock_guard<std::mutex> lock(mutex);
-			pending = {std::move(source), id, std::move(text), stamp, ++generation};
+			pending = {std::move(source), id, std::move(content), stamp, ++generation};
 		}
 		SetEvent(wake);
 	}
@@ -329,7 +329,7 @@ struct VNCviewerApp::NativeClipboard {
 		using Microsoft::WRL::ComPtr;
 		if (FAILED(OleInitialize(nullptr)))
 			return;
-		const HWND textWindow = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0,
+		const HWND ownerWindow = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0,
 			HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
 		ComPtr<IDataObject> clipboard;
 		while (!stopping.load()) {
@@ -346,15 +346,15 @@ struct VNCviewerApp::NativeClipboard {
 					const auto current = [this, &offer] {
 						return !stopping.load() && offer.generation == generation.load() && offer.source->IsConnected();
 					};
-					if (!offer.text.empty()) {
+					if (!offer.content.empty()) {
 						for (unsigned attempt = 0; attempt < 6 && current(); ++attempt) {
 							DWORD sequence = 0;
-							const auto status = PublishTextClipboard(textWindow, offer.text, offer.stamp, current, &sequence);
+							const auto status = PublishNativeClipboardContent(ownerWindow, offer.content, offer.stamp, current, &sequence);
 							if (SUCCEEDED(status)) {
 								clipboard.Reset();
 								std::lock_guard<std::mutex> lock(mutex);
-								textSource = offer.source;
-								textSequence = sequence;
+								clipboardSource = offer.source;
+								clipboardSequence = sequence;
 							}
 							if (status != CLIPBRD_E_CANT_OPEN)
 								break;
@@ -384,8 +384,8 @@ struct VNCviewerApp::NativeClipboard {
 		}
 		ReleaseFileClipboard(clipboard.Get());
 		clipboard.Reset();
-		if (textWindow)
-			DestroyWindow(textWindow);
+		if (ownerWindow)
+			DestroyWindow(ownerWindow);
 		OleUninitialize();
 	}
 };
@@ -401,25 +401,25 @@ void VNCviewerApp::NoteNativeClipboardInput(HWND window, const std::shared_ptr<C
 }
 
 void VNCviewerApp::PublishNativeClipboard(std::shared_ptr<ClipboardFiles::RemoteSession> source,
-	uint64_t fileOffer, std::wstring text)
+	uint64_t fileOffer, ClipboardFiles::NativeClipboardData content)
 {
-	if (!source || (!fileOffer && text.empty()) || source != m_nativeClipboardSource.lock())
+	if (!source || (!fileOffer && content.empty()) || source != m_nativeClipboardSource.lock())
 		return;
 	try {
 		if (!m_nativeClipboard)
 			m_nativeClipboard = std::make_unique<NativeClipboard>();
-		m_nativeClipboard->Queue(std::move(source), fileOffer, std::move(text), m_nativeClipboardStamp);
+		m_nativeClipboard->Queue(std::move(source), fileOffer, std::move(content), m_nativeClipboardStamp);
 	}
 	catch (const std::exception&) {
 	}
 }
 
-bool VNCviewerApp::TextClipboardFrom(const std::shared_ptr<ClipboardFiles::RemoteSession>& source, DWORD sequence)
+bool VNCviewerApp::NativeClipboardFrom(const std::shared_ptr<ClipboardFiles::RemoteSession>& source, DWORD sequence)
 {
 	if (!m_nativeClipboard)
 		return false;
 	std::lock_guard<std::mutex> lock(m_nativeClipboard->mutex);
-	return sequence == m_nativeClipboard->textSequence && m_nativeClipboard->textSource.lock() == source;
+	return sequence == m_nativeClipboard->clipboardSequence && m_nativeClipboard->clipboardSource.lock() == source;
 }
 
 std::vector<VNCviewerApp::ClipboardPeer> VNCviewerApp::FileClipboardPeers(const ClientConnection* target, bool includeLocal)
