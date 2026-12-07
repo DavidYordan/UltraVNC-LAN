@@ -454,7 +454,7 @@ void ClientConnection::ReadFileClipboard()
 		}
 		if (packet.command == Wire::Command::WorkspaceCopy && m_workspaceClipboardSupported.load()) {
 			const auto before = GetClipboardSequenceNumber();
-			const bool accepted = m_pApp->PublishNativeClipboard(transport, 0, std::move(packet.nativeContent));
+			const bool accepted = m_pApp->PublishNativeClipboard(transport, 0, std::move(packet.nativeContent), true);
 			m_workspaceRemoteCopy.store((uint64_t(packet.request) << 32) | (accepted ? before : 0));
 			return;
 		}

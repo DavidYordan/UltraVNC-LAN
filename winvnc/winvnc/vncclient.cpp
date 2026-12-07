@@ -332,6 +332,8 @@ public:
 		if (workspace && !workspaceEnabled_.load()) {
 			std::lock_guard<std::mutex> lock(workspaceMutex_);
 			workspaceObserved_ = ClipboardFiles::ClipboardStamp{};
+			nativeStartSequence_.store(workspaceObserved_.sequence);
+			nativeStartVersion_.store(client_.m_server->ClipboardVersion());
 			workspaceEnabled_.store(true);
 		}
 		nativeFilesEnabled_.store(true);
@@ -374,16 +376,13 @@ public:
 	{
 		if (!nativeFilesEnabled_.load())
 			return;
-		if (workspaceEnabled_.load() && nativeInputUntil_.load())
+		const bool workspace = workspaceEnabled_.load();
+		if (workspace && nativeInputUntil_.load())
 			return;
 		const auto now = GetTickCount64();
-		if (now >= nativeInputUntil_.load()) {
-			nativeInputSequence_.store(GetClipboardSequenceNumber());
-			nativeInputVersion_.store(client_.m_server->ClipboardVersion());
-			if (workspaceEnabled_.load()) {
-				std::lock_guard<std::mutex> lock(workspaceMutex_);
-				workspaceObserved_ = ClipboardFiles::ClipboardStamp{};
-			}
+		if (!workspace && now >= nativeInputUntil_.load()) {
+			nativeStartSequence_.store(GetClipboardSequenceNumber());
+			nativeStartVersion_.store(client_.m_server->ClipboardVersion());
 		}
 		nativeInputUntil_.store(now + 2000);
 		NotifyClipboardChange();
@@ -492,7 +491,7 @@ private:
 	{
 		DWORD process = 0;
 		GetWindowThreadProcessId(current.owner, &process);
-		if (!nativeInputUntil_.load() || process == GetCurrentProcessId())
+		if (process == GetCurrentProcessId())
 			return false;
 		std::lock_guard<std::mutex> lock(workspaceMutex_);
 		return observed != workspaceCopy_ || current.sequence != workspaceObserved_.sequence ||
@@ -795,7 +794,7 @@ private:
 		session_.Cancel(task);
 	}
 
-	bool Send(const ClipboardFiles::Wire::Packet& response)
+	bool Send(const ClipboardFiles::Wire::Packet& response, bool* backpressure = nullptr)
 	{
 		if (response.command == ClipboardFiles::Wire::Command::Data) {
 			const auto channel = std::atomic_load(&channel_);
@@ -806,8 +805,11 @@ private:
 		if (!ClipboardFiles::Wire::Encode(response, frame))
 			return false;
 		omni_mutex_lock update(client_.GetUpdateLock(), 104);
-		if (client_.m_fileClipboardReplies.size() >= 16)
+		if (client_.m_fileClipboardReplies.size() >= 16) {
+			if (backpressure)
+				*backpressure = true;
 			return false;
+		}
 		client_.m_fileClipboardReplies.push_back(std::move(frame));
 		client_.TriggerUpdateThread();
 		return true;
@@ -889,12 +891,14 @@ private:
 		using namespace ClipboardFiles;
 		const bool workspace = workspaceEnabled_.load();
 		const auto input = nativeInputUntil_.load();
-		if (!input || (!workspace && GetTickCount64() >= input) || !CanRead(workspace))
+		if (!workspace && (!input || GetTickCount64() >= input))
 			return true;
 		const uint64_t version = client_.m_server->ClipboardVersion();
 		const DWORD sequence = GetClipboardSequenceNumber();
-		if (!sequence || (sequence == nativeInputSequence_.load() && version == nativeInputVersion_.load()) ||
+		if (!sequence || (sequence == nativeStartSequence_.load() && version == nativeStartVersion_.load()) ||
 			(sequence == nativeSequence_ && version == nativeVersion_))
+			return true;
+		if (!CanRead(workspace))
 			return true;
 		const HWND owner = GetClipboardOwner();
 		DWORD ownerProcess = 0;
@@ -915,24 +919,31 @@ private:
 				retry = status == CLIPBRD_E_CANT_OPEN || SUCCEEDED(status);
 				return true;
 			}
-			nativeSequence_ = status == S_OK ? contentSequence : sequence;
-			nativeVersion_ = version;
 			if (workspace) {
 				std::lock_guard<std::mutex> lock(workspaceMutex_);
-				workspaceObserved_ = {nativeSequence_, owner};
 				if (status == S_OK) {
 					contents.command = Wire::Command::WorkspaceCopy;
 					contents.request = workspaceCopy_ == UINT32_MAX ? 1 : workspaceCopy_ + 1;
-					if (Send(contents))
+					if (Send(contents, &retry))
 						workspaceCopy_ = contents.request;
+					else if (retry)
+						return true;
 				}
+				nativeSequence_ = status == S_OK ? contentSequence : sequence;
+				nativeVersion_ = version;
+				workspaceObserved_ = {nativeSequence_, owner};
 				return true;
 			}
+			nativeSequence_ = status == S_OK ? contentSequence : sequence;
+			nativeVersion_ = version;
 			contents.command = rich ? Wire::Command::NativeContent : Wire::Command::NativeText;
 			if (status == S_OK && Send(contents) && textPrepareEnabled_.load())
 				SendTextState(0, S_OK, {contentSequence, owner});
 			return true;
 		}
+		// Automatic file offers still follow an interactive remote session.
+		if (!input)
+			return true;
 		// An Explorer copy can announce delayed data before its sequence advances.
 		ClipboardPaths selection;
 		if (ReadClipboardPaths(nullptr, selection) != S_OK)
@@ -1057,9 +1068,10 @@ private:
 						client_.m_socket->Close();
 						break;
 					}
-					nextNativeScan = workspaceEnabled_.load() ?
-						(retry ? Clock::now() + std::chrono::milliseconds(20) : Clock::time_point::max()) :
-						Clock::now() + std::chrono::milliseconds(75);
+					// Notifications provide the fast path. Reconcile the Windows
+					// stamp as well since the capture sink can be recreated when
+					// the input desktop or display changes.
+					nextNativeScan = Clock::now() + std::chrono::milliseconds(retry ? 20 : 100);
 				}
 				if (Clock::now() >= nextScan) {
 					nextScan = Clock::now() + std::chrono::seconds(1);
@@ -1109,8 +1121,8 @@ private:
 	std::mutex textTargetMutex_;
 	ClipboardFiles::ClipboardStamp textTarget_;
 	std::atomic<ULONGLONG> nativeInputUntil_{0};
-	std::atomic<DWORD> nativeInputSequence_{0};
-	std::atomic<uint64_t> nativeInputVersion_{0};
+	std::atomic<DWORD> nativeStartSequence_{0};
+	std::atomic<uint64_t> nativeStartVersion_{0};
 	DWORD nativeSequence_ = 0;
 	uint64_t nativeVersion_ = 0;
 	std::atomic<uint64_t> announcedPaste_{0};

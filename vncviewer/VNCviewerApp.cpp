@@ -339,23 +339,27 @@ struct VNCviewerApp::NativeClipboard {
 		lastInput = source;
 	}
 
-	bool Queue(std::shared_ptr<Session> source, uint64_t id, ClipboardFiles::NativeClipboardData content)
+	bool Queue(std::shared_ptr<Session> source, uint64_t id, ClipboardFiles::NativeClipboardData content, bool workspace)
 	{
 		if (!wake)
 			return false;
 		{
 			std::lock_guard<std::mutex> lock(mutex);
 			const auto input = inputs.find(source);
-			if (input == inputs.end() || input->second.order < newestCopyInput)
-				return false;
 			const ClipboardStamp current;
-			if (!(current == input->second.stamp) && !(current == published))
-				return false;
+			ClipboardStamp baseline = current;
+			if (!workspace) {
+				if (input == inputs.end() || input->second.order < newestCopyInput)
+					return false;
+				baseline = input->second.stamp;
+				if (!(current == baseline) && !(current == published))
+					return false;
+			}
 			if (!worker.joinable())
 				worker = std::thread(&NativeClipboard::Run, this);
 			auto offer = std::make_shared<const Offer>(Offer{std::move(source), id, std::move(content),
-				input->second.stamp, generation.load() + 1});
-			newestCopyInput = input->second.order;
+				baseline, generation.load() + 1});
+			newestCopyInput = workspace ? inputOrder : input->second.order;
 			generation.store(offer->generation);
 			admitted = offer;
 			pending = std::move(offer);
@@ -460,13 +464,15 @@ void VNCviewerApp::NoteNativeClipboardInput(HWND window, const std::shared_ptr<C
 }
 
 bool VNCviewerApp::PublishNativeClipboard(std::shared_ptr<ClipboardFiles::RemoteSession> source,
-	uint64_t fileOffer, ClipboardFiles::NativeClipboardData content)
+	uint64_t fileOffer, ClipboardFiles::NativeClipboardData content, bool workspace)
 {
 	std::lock_guard<std::mutex> lock(m_nativeClipboardMutex);
-	if (!m_nativeClipboard || !source || (!fileOffer && content.empty()))
+	if (!source || (!fileOffer && content.empty()))
 		return false;
 	try {
-		return m_nativeClipboard->Queue(std::move(source), fileOffer, std::move(content));
+		if (!m_nativeClipboard)
+			m_nativeClipboard = std::make_unique<NativeClipboard>();
+		return m_nativeClipboard->Queue(std::move(source), fileOffer, std::move(content), workspace);
 	}
 	catch (const std::exception&) {
 		return false;
