@@ -18,7 +18,19 @@ struct ExplorerFolder {
 struct ClipboardStamp {
     DWORD sequence = GetClipboardSequenceNumber();
     HWND owner = GetClipboardOwner();
+
+    bool operator==(const ClipboardStamp& other) const
+    {
+        return sequence == other.sequence && owner == other.owner;
+    }
 };
+
+// A queued write may follow a newer publication made by the same
+// coordinator. A local application taking ownership still invalidates it.
+inline ClipboardStamp ClipboardWriteBaseline(ClipboardStamp input, ClipboardStamp current, ClipboardStamp published)
+{
+    return published.sequence && current == published ? published : input;
+}
 
 // Called on an OLE-initialized STA. The clipboard lock covers the final ownership check.
 HRESULT PublishFileClipboard(IDataObject* object, ClipboardStamp expected, const std::function<bool()>& stillCurrent);

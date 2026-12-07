@@ -388,6 +388,62 @@ void TestNativeClipboardContent(HWND window)
     CHECK_FILE(!Wire::Encode(update, frame));
 }
 
+void TestWorkspaceClipboard(HWND window)
+{
+    const HWND owner = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0,
+        HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+    const HWND edit = CreateWindowExW(0, L"EDIT", nullptr, WS_CHILD | ES_MULTILINE, 0, 0, 240, 140,
+        window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CHECK_FILE(owner && edit);
+    const struct Windows { HWND owner, edit; ~Windows() { DestroyWindow(edit); DestroyWindow(owner); } } scope{owner, edit};
+    const auto usable = [] { return true; };
+    const wchar_t original[] = L"original controller text";
+    const wchar_t next[] = L"new local copy while an older network update is queued";
+    PutClipboardData(window, CF_UNICODETEXT, original, sizeof(original), true);
+    const ClipboardStamp input;
+    ClipboardStamp published{0, nullptr};
+
+    Wire::Packet copied;
+    copied.command = Wire::Command::WorkspaceCopy;
+    std::vector<BYTE> frame;
+    for (const std::wstring text : {L"First remote copy", L"Second remote copy \u4e2d\u6587", L"Third remote copy"}) {
+        copied.nativeContent = NativeTextContent(text);
+        CHECK_FILE(copied.request || !Wire::Encode(copied, frame));
+        ++copied.request;
+        const auto received = RoundTrip(copied);
+        CHECK_FILE(received.request == copied.request && !Wire::IsSourceRequest(received.command));
+        CHECK_FILE(received.nativeContent.size() == 1);
+        DWORD sequence = 0;
+        CHECK_FILE(PublishNativeClipboardContent(owner, received.nativeContent,
+            ClipboardWriteBaseline(input, {}, published), usable, &sequence) == S_OK);
+        CHECK_FILE(sequence && ClipboardStamp{} == (ClipboardStamp{sequence, owner}));
+        published = {sequence, owner};
+        SetWindowTextW(edit, L"");
+        SendMessageW(edit, WM_PASTE, 0, 0);
+        wchar_t actual[64]{};
+        CHECK_FILE(GetWindowTextW(edit, actual, ARRAYSIZE(actual)) == text.size() && text == actual);
+    }
+    PutClipboardData(window, CF_UNICODETEXT, next, sizeof(next), true);
+    CHECK_FILE(PublishNativeClipboardContent(owner, copied.nativeContent,
+        ClipboardWriteBaseline(input, {}, published), usable) == HRESULT_FROM_WIN32(ERROR_RETRY));
+    CHECK_FILE(ClipboardTextEquals(window, next));
+
+    Wire::Packet prepare;
+    prepare.command = Wire::Command::WorkspacePrepare;
+    prepare.nativeContent = NativeTextContent(original);
+    prepare.destination = copied.request;
+    prepare.file = Wire::PhysicalPasteKey | 0x2f;
+    prepare.request = 8;
+    const auto first = RoundTrip(prepare);
+    CHECK_FILE(Wire::IsSourceRequest(first.command) && first.file == prepare.file && first.destination == copied.request);
+    CHECK_FILE(PublishNativeClipboardContent(owner, first.nativeContent, input, usable) == HRESULT_FROM_WIN32(ERROR_RETRY));
+    ++prepare.request;
+    const auto retry = RoundTrip(prepare);
+    CHECK_FILE(retry.request != first.request && retry.nativeContent.front().bytes == first.nativeContent.front().bytes);
+    CHECK_FILE(PublishNativeClipboardContent(owner, retry.nativeContent, {}, usable) == S_OK);
+    CHECK_FILE(ClipboardTextEquals(window, original));
+}
+
 void TestExplorerPaste(HWND window, const ScratchDirectory& scratch, bool changeWhileReading)
 {
     const auto sourceFolder = scratch.Path(L"source");
@@ -1321,6 +1377,7 @@ int TestClipboardFilesInWindowStation()
     TestWindowsClipboard(owner, scratch);
     TestNativeText(owner);
     TestNativeClipboardContent(owner);
+    TestWorkspaceClipboard(owner);
     TestExplorerPaste(owner, scratch, false);
     const ScratchDirectory withNewClipboard;
     TestExplorerPaste(owner, withNewClipboard, true);

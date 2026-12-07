@@ -160,7 +160,7 @@ public:
 	virtual void UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient = NULL);
 	HRESULT SetManagedClipboardContent(const ClipboardFiles::NativeClipboardData& content, DWORD expectedSequence, HWND expectedOwner,
 		DWORD* publishedSequence = nullptr);
-	void NoteClipboardChange() { ++m_clipboardVersion; }
+	void NoteClipboardChange();
 	uint64_t ClipboardVersion() const { return m_clipboardVersion.load(); }
 	virtual void UpdatePalette(bool lock);
 	virtual void UpdateLocalFormat(bool lock);

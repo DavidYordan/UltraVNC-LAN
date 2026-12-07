@@ -4865,6 +4865,7 @@ void ClientConnection::SetFormatAndEncodings()
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardTextPasteV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardTextPrepareV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardContentV1);
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardWorkspaceV1);
 		if (!m_Is_Listening && m_connectionType == DIRECT_TCP)
 			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardChannelV1);
 	}
@@ -7557,6 +7558,9 @@ void ClientConnection::ReadServerState(ULONG_PTR inputGeneration)
 		break;
 	case rfbClipboardContentState:
 		m_nativeContentSupported.store(value == rfbServerState_Enabled);
+		break;
+	case rfbClipboardWorkspaceState:
+		m_workspaceClipboardSupported.store(value == rfbServerState_Enabled);
 		break;
 
     default:
@@ -10421,7 +10425,8 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 #endif
 					if (iMsg == WM_LBUTTONDOWN || iMsg == WM_MBUTTONDOWN || iMsg == WM_RBUTTONDOWN)
 						_this->m_pApp->NoteNativeClipboardInput(hwnd, _this->FileClipboardSession());
-					if (iMsg == WM_LBUTTONDOWN)
+					if (iMsg == WM_LBUTTONDOWN ||
+						(iMsg == WM_RBUTTONDOWN && _this->m_workspaceClipboardSupported.load()))
 						_this->PrepareNativeClipboard();
 					if (_this->UsesAdaptiveViewport() &&
 						(iMsg == WM_LBUTTONDOWN || iMsg == WM_MBUTTONDOWN || iMsg == WM_RBUTTONDOWN))

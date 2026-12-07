@@ -1041,6 +1041,16 @@ vncServer::UpdateMouse()
 	}
 }
 
+void vncServer::NoteClipboardChange()
+{
+	++m_clipboardVersion;
+	omni_mutex_lock lock(m_clientsLock, 48);
+	for (const auto id : m_authClients) {
+		if (const auto client = GetClient(id))
+			client->NotifyClipboardChange();
+	}
+}
+
 HRESULT vncServer::SetManagedClipboardContent(const ClipboardFiles::NativeClipboardData& content, DWORD expectedSequence, HWND expectedOwner,
 	DWORD* publishedSequence)
 {

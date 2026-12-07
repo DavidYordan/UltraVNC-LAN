@@ -714,6 +714,7 @@
 #define IDS_TEXT_CLIPBOARD_NOT_READY     50440
 #define IDS_MOVE_TO_NEXT_MONITOR         50441
 #define IDS_CLIPBOARD_CONTENT_UNAVAILABLE 50442
+#define IDS_WORKSPACE_PASTE_NOT_READY    50443
 #define ID_FILE_PASTE                    50992
 
 // Next default values for new objects

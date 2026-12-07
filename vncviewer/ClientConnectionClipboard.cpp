@@ -439,13 +439,23 @@ void ClientConnection::ReadFileClipboard()
 		if (!transport || m_opts->m_ViewOnly || m_opts->m_DisableClipboard)
 			return;
 		if (packet.command == Wire::Command::NativeTextReady) {
-			if (m_textPrepareSupported.load()) {
+			if (m_workspaceClipboardSupported.load()) {
+				if (packet.request && packet.file && FAILED(packet.error))
+					PostMessageW(m_hwndcn, WM_TEXT_CLIPBOARD_RESULT, packet.request, packet.error);
+			}
+			else if (m_textPrepareSupported.load()) {
 				m_textTargetSequence.store(static_cast<DWORD>(packet.destination));
 				if (packet.request && SUCCEEDED(packet.error))
 					m_textPreparedSequence.store(packet.request);
 				if (packet.request && packet.file && FAILED(packet.error))
 					PostMessageW(m_hwndcn, WM_TEXT_CLIPBOARD_RESULT, packet.request, packet.error);
 			}
+			return;
+		}
+		if (packet.command == Wire::Command::WorkspaceCopy && m_workspaceClipboardSupported.load()) {
+			const auto before = GetClipboardSequenceNumber();
+			const bool accepted = m_pApp->PublishNativeClipboard(transport, 0, std::move(packet.nativeContent));
+			m_workspaceRemoteCopy.store((uint64_t(packet.request) << 32) | (accepted ? before : 0));
 			return;
 		}
 		if (packet.command == Wire::Command::PasteIntent) {
@@ -495,8 +505,9 @@ bool ClientConnection::UsesLegacyClipboard() const
 
 bool ClientConnection::PrepareNativeClipboard(uint32_t pasteKey)
 {
+	const bool workspace = m_workspaceClipboardSupported.load();
 	const bool content = m_nativeContentSupported.load();
-	const bool guarded = content || m_textPrepareSupported.load();
+	const bool guarded = workspace || content || m_textPrepareSupported.load();
 	if ((!guarded && !m_textPasteSupported.load()) ||
 		!m_running || m_opts->m_ViewOnly || m_opts->m_DisableClipboard ||
 		m_remote_mouse_disable || GetForegroundWindow() != m_hwndMain ||
@@ -509,29 +520,47 @@ bool ClientConnection::PrepareNativeClipboard(uint32_t pasteKey)
 	const DWORD current = GetClipboardSequenceNumber();
 	if (!pasteKey && current && current == m_textAttemptedSequence.load())
 		return true;
+	uint32_t request = 0;
+	if (workspace) {
+		if (++m_workspaceRequest == 0)
+			++m_workspaceRequest;
+		request = m_workspaceRequest;
+	}
 	const auto reject = [&](DWORD sequence, HRESULT status) {
 		if (!guarded || !pasteKey)
 			return true;
-		m_textGuardedSequence.store(sequence);
-		PostMessageW(m_hwndcn, WM_TEXT_CLIPBOARD_RESULT, sequence, status);
+		if (!workspace)
+			m_textGuardedSequence.store(sequence);
+		PostMessageW(m_hwndcn, WM_TEXT_CLIPBOARD_RESULT, workspace ? request : sequence, status);
 		return false;
 	};
 	try {
 		Wire::Packet packet;
 		DWORD sequence = 0;
-		const HRESULT read = content ? ReadNativeClipboardContent(packet.nativeContent, sequence) :
-			ReadClipboardText(packet.text, sequence);
-		if (FAILED(read) && current && (content ? HasNativeClipboardContent() : IsClipboardFormatAvailable(CF_UNICODETEXT)))
+		const bool rich = workspace || content;
+		const bool routed = workspace && m_pApp->ReadWorkspaceClipboard(session, packet.nativeContent, sequence);
+		HRESULT read = routed ? (packet.nativeContent.empty() ? S_FALSE : S_OK) :
+			(rich ? ReadNativeClipboardContent(packet.nativeContent, sequence) : ReadClipboardText(packet.text, sequence));
+		for (unsigned attempt = 0; workspace && pasteKey && read == CLIPBRD_E_CANT_OPEN && attempt < 4; ++attempt) {
+			Sleep(8);
+			read = ReadNativeClipboardContent(packet.nativeContent, sequence);
+		}
+		if (FAILED(read) && current && (rich ? HasNativeClipboardContent() : IsClipboardFormatAvailable(CF_UNICODETEXT)))
 			return reject(current, read);
-		if (read != S_OK || !sequence || sequence == m_textPreparedSequence.load() ||
-			m_pApp->NativeClipboardFrom(session, sequence))
+		if (read != S_OK || !sequence || (!workspace && sequence == m_textPreparedSequence.load()) ||
+			(!routed && m_pApp->NativeClipboardFrom(session, sequence)))
 			return true;
 		if (GetClipboardSequenceNumber() != sequence)
 			return reject(GetClipboardSequenceNumber(), HRESULT_FROM_WIN32(ERROR_RETRY));
-		packet.command = content ? Wire::Command::NativeContentPrepare :
+		packet.command = workspace ? Wire::Command::WorkspacePrepare : content ? Wire::Command::NativeContentPrepare :
 			(guarded ? Wire::Command::NativeTextPrepare : Wire::Command::NativeTextSet);
-		packet.request = sequence;
-		packet.destination = m_textTargetSequence.load();
+		packet.request = workspace ? request : sequence;
+		if (workspace) {
+			const auto observed = m_workspaceRemoteCopy.load();
+			packet.destination = static_cast<DWORD>(observed) == sequence ? 0 : observed >> 32;
+		}
+		else
+			packet.destination = m_textTargetSequence.load();
 		packet.file = pasteKey;
 		std::vector<BYTE> frame;
 		if (!Wire::Encode(packet, frame))
@@ -542,7 +571,7 @@ bool ClientConnection::PrepareNativeClipboard(uint32_t pasteKey)
 		if (Write(reinterpret_cast<char*>(frame.data()), static_cast<int>(frame.size()), !largeFrame, true,
 			largeFrame ? 250 : 5)) {
 			m_textAttemptedSequence.store(sequence);
-			if (guarded && pasteKey)
+			if (!workspace && guarded && pasteKey)
 				m_textGuardedSequence.store(sequence);
 			return true;
 		}
@@ -555,6 +584,15 @@ bool ClientConnection::PrepareNativeClipboard(uint32_t pasteKey)
 
 void ClientConnection::TextClipboardResult(DWORD request, HRESULT status)
 {
+	if (m_workspaceClipboardSupported.load()) {
+		if (request != m_workspaceRequest || GetForegroundWindow() != m_hwndMain)
+			return;
+		const UINT message = status == DV_E_FORMATETC || status == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) ?
+			IDS_CLIPBOARD_CONTENT_UNAVAILABLE : IDS_WORKSPACE_PASTE_NOT_READY;
+		MessageBoxW(m_hwndMain, PasteText(message).c_str(),
+			PasteText(IDS_MENU_CLIPBOARD).c_str(), MB_ICONINFORMATION);
+		return;
+	}
 	if (m_textGuardedSequence.load() != request || m_textPreparedSequence.load() == request ||
 		GetClipboardSequenceNumber() != request || GetForegroundWindow() != m_hwndMain)
 		return;
@@ -572,6 +610,8 @@ void ClientConnection::DisconnectFileClipboard()
 	m_textPasteSupported.store(false);
 	m_textPrepareSupported.store(false);
 	m_nativeContentSupported.store(false);
+	m_workspaceClipboardSupported.store(false);
+	m_workspaceRemoteCopy.store(0);
 	m_textTargetSequence.store(0);
 	m_textAttemptedSequence.store(0);
 	m_textPreparedSequence.store(0);

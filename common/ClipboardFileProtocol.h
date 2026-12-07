@@ -46,6 +46,8 @@ enum class Command : uint8_t {
     NativeTextReady,
     NativeContent,
     NativeContentPrepare,
+    WorkspaceCopy,
+    WorkspacePrepare,
 };
 
 // The high bit identifies a physical scan code. Other nonzero values are X keysyms.
