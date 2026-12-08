@@ -54,6 +54,7 @@ namespace {
 		bool down = false;
 		HWND viewport = nullptr;
 		bool suppressed = false;
+		bool mirrorAlt = false;
 	};
 
 	bool ForwardFocusedKey(FocusedKeyPress& press, HWND viewport, HWND pressTarget, UINT message,
@@ -135,22 +136,23 @@ namespace {
 		const bool localShortcut = key.vkCode == VK_SCROLL || key.vkCode == VK_PACKET ||
 			key.vkCode == VK_LWIN || key.vkCode == VK_RWIN ||
 			(altDown && (key.vkCode == VK_TAB || key.vkCode == VK_ESCAPE || key.vkCode == VK_SPACE));
+		const bool captureCommand = captureSpecialKeys && (key.vkCode == VK_PAUSE || key.vkCode == VK_APPS);
 		bool forwardNewPress = viewport && LowLevelHook::ForwardsPhysicalKeys(viewport) &&
-			!captureSpecialKeys && !localShortcut;
+			!localShortcut && !captureCommand;
 		if (forwardNewPress && ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000))
 			forwardNewPress = false;
 
-		// Put physical key-downs and key-ups on the same queue. Posted modifier
-		// messages can otherwise overtake regular keyboard input.
+		// Keep modifiers and ordinary keys on one ordered route even when
+		// Scroll Lock enables the separate window commands.
 		static std::array<FocusedKeyPress, 512> physicalPresses;
 		const unsigned scan = RemoteScanCode(key.vkCode, key.scanCode & 0xff, (key.flags & LLKHF_EXTENDED) != 0);
 		const unsigned keyIndex = scan ? scan : 256 + (key.vkCode & 0xff);
 		const HWND physicalTarget = forwardNewPress ? viewport : nullptr;
-		if (ForwardFocusedKey(physicalPresses[keyIndex], viewport, physicalTarget, WM_REMOTE_PHYSICAL_KEY,
-			key, down, true)) {
-			// Windows still needs Alt for its local window switcher.
-			return altKey ? CallNextHookEx(nullptr, code, message, data) : 1;
-		}
+		auto& physicalPress = physicalPresses[keyIndex];
+		if (down && !physicalPress.down)
+			physicalPress.mirrorAlt = altKey && !captureSpecialKeys;
+		if (ForwardFocusedKey(physicalPress, viewport, physicalTarget, WM_REMOTE_PHYSICAL_KEY, key, down, true))
+			return physicalPress.mirrorAlt ? CallNextHookEx(nullptr, code, message, data) : 1;
 		if (!viewport)
 			return CallNextHookEx(nullptr, code, message, data);
 
