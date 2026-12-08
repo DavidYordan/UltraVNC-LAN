@@ -1581,6 +1581,9 @@ void ClientConnection::CreateDisplay()
 			appendLocalized(m_hPopupMenuKeyboard, MF_STRING, ID_CONN_CTLUP, IDS_L34);
 			appendLocalized(m_hPopupMenuKeyboard, MF_STRING, ID_CONN_ALTDOWN, IDS_L35);
 			appendLocalized(m_hPopupMenuKeyboard, MF_STRING, ID_CONN_ALTUP, IDS_L36);
+			AppendMenu(m_hPopupMenuKeyboard, MF_SEPARATOR, NULL, NULL);
+			appendLocalized(m_hPopupMenuKeyboard, MF_STRING, ID_CONN_MANUAL_CAPS_LOCK, IDS_MENU_MANUAL_CAPS_LOCK);
+			appendLocalized(m_hPopupMenuKeyboard, MF_STRING, ID_CONN_SEND_CAPS_LOCK, IDS_MENU_SEND_CAPS_LOCK);
 		}
 		appendLocalized(hsysmenu, MF_POPUP, (UINT_PTR)m_hPopupMenuKeyboard, IDS_MENU_KEYBOARD);
 		// Top level of the window menu, so the Ctrl+Alt+Shift+V accelerator
@@ -1656,6 +1659,23 @@ void ClientConnection::UpdateMenuItems()
 	if (m_hwndTB)
 		SendMessage(m_hwndTB, TB_ENABLEBUTTON, (WPARAM)ID_BUTTON_TYPECLIP,
 		            MAKELONG(!m_opts->m_ViewOnly, 0));
+
+	if (m_hPopupMenuKeyboard) {
+		omni_mutex_lock lock(m_inputMutex);
+		const bool inputAllowed = RemoteInputAllowed();
+		CheckMenuItem(m_hPopupMenuKeyboard, ID_CONN_MANUAL_CAPS_LOCK,
+			MF_BYCOMMAND | (m_manualCapsLock ? MF_CHECKED : MF_UNCHECKED));
+		EnableMenuItem(m_hPopupMenuKeyboard, ID_CONN_MANUAL_CAPS_LOCK,
+			MF_BYCOMMAND | (inputAllowed && LowLevelHook::IsInstalled() ? MF_ENABLED : MF_GRAYED));
+		const bool shortcut = m_manualCapsLock && !m_opts->m_NoHotKeys &&
+			LowLevelHook::ForwardsPhysicalKeys(m_hwndcn);
+		const UINT label = shortcut ? IDS_MENU_SEND_CAPS_LOCK_SHORTCUT : IDS_MENU_SEND_CAPS_LOCK;
+		wchar_t text[256]{};
+		if (!LoadStringW(m_hInstResDLL, label, text, ARRAYSIZE(text)))
+			LoadStringW(GetModuleHandleW(nullptr), label, text, ARRAYSIZE(text));
+		ModifyMenuW(m_hPopupMenuKeyboard, ID_CONN_SEND_CAPS_LOCK,
+			MF_BYCOMMAND | MF_STRING | (inputAllowed ? MF_ENABLED : MF_GRAYED), ID_CONN_SEND_CAPS_LOCK, text);
+	}
 
 	// display menu
 	CheckMenuItem(m_hPopupMenuDisplay,
@@ -4987,8 +5007,13 @@ void ClientConnection::Createdib()
 void ClientConnection::UpdateRemoteInputTarget()
 {
 	omni_mutex_lock lock(m_inputMutex);
-	const bool enabled = m_running && !m_opts->m_ViewOnly && !m_remote_mouse_disable;
-	LowLevelHook::SetRemoteInputEnabled(m_hwndcn, enabled, m_extendedKeysEnabled && !m_opts->m_JapKeyboard);
+	const bool enabled = m_inputConnectionActive && m_running && !m_opts->m_ViewOnly && !m_remote_mouse_disable;
+	if (!enabled) {
+		m_capsShortcutKey = 0;
+		m_capsShortcutPending = false;
+	}
+	LowLevelHook::SetRemoteInputEnabled(m_hwndcn, enabled,
+		m_extendedKeysEnabled && !m_opts->m_JapKeyboard, m_manualCapsLock);
 }
 
 // Close the socket and stop the connection thread.
@@ -5481,12 +5506,14 @@ void ClientConnection::ResetInputProtocol()
 	m_wheelInput.Reset();
 	m_extendedKeysEnabled = false;
 	m_extendedKeysDown.fill(std::nullopt);
+	m_capsShortcutKey = 0;
+	m_capsShortcutPending = false;
 	m_virtualDisplayFollowSupported.store(false);
 	m_requestedVirtualSize = {};
 	LowLevelHook::SetRemoteInputEnabled(m_hwndcn, false);
 }
 
-bool ClientConnection::WheelInputAllowed() const
+bool ClientConnection::RemoteInputAllowed() const
 {
 	return m_inputConnectionActive && m_running && !m_opts->m_ViewOnly && !m_remote_mouse_disable &&
 		!(m_pFileTransfer->m_fFileTransferRunning &&
@@ -5498,7 +5525,7 @@ void ClientConnection::SetWheelSupport(WPARAM generation, bool enabled)
 	omni_mutex_lock lock(m_inputMutex);
 	if (!m_inputConnectionActive || generation != m_inputGeneration) return;
 	m_wheelInput.SetPrecise(enabled);
-	if (enabled && m_wheelInput.HasPending() && WheelInputAllowed()) {
+	if (enabled && m_wheelInput.HasPending() && RemoteInputAllowed()) {
 		FlushThrottledMouseMove();
 		m_wheelInput.FlushPending([this](bool precise, unsigned axis, int delta) {
 			SendWheelEvent(precise, axis, delta);
@@ -5510,7 +5537,7 @@ void ClientConnection::SetWheelSupport(WPARAM generation, bool enabled)
 void ClientConnection::ProcessMouseWheel(unsigned axis, int delta)
 {
 	omni_mutex_lock lock(m_inputMutex);
-	if (!delta || !WheelInputAllowed()) return;
+	if (!delta || !RemoteInputAllowed()) return;
 	// Put a previously throttled move before the wheel, using its scaled position.
 	FlushThrottledMouseMove();
 	m_wheelInput.Process(axis, delta, [this](bool precise, unsigned axis, int delta) {
@@ -5611,7 +5638,7 @@ void ClientConnection::EnableExtendedKeys(WPARAM generation)
 	m_keymap->ReleaseAllKeys(this);
 	m_extendedKeysEnabled = true;
 	LowLevelHook::SetRemoteInputEnabled(m_hwndcn,
-		m_running && !m_opts->m_ViewOnly && !m_remote_mouse_disable, !m_opts->m_JapKeyboard);
+		m_running && !m_opts->m_ViewOnly && !m_remote_mouse_disable, !m_opts->m_JapKeyboard, m_manualCapsLock);
 	vnclog.Print(3, _T("Extended keyboard events negotiated\n"));
 	FlushWriteQueue(true, 5);
 }
@@ -5629,12 +5656,20 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 		return false;
 
 	const bool down = (keyData & (1u << 31)) == 0;
+	if (keycode == m_capsShortcutKey) {
+		if (!down) {
+			m_capsShortcutKey = 0;
+			FinishCapsShortcut();
+		}
+		return true;
+	}
 	auto& held = m_extendedKeysDown[keycode];
 	if (!down) {
 		if (held) {
 			SendExtendedKey(keycode, *held, false);
 			held.reset();
 		}
+		FinishCapsShortcut();
 		return true;
 	}
 	if (m_remote_mouse_disable || (m_pFileTransfer->m_fFileTransferRunning &&
@@ -5653,6 +5688,14 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 			modifiers |= FSHIFT;
 		if (m_extendedKeysDown[0x38] || m_extendedKeysDown[0xb8])
 			modifiers |= FALT;
+		// Require left Alt so AltGr remains available to the target layout.
+		if (m_manualCapsLock && !m_opts->m_NoHotKeys && virtKey == 'K' &&
+			modifiers == (FCONTROL | FALT) && !m_extendedKeysDown[0xb8] &&
+			GetForegroundWindow() == m_hwndMain && GetFocus() == m_hwndcn) {
+			m_capsShortcutKey = keycode;
+			m_capsShortcutPending = true;
+			return true;
+		}
 		if (!m_opts->m_NoHotKeys && TheAccelKeys.DispatchPhysicalShortcut(m_hwndMain, virtKey, modifiers))
 			return true;
 		if (!(modifiers & FALT) && ((virtKey == 'V' && (modifiers & FCONTROL)) ||
@@ -5697,9 +5740,39 @@ void ClientConnection::SendExtendedKey(unsigned keycode, CARD32 keysym, bool dow
 	WriteExactQueue_timeout(reinterpret_cast<char*>(&event), sizeof(event), event.type, 5);
 }
 
+void ClientConnection::FinishCapsShortcut()
+{
+	if (!m_capsShortcutPending || m_capsShortcutKey ||
+		m_extendedKeysDown[0x1d] || m_extendedKeysDown[0x9d] ||
+		m_extendedKeysDown[0x38] || m_extendedKeysDown[0xb8] ||
+		m_extendedKeysDown[0x2a] || m_extendedKeysDown[0x36])
+		return;
+
+	// The target should treat this as a standalone Caps Lock press.
+	m_capsShortcutPending = false;
+	if (m_manualCapsLock && !m_opts->m_NoHotKeys &&
+		GetForegroundWindow() == m_hwndMain && GetFocus() == m_hwndcn)
+		SendRemoteCapsLock();
+}
+
+void ClientConnection::SendRemoteCapsLock()
+{
+	if (!RemoteInputAllowed() || m_extendedKeysDown[0x3a])
+		return;
+	if (m_extendedKeysEnabled && !m_opts->m_JapKeyboard) {
+		SendExtendedKey(0x3a, XK_Caps_Lock, true);
+		SendExtendedKey(0x3a, XK_Caps_Lock, false);
+	} else {
+		SendKeyEvent(XK_Caps_Lock, true);
+		SendKeyEvent(XK_Caps_Lock, false);
+	}
+}
+
 void ClientConnection::ReleaseRemoteKeys()
 {
 	omni_mutex_lock lock(m_inputMutex);
+	m_capsShortcutKey = 0;
+	m_capsShortcutPending = false;
 	m_keymap->ReleaseAllKeys(this);
 	for (unsigned keycode = 0; keycode < m_extendedKeysDown.size(); ++keycode) {
 		auto& held = m_extendedKeysDown[keycode];
@@ -9245,6 +9318,25 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 						// Request a full-screen update
 						//adzm 2010-09
 						_this->SendFullFramebufferUpdateRequest(false);
+						return 0;
+
+					case ID_CONN_MANUAL_CAPS_LOCK:
+						{
+							omni_mutex_lock lock(_this->m_inputMutex);
+							if (!_this->RemoteInputAllowed() || !LowLevelHook::IsInstalled())
+								return 0;
+							_this->m_manualCapsLock = !_this->m_manualCapsLock;
+							_this->m_capsShortcutPending = false;
+						}
+						_this->UpdateRemoteInputTarget();
+						return 0;
+
+					case ID_CONN_SEND_CAPS_LOCK:
+						{
+							omni_mutex_lock lock(_this->m_inputMutex);
+							_this->SendRemoteCapsLock();
+							_this->FlushWriteQueue(true, 5);
+						}
 						return 0;
 
 					case ID_VK_LWINDOWN:

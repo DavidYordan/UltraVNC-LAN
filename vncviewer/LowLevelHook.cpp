@@ -20,6 +20,8 @@
 
 namespace {
 	const wchar_t remoteInputProperty[] = L"UltraVNC-LAN.RemoteInput";
+	constexpr INT_PTR physicalKeyInput = 2;
+	constexpr INT_PTR manualCapsInput = 4;
 	HANDLE hookThread = nullptr;
 	DWORD hookThreadId = 0;
 	std::atomic<bool> hookInstalled{false};
@@ -40,6 +42,7 @@ namespace {
 		GUITHREADINFO info = {};
 		info.cbSize = sizeof(info);
 		if (!GetGUIThreadInfo(thread, &info) || !info.hwndFocus ||
+			(info.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE)) ||
 			GetAncestor(info.hwndFocus, GA_ROOT) != foreground ||
 			!GetPropW(info.hwndFocus, remoteInputProperty))
 			return nullptr;
@@ -54,22 +57,19 @@ namespace {
 	};
 
 	bool ForwardFocusedKey(FocusedKeyPress& press, HWND viewport, HWND pressTarget, UINT message,
-		const KBDLLHOOKSTRUCT& key, bool down, bool allowRepeat, InjectedLockTaps* lockTaps = nullptr)
+		const KBDLLHOOKSTRUCT& key, bool down, bool allowRepeat, bool suppress = false)
 	{
 		const bool freshPress = down && !press.down;
-		const bool injected = (key.flags & LLKHF_INJECTED) != 0;
 		press.down = down;
 
 		if (freshPress) {
 			press.viewport = pressTarget;
-			press.suppressed = lockTaps && injected && lockTaps->Repeats(pressTarget, key.time);
+			press.suppressed = suppress;
 		}
 
 		const HWND destination = press.viewport;
 		const bool suppressed = press.suppressed;
 		if (!down) {
-			if (lockTaps)
-				lockTaps->Released(injected && destination == viewport ? destination : nullptr, key.time);
 			press.viewport = nullptr;
 			press.suppressed = false;
 		}
@@ -114,7 +114,6 @@ namespace {
 		static FocusedKeyPress printScreen;
 		static FocusedKeyPress capsLock;
 		static FocusedKeyPress numLock;
-		static InjectedLockTaps capsTaps;
 		FocusedKeyPress* press = nullptr;
 		switch (key.vkCode) {
 		case VK_SNAPSHOT: press = &printScreen; break;
@@ -122,8 +121,10 @@ namespace {
 		case VK_NUMLOCK: press = &numLock; break;
 		}
 		if (press) {
+			const bool suppress = viewport && key.vkCode == VK_CAPITAL && (key.flags & LLKHF_INJECTED) &&
+				(reinterpret_cast<INT_PTR>(GetPropW(viewport, remoteInputProperty)) & manualCapsInput);
 			if (ForwardFocusedKey(*press, viewport, viewport, static_cast<UINT>(message), key, down,
-				key.vkCode == VK_SNAPSHOT, key.vkCode == VK_CAPITAL ? &capsTaps : nullptr))
+				key.vkCode == VK_SNAPSHOT, suppress))
 				return 1;
 			return CallNextHookEx(nullptr, code, message, data);
 		}
@@ -250,12 +251,19 @@ void LowLevelHook::Release()
 	hookThreadId = 0;
 }
 
-void LowLevelHook::SetRemoteInputEnabled(HWND viewport, bool enabled, bool physicalKeys)
+bool LowLevelHook::IsInstalled()
+{
+	return hookInstalled.load();
+}
+
+void LowLevelHook::SetRemoteInputEnabled(HWND viewport, bool enabled, bool physicalKeys, bool manualCapsLock)
 {
 	if (!viewport)
 		return;
 	if (enabled) {
-		const INT_PTR mode = physicalKeys && hookInstalled ? 2 : 1;
+		INT_PTR mode = physicalKeys && hookInstalled ? physicalKeyInput : 1;
+		if (manualCapsLock && hookInstalled)
+			mode |= manualCapsInput;
 		SetPropW(viewport, remoteInputProperty, reinterpret_cast<HANDLE>(mode));
 	} else {
 		RemovePropW(viewport, remoteInputProperty);
@@ -264,5 +272,5 @@ void LowLevelHook::SetRemoteInputEnabled(HWND viewport, bool enabled, bool physi
 
 bool LowLevelHook::ForwardsPhysicalKeys(HWND viewport)
 {
-	return GetPropW(viewport, remoteInputProperty) == reinterpret_cast<HANDLE>(2);
+	return (reinterpret_cast<INT_PTR>(GetPropW(viewport, remoteInputProperty)) & physicalKeyInput) != 0;
 }

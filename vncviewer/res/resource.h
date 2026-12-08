@@ -715,7 +715,12 @@
 #define IDS_MOVE_TO_NEXT_MONITOR         50441
 #define IDS_CLIPBOARD_CONTENT_UNAVAILABLE 50442
 #define IDS_WORKSPACE_PASTE_NOT_READY    50443
+#define IDS_MENU_MANUAL_CAPS_LOCK        50444
+#define IDS_MENU_SEND_CAPS_LOCK          50445
+#define IDS_MENU_SEND_CAPS_LOCK_SHORTCUT 50446
 #define ID_FILE_PASTE                    50992
+#define ID_CONN_MANUAL_CAPS_LOCK         50993
+#define ID_CONN_SEND_CAPS_LOCK           50994
 
 // Next default values for new objects
 // 

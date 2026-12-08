@@ -51,32 +51,13 @@ inline unsigned RemoteScanCode(unsigned virtualKey, unsigned scan, bool extended
     return code && code < 0x7f ? PhysicalScanCode(code, (mapped & 0xff00) == 0xe000) : 0;
 }
 
-class InjectedLockTaps
-{
-public:
-    bool Repeats(HWND destination, DWORD time) const
-    {
-        // An upstream remote control can resend a complete tap to reconcile
-        // the local state of a lock key consumed by the focused Viewer.
-        return viewport_ && destination == viewport_ && time - release_ <= 90;
-    }
-
-    void Released(HWND destination, DWORD time)
-    {
-        viewport_ = destination;
-        release_ = time;
-    }
-
-private:
-    HWND viewport_ = nullptr;
-    DWORD release_ = 0;
-};
-
 class LowLevelHook
 {
 public:
 	static void Initialize(HINSTANCE instance);
 	static void Release();
-	static void SetRemoteInputEnabled(HWND viewport, bool enabled, bool physicalKeys = false);
+	static bool IsInstalled();
+	static void SetRemoteInputEnabled(HWND viewport, bool enabled, bool physicalKeys = false,
+		bool manualCapsLock = false);
 	static bool ForwardsPhysicalKeys(HWND viewport);
 };

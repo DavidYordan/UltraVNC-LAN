@@ -299,7 +299,7 @@ private:
 	bool ProcessPointerEvent(int x, int y, DWORD keyflags, UINT msg);
  	void SubProcessPointerEvent(int x, int y, DWORD keyflags);
 	void ProcessMouseWheel(unsigned axis, int delta);
-	bool WheelInputAllowed() const;
+	bool RemoteInputAllowed() const;
 	void SendWheelEvent(bool precise, unsigned axis, int delta);
 	void SetWheelSupport(WPARAM generation, bool enabled);
 	void ResetInputProtocol();
@@ -309,9 +309,14 @@ private:
 	bool m_inputConnectionActive; // Protected by m_inputMutex.
 	bool m_extendedKeysEnabled = false;
 	std::array<std::optional<CARD32>, 256> m_extendedKeysDown;
+	bool m_manualCapsLock = false;
+	unsigned m_capsShortcutKey = 0;
+	bool m_capsShortcutPending = false;
 	void EnableExtendedKeys(WPARAM generation);
 	bool ProcessExtendedKey(int virtKey, DWORD keyData);
 	void SendExtendedKey(unsigned keycode, CARD32 keysym, bool down);
+	void FinishCapsShortcut();
+	void SendRemoteCapsLock();
 	void ReleaseRemoteKeys();
 	void SendPointerEvent(int x, int y, int buttonMask);
     void ProcessKeyEvent(int virtkey, DWORD keyData);
