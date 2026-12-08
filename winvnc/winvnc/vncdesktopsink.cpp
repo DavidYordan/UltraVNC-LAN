@@ -413,6 +413,10 @@ DesktopWndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 		_this->m_server->NoteClipboardChange();
 		return 0;
 
+	case WM_RENDERFORMAT:
+		_this->m_server->RenderManagedClipboard(hwnd, static_cast<UINT>(wParam));
+		return 0;
+
 	case WM_DRAWCLIPBOARD:
 		// adzm - 2010-07 - Fix clipboard hangs
 		if (_this->can_be_hooked && !_this->m_settingClipboardViewer &&

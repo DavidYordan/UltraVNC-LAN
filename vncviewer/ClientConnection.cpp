@@ -4886,6 +4886,7 @@ void ClientConnection::SetFormatAndEncodings()
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardTextPrepareV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardContentV1);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardWorkspaceV1);
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardWorkspaceV2);
 		if (!m_Is_Listening && m_connectionType == DIRECT_TCP)
 			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingClipboardChannelV1);
 	}
@@ -5698,7 +5699,7 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 		}
 		if (!m_opts->m_NoHotKeys && TheAccelKeys.DispatchPhysicalShortcut(m_hwndMain, virtKey, modifiers))
 			return true;
-		if (!(modifiers & FALT) && ((virtKey == 'V' && (modifiers & FCONTROL)) ||
+		if (!m_workspaceSyncSupported.load() && !(modifiers & FALT) && ((virtKey == 'V' && (modifiers & FCONTROL)) ||
 			(virtKey == VK_INSERT && (modifiers & FSHIFT) && !(modifiers & FCONTROL))) &&
 			!PrepareNativeClipboard(ClipboardFiles::Wire::PhysicalPasteKey | keycode))
 			return true;
@@ -5800,7 +5801,7 @@ inline void ClientConnection::ProcessKeyEvent(int virtKey, DWORD keyData)
     }
 	const bool down = ((keyData & 0x80000000l) == 0);
 	m_prepareLegacyPaste = false;
-	if (down && !(keyData & (1u << 30)) && !(GetKeyState(VK_MENU) & 0x8000)) {
+	if (!m_workspaceSyncSupported.load() && down && !(keyData & (1u << 30)) && !(GetKeyState(VK_MENU) & 0x8000)) {
 		const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
 		const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 		m_prepareLegacyPaste = (virtKey == 'V' && control) || (virtKey == VK_INSERT && shift && !control);
@@ -7630,6 +7631,10 @@ void ClientConnection::ReadServerState(ULONG_PTR inputGeneration)
 	case rfbClipboardWorkspaceState:
 		m_workspaceClipboardSupported.store(value == rfbServerState_Enabled);
 		break;
+	case rfbClipboardWorkspaceSyncState:
+		m_workspaceSyncSupported.store(value == rfbServerState_Enabled);
+		PostMessageW(m_hwndcn, WM_WORKSPACE_CLIPBOARD_FOCUS, 0, 0);
+		break;
 
     default:
         vnclog.Print(1, _T("Ignoring unsupported state %u"), state);
@@ -9049,9 +9054,13 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 			case WM_ACTIVATE:
 				if (LOWORD(wParam) != WA_INACTIVE && _this->m_hwndcn) {
 					PostMessageW(_this->m_hwndcn, WM_SHARE_PASTE, 0, 0);
-					if (lParam && !_this->m_trackingRemotePointer)
+					if (_this->m_workspaceSyncSupported.load())
+						PostMessageW(_this->m_hwndcn, WM_WORKSPACE_CLIPBOARD_FOCUS, 0, 0);
+					else if (lParam && !_this->m_trackingRemotePointer)
 						PostMessageW(_this->m_hwndcn, WM_PREPARE_TEXT_CLIPBOARD, 0, 0);
 				}
+				else
+					_this->UpdateWorkspaceClipboardFocus(false);
 				break;
 			case WM_GETMINMAXINFO:
 				if (_this->UsesAdaptiveViewport()) {
@@ -9590,6 +9599,7 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 					case ID_ENABLE_CLIPBOARD:
 						_this->m_opts->m_DisableClipboard = !_this->m_opts->m_DisableClipboard;
 						_this->UpdateRemoteClipboardCaps();
+							_this->UpdateWorkspaceClipboardFocus(true);
 
 						if (!_this->m_opts->m_ViewOnly && !_this->m_opts->m_DisableClipboard) {
 							_this->UpdateRemoteClipboard(); // update the clipboard if we are no longer view only and the clipboard is enabled
@@ -10372,6 +10382,9 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 				_this->PrepareNativeClipboard();
 				_this->FlushWriteQueue(true, 5);
 				return 0;
+			case WM_WORKSPACE_CLIPBOARD_FOCUS:
+				_this->UpdateWorkspaceClipboardFocus(true);
+				return 0;
 			case WM_TEXT_CLIPBOARD_RESULT:
 				_this->TextClipboardResult(static_cast<DWORD>(wParam), static_cast<HRESULT>(lParam));
 				return 0;
@@ -10512,8 +10525,8 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 #endif
 					if (iMsg == WM_LBUTTONDOWN || iMsg == WM_MBUTTONDOWN || iMsg == WM_RBUTTONDOWN)
 						_this->m_pApp->NoteNativeClipboardInput(hwnd, _this->FileClipboardSession());
-					if (iMsg == WM_LBUTTONDOWN ||
-						(iMsg == WM_RBUTTONDOWN && _this->m_workspaceClipboardSupported.load()))
+					if (!_this->m_workspaceSyncSupported.load() && (iMsg == WM_LBUTTONDOWN ||
+						(iMsg == WM_RBUTTONDOWN && _this->m_workspaceClipboardSupported.load())))
 						_this->PrepareNativeClipboard();
 					if (_this->UsesAdaptiveViewport() &&
 						(iMsg == WM_LBUTTONDOWN || iMsg == WM_MBUTTONDOWN || iMsg == WM_RBUTTONDOWN))
@@ -10592,6 +10605,7 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 
 			case WM_SETFOCUS:
 				TheAccelKeys.SetWindowHandle(_this->m_opts->m_NoHotKeys ? nullptr : _this->m_hwndMain);
+				_this->UpdateWorkspaceClipboardFocus(true);
 				if (_this->InFullScreenMode())
 				{
 					//HWND handleW1 = FindWindow("Shell_traywnd", "");
@@ -10604,6 +10618,7 @@ LRESULT CALLBACK ClientConnection::WndProchwnd(HWND hwnd, UINT iMsg, WPARAM wPar
 				// Cacnel modifiers when we lose focus
 			case WM_KILLFOCUS:
 				{
+					_this->UpdateWorkspaceClipboardFocus(false);
 					if (!_this->m_running) return 0;
 					if (_this->InFullScreenMode())
 						SetWindowPos(hwnd, HWND_TOP, 0,0,100,100, SWP_NOMOVE | SWP_NOSIZE| SWP_NOACTIVATE);

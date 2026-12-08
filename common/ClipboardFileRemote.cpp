@@ -123,6 +123,19 @@ bool RemoteSession::Refresh()
     return Transmit(Wire::Packet{});
 }
 
+bool RemoteSession::PublishClipboard(uint32_t version, uint32_t expected, uint32_t pending,
+    const std::shared_ptr<const NativeClipboardData>& content)
+{
+    Wire::Packet packet;
+    packet.command = Wire::Command::WorkspacePublish;
+    packet.request = version;
+    packet.destination = expected;
+    packet.length = pending;
+    if (content)
+        packet.nativeContent = *content;
+    return Transmit(packet);
+}
+
 void RemoteSession::RemoveOffer(uint64_t id)
 {
     offers_.erase(std::remove_if(offers_.begin(), offers_.end(), [id](const ReceivedOffer& offer) {

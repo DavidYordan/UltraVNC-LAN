@@ -389,6 +389,110 @@ void TestNativeClipboardContent(HWND window)
     CHECK_FILE(!Wire::Encode(update, frame));
 }
 
+void TestWorkspaceNativeFormats(HWND window)
+{
+    const auto textFormat = NativeFormatBit(NativeFormat::Unicode);
+    const auto htmlFormat = NativeFormatBit(NativeFormat::Html);
+    const UINT html = RegisterClipboardFormatW(L"HTML Format");
+    const wchar_t text[] = L"First native paste \u4e2d\u6587";
+    const char markup[] = "<b>First native paste</b>";
+
+    NativeClipboardCapture capture;
+    capture.Start(ClipboardStamp{});
+    PutClipboardData(window, CF_UNICODETEXT, text, sizeof(text), true);
+    PutClipboardData(window, html, markup, sizeof(markup), false);
+    CHECK_FILE(capture.Observe(ClipboardStamp{}));
+    const auto revision = capture.Revision().id;
+    CHECK_FILE(capture.Revision().pending == (textFormat | htmlFormat));
+    CHECK_FILE(capture.Read() && capture.Revision().pending == htmlFormat);
+    CHECK_FILE(capture.Revision().content->front().format == NativeFormat::Unicode);
+    CHECK_FILE(capture.Read() && !capture.Revision().pending && capture.Revision().id == revision);
+    CHECK_FILE(capture.Revision().content->size() == 2);
+
+    // A source may claim Unicode without supplying it when asked.
+    PutClipboardData(window, html, markup, sizeof(markup), true);
+    CHECK_FILE(OpenClipboard(window));
+    SetClipboardData(CF_UNICODETEXT, nullptr);
+    CloseClipboard();
+    NativeClipboardRead read;
+    NativeClipboardData data;
+    DWORD sequence = 0;
+    CHECK_FILE(ReadNativeClipboardContent(data, sequence, &read) == E_PENDING);
+    CHECK_FILE(read.advertised == (textFormat | htmlFormat) && read.pending == textFormat && data.empty());
+
+    Wire::Packet notice;
+    notice.command = Wire::Command::WorkspaceUpdate;
+    notice.request = revision;
+    notice.length = textFormat;
+    const auto observed = RoundTrip(notice);
+    CHECK_FILE(observed.request == revision && observed.length == textFormat && observed.nativeContent.empty());
+    Wire::Packet publish;
+    publish.command = Wire::Command::WorkspacePublish;
+    publish.request = 7;
+    publish.destination = observed.request;
+    publish.length = observed.length;
+    const auto pending = RoundTrip(publish);
+    CHECK_FILE(Wire::IsSourceRequest(pending.command) && pending.destination == revision && pending.length == textFormat);
+    publish.length = 0;
+    publish.nativeContent = NativeTextContent(text);
+    const auto complete = RoundTrip(publish);
+    CHECK_FILE(complete.nativeContent.size() == 1 && complete.nativeContent.front().bytes == publish.nativeContent.front().bytes);
+    std::vector<BYTE> frame;
+    publish.length = NativeFormatMask + 1;
+    CHECK_FILE(!Wire::Encode(publish, frame));
+    Wire::Packet status;
+    status.command = Wire::Command::WorkspacePublished;
+    status.request = publish.request;
+    status.error = CLIPBRD_E_CANT_OPEN;
+    CHECK_FILE(RoundTrip(status).error == status.error);
+
+    struct Fixture {
+        NativeClipboardPayload payload;
+        HANDLE requested = nullptr;
+        static LRESULT CALLBACK Procedure(HWND owner, UINT message, WPARAM wParam, LPARAM lParam)
+        {
+            if (message == WM_NCCREATE) {
+                const auto create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+                SetWindowLongPtrW(owner, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+            } else if (message == WM_RENDERFORMAT) {
+                const auto fixture = reinterpret_cast<Fixture*>(GetWindowLongPtrW(owner, GWLP_USERDATA));
+                SetEvent(fixture->requested);
+                fixture->payload.Render(static_cast<UINT>(wParam));
+                return 0;
+            }
+            return DefWindowProcW(owner, message, wParam, lParam);
+        }
+    } fixture;
+    fixture.requested = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CHECK_FILE(fixture.requested);
+    WNDCLASSW ownerClass{};
+    ownerClass.lpfnWndProc = Fixture::Procedure;
+    ownerClass.hInstance = GetModuleHandleW(nullptr);
+    ownerClass.lpszClassName = L"UltraVncTestDeferredClipboard";
+    CHECK_FILE(RegisterClassW(&ownerClass));
+    const HWND owner = CreateWindowExW(0, ownerClass.lpszClassName, nullptr, 0, 0, 0, 0, 0,
+        HWND_MESSAGE, nullptr, ownerClass.hInstance, &fixture);
+    const HWND edit = CreateWindowExW(0, L"EDIT", nullptr, WS_CHILD | ES_MULTILINE, 0, 0, 80, 40,
+        window, nullptr, ownerClass.hInstance, nullptr);
+    CHECK_FILE(owner && edit);
+    fixture.payload.Update({}, pending.length);
+    CHECK_FILE(PublishNativeClipboardContent(owner, {}, ClipboardStamp{}, [] { return true; },
+        nullptr, pending.length) == S_OK);
+    auto contents = std::make_shared<const NativeClipboardData>(complete.nativeContent);
+    std::thread finish([&] {
+        if (WaitForSingleObject(fixture.requested, 1000) == WAIT_OBJECT_0)
+            fixture.payload.Update(contents, 0);
+    });
+    SendMessageW(edit, WM_PASTE, 0, 0);
+    finish.join();
+    wchar_t pasted[64]{};
+    GetWindowTextW(edit, pasted, ARRAYSIZE(pasted));
+    CHECK_FILE(std::wstring(pasted) == text);
+    DestroyWindow(edit);
+    DestroyWindow(owner);
+    CloseHandle(fixture.requested);
+}
+
 void TestWorkspaceClipboard(HWND window)
 {
     // Unsolicited bookkeeping must not look like a reply to an application's paste.
@@ -1428,6 +1532,7 @@ int TestClipboardFilesInWindowStation()
     TestWindowsClipboard(owner, scratch);
     TestNativeText(owner);
     TestNativeClipboardContent(owner);
+    TestWorkspaceNativeFormats(owner);
     TestWorkspaceClipboard(owner);
     TestExplorerPaste(owner, scratch, false);
     const ScratchDirectory withNewClipboard;

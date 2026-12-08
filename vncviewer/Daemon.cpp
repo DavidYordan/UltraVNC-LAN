@@ -31,6 +31,7 @@ namespace {
 	constexpr wchar_t WorkspaceProperty[] = L"UltraVNC-LAN.Workspace.v1";
 	constexpr ULONG_PTR WorkspaceRequest = 0x554c5753;
 	constexpr UINT OpenWorkspaceConnection = WM_APP + 43;
+	constexpr UINT ClipboardUnavailable = WM_APP + 61;
 }
 
 extern wchar_t sz_I1[64];
@@ -216,6 +217,19 @@ HWND Daemon::FindWorkspace()
 	return nullptr;
 }
 
+void Daemon::NotifyClipboardUnavailable()
+{
+	HWND window = nullptr;
+	while ((window = FindWindowExW(nullptr, window, DAEMON_CLASS_NAME, nullptr))) {
+		DWORD process = 0;
+		GetWindowThreadProcessId(window, &process);
+		if (process == GetCurrentProcessId()) {
+			PostMessageW(window, ClipboardUnavailable, 0, 0);
+			return;
+		}
+	}
+}
+
 std::wstring Daemon::WorkspaceProfilePath(const std::wstring& profile)
 {
 	// The receiver accepts names of locally managed connection profiles.
@@ -309,6 +323,19 @@ LRESULT CALLBACK Daemon::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lPa
     Daemon *_this = helper::SafeGetWindowUserData<Daemon>(hwnd);
 
 	switch (iMsg) {
+
+	case ClipboardUnavailable:
+		if (_this) {
+			NOTIFYICONDATAW notice{sizeof(notice)};
+			notice.hWnd = hwnd;
+			notice.uID = IDR_TRAY;
+			notice.uFlags = NIF_INFO;
+			notice.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+			LoadStringW(m_hInstResDLL, IDS_MENU_CLIPBOARD, notice.szInfoTitle, ARRAYSIZE(notice.szInfoTitle));
+			if (LoadStringW(m_hInstResDLL, IDS_CLIPBOARD_SYNC_UNAVAILABLE, notice.szInfo, ARRAYSIZE(notice.szInfo)))
+				Shell_NotifyIconW(NIM_MODIFY, &notice);
+		}
+		return 0;
 
 	case WM_COPYDATA:
 	{

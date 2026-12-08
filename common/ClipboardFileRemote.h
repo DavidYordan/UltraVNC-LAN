@@ -36,6 +36,8 @@ public:
     void EnableMove(bool enabled);
     bool CanMove() const;
     bool IsConnected() const;
+    bool PublishClipboard(uint32_t version, uint32_t expected, uint32_t pending,
+        const std::shared_ptr<const NativeClipboardData>& content);
     // Runs on a worker. There is only one outstanding read per paste.
     HRESULT PasteFrom(const std::shared_ptr<RemoteSession>& source, uint64_t offer,
         const std::function<bool()>& cancelled, const std::function<void(DWORD)>& supplied = {},

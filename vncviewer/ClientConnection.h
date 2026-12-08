@@ -98,6 +98,7 @@ extern const UINT FileTransferSendPacketMessage;
 #define WM_SHARE_PASTE (WM_USER + 104)
 #define WM_NATIVE_CLIPBOARD (WM_APP + 43)
 #define WM_PREPARE_TEXT_CLIPBOARD (WM_APP + 44)
+#define WM_WORKSPACE_CLIPBOARD_FOCUS (WM_APP + 58)
 #define WM_TEXT_CLIPBOARD_RESULT (WM_APP + 45)
 #define WM_NATIVE_CURSOR (WM_USER + 105)
 #define WM_EXTENDED_KEY_SUPPORT (WM_USER + 106)
@@ -587,6 +588,8 @@ private:
 	std::atomic<bool> m_textPrepareSupported{false};
 	std::atomic<bool> m_nativeContentSupported{false};
 	std::atomic<bool> m_workspaceClipboardSupported{false};
+	std::atomic<bool> m_workspaceSyncSupported{false};
+	void UpdateWorkspaceClipboardFocus(bool focused);
 	std::atomic<uint32_t> m_workspacePendingCopy{0};
 	std::atomic<uint64_t> m_workspaceRemoteCopy{0}; // peer copy revision and controller's pre-publication sequence
 	uint32_t m_workspaceRequest = 0;

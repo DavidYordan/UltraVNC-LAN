@@ -27,6 +27,7 @@ public:
 	virtual ~Daemon();
 	static LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam);
 	static HWND FindWorkspace();
+	static void NotifyClipboardUnavailable();
 	static bool SubmitWorkspaceRequest(HWND workspace, const std::wstring& profile);
 	static std::wstring WorkspaceProfilePath(const std::wstring& profile);
 protected:

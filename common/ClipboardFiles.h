@@ -27,6 +27,11 @@ struct ClipboardPaths {
 
 enum class NativeFormat : uint8_t { Unicode = 1, Html, RichText, Dib, DibV5, Png };
 constexpr size_t NativeFormatCount = static_cast<size_t>(NativeFormat::Png);
+constexpr uint32_t NativeFormatBit(NativeFormat format)
+{
+    return 1u << (static_cast<unsigned>(format) - 1);
+}
+constexpr uint32_t NativeFormatMask = (1u << NativeFormatCount) - 1;
 
 struct NativeClipboardEntry {
     NativeFormat format;

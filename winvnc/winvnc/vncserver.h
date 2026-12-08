@@ -49,6 +49,7 @@ class VirtualDisplay;
 // adzm - 2010-07 - Extended clipboard
 #include "common/Clipboard.h"
 #include "common/ClipboardFiles.h"
+namespace ClipboardFiles { class NativeClipboardPayload; }
 
 // Define a datatype to handle lists of windows we wish to notify
 typedef std::list<HWND> vncNotifyList;
@@ -159,7 +160,11 @@ public:
 	//virtual void UpdateClipText(const char* text);
 	virtual void UpdateClipTextEx(HWND hwndOwner, vncClient* excludeClient = NULL);
 	HRESULT SetManagedClipboardContent(const ClipboardFiles::NativeClipboardData& content, DWORD expectedSequence, HWND expectedOwner,
-		DWORD* publishedSequence = nullptr);
+		DWORD* publishedSequence = nullptr, DWORD pending = 0,
+		std::shared_ptr<ClipboardFiles::NativeClipboardPayload> payload = {});
+	void RenderManagedClipboard(HWND window, UINT format);
+	bool HasClipboardPayload(const std::shared_ptr<ClipboardFiles::NativeClipboardPayload>& payload) const;
+	HRESULT ClearManagedClipboard(DWORD sequence, HWND owner);
 	void NoteClipboardChange();
 	uint64_t ClipboardVersion() const { return m_clipboardVersion.load(); }
 	virtual void UpdatePalette(bool lock);
@@ -325,6 +330,7 @@ protected:
 	// The client lists - list of clients being authorised and ones
 	// already authorised
 	std::atomic<uint64_t> m_clipboardVersion{0};
+	std::shared_ptr<ClipboardFiles::NativeClipboardPayload> m_clipboardPayload;
 	vncClientList		m_unauthClients;
 	vncClientList		m_authClients;
 	vncClient			*m_clientmap[MAX_CLIENTS];

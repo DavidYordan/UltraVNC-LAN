@@ -28,7 +28,10 @@ class VNCviewerApp;
 #include <vector>
 
 class ClientConnection;
-namespace ClipboardFiles { class RemoteSession; }
+namespace ClipboardFiles {
+class RemoteSession;
+namespace Wire { struct Packet; }
+}
 
 class VNCviewerApp {
 public:
@@ -60,6 +63,10 @@ public:
 	HRESULT ReadWorkspaceClipboard(const std::shared_ptr<ClipboardFiles::RemoteSession>& target,
 		ClipboardFiles::NativeClipboardData& content, DWORD& sequence, bool waitForCopy);
 	bool NativeClipboardFrom(const std::shared_ptr<ClipboardFiles::RemoteSession>& source, DWORD sequence);
+	void SetClipboardWorkspaceFocus(const std::shared_ptr<ClipboardFiles::RemoteSession>& session, bool focused);
+	void UpdateClipboardWorkspace(const std::shared_ptr<ClipboardFiles::RemoteSession>& session,
+		ClipboardFiles::Wire::Packet packet);
+	void RemoveClipboardWorkspacePeer(const std::shared_ptr<ClipboardFiles::RemoteSession>& session);
 	
 	VNCOptions m_options;
 	HINSTANCE  m_instance;
@@ -72,6 +79,9 @@ private:
 	struct NativeClipboard;
 	std::mutex m_nativeClipboardMutex;
 	std::unique_ptr<NativeClipboard> m_nativeClipboard;
+	struct ClipboardWorkspace;
+	std::mutex m_clipboardWorkspaceMutex;
+	std::unique_ptr<ClipboardWorkspace> m_clipboardWorkspace;
 	struct LocalShares;
 	std::shared_ptr<ClipboardFiles::RemoteSession> LocalFileShares();
 	std::mutex m_localSharesMutex;

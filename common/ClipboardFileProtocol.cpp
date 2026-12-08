@@ -35,13 +35,14 @@ public:
         }
     }
 
-    bool Content(const NativeClipboardData& content)
+    bool Content(const NativeClipboardData& content, size_t count)
     {
-        if (content.empty() || content.size() > NativeFormatCount)
+        if (!count || count > NativeFormatCount || count > content.size())
             return false;
         unsigned seen = 0;
         size_t size = 0;
-        for (const auto& entry : content) {
+        for (size_t index = 0; index < count; ++index) {
+            const auto& entry = content[index];
             const auto type = static_cast<unsigned>(entry.format);
             if (!type || type > NativeFormatCount || (seen & (1u << type)) || entry.bytes.empty() ||
                 entry.bytes.size() > MaxNativeClipboardBytes - size)
@@ -50,10 +51,11 @@ public:
             size += entry.bytes.size();
         }
         std::vector<BYTE> plain;
-        plain.reserve(size + 1 + 5 * content.size());
+        plain.reserve(size + 1 + 5 * count);
         Writer layouts(plain);
-        layouts.Number(content.size(), 1);
-        for (const auto& entry : content) {
+        layouts.Number(count, 1);
+        for (size_t index = 0; index < count; ++index) {
+            const auto& entry = content[index];
             layouts.Number(static_cast<unsigned>(entry.format), 1);
             layouts.Number(entry.bytes.size(), 4);
             plain.insert(plain.end(), entry.bytes.begin(), entry.bytes.end());
@@ -197,6 +199,9 @@ bool CheckLength(Command command, size_t length)
     case Command::NativeContentPrepare: return length > 16 && length <= 16 + MaxNativeCompressedBytes;
     case Command::WorkspaceCopy: return length > 8 && length <= 8 + MaxNativeCompressedBytes;
     case Command::WorkspacePrepare: return length > 16 && length <= 16 + MaxNativeCompressedBytes;
+    case Command::WorkspaceUpdate: return length == 8 || (length > 12 && length <= 12 + MaxNativeCompressedBytes);
+    case Command::WorkspacePublish: return length == 12 || (length > 16 && length <= 16 + MaxNativeCompressedBytes);
+    case Command::WorkspacePublished: return length == 8;
     case Command::Begin:
     case Command::BeginMove: return length == 16;
     case Command::Manifest: return length >= 12 && length <= MaxBodyBytes;
@@ -282,6 +287,20 @@ bool ReadBody(const Header& header, const std::vector<BYTE>& body, Packet& packe
     case Command::WorkspaceCopy:
         packet.request = static_cast<uint32_t>(input.Number(4));
         return packet.request && input.Content(packet.nativeContent) && input.Done();
+    case Command::WorkspacePublished:
+        packet.request = static_cast<uint32_t>(input.Number(4));
+        packet.error = static_cast<HRESULT>(input.Number(4));
+        return packet.request && input.Done();
+    case Command::WorkspaceUpdate:
+    case Command::WorkspacePublish: {
+        const bool publish = header.command == Command::WorkspacePublish;
+        packet.request = static_cast<uint32_t>(input.Number(4));
+        if (publish)
+            packet.destination = input.Number(4);
+        packet.length = static_cast<DWORD>(input.Number(4));
+        return packet.request && (!publish || packet.destination) && !(packet.length & ~NativeFormatMask) &&
+            (input.Done() || (input.Content(packet.nativeContent) && input.Done()));
+    }
     case Command::WorkspacePrepare:
     case Command::NativeContentPrepare:
         packet.request = static_cast<uint32_t>(input.Number(4));
@@ -422,7 +441,33 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
         if (!packet.request)
             return false;
         output.Number(packet.request, 4);
-        return output.Content(packet.nativeContent);
+        return output.Content(packet.nativeContent, packet.nativeContent.size());
+    case Command::WorkspacePublished:
+        if (!packet.request)
+            return false;
+        output.Number(packet.request, 4);
+        output.Number(static_cast<uint32_t>(packet.error), 4);
+        return true;
+    case Command::WorkspaceUpdate:
+    case Command::WorkspacePublish: {
+        const bool publish = packet.command == Command::WorkspacePublish;
+        if (!packet.request || (publish && (!packet.destination || packet.destination > UINT32_MAX)) ||
+            (packet.length & ~NativeFormatMask))
+            return false;
+        output.Number(packet.request, 4);
+        if (publish)
+            output.Number(packet.destination, 4);
+        output.Number(packet.length, 4);
+        // The capture orders Unicode first. Optional large formats should not
+        // prevent a usable representation from reaching the destination.
+        const auto prefix = frame.size();
+        for (size_t count = packet.nativeContent.size(); count; --count) {
+            if (output.Content(packet.nativeContent, count))
+                break;
+            frame.resize(prefix);
+        }
+        return true;
+    }
     case Command::WorkspacePrepare:
     case Command::NativeContentPrepare:
         if (!packet.request || packet.destination > UINT32_MAX)
@@ -432,7 +477,7 @@ bool WriteBody(const Packet& packet, std::vector<BYTE>& frame)
         output.Number(packet.file, 4);
         [[fallthrough]];
     case Command::NativeContent:
-        return output.Content(packet.nativeContent);
+        return output.Content(packet.nativeContent, packet.nativeContent.size());
     case Command::Offer:
     case Command::NativeOffer:
         if (!packet.offer || (packet.cut && packet.command == Command::NativeOffer) ||
@@ -532,7 +577,7 @@ bool IsSourceRequest(Command command)
     return command == Command::Refresh || command == Command::Begin || command == Command::BeginMove ||
         command == Command::Read || command == Command::Cancel || command == Command::FinishMove ||
         command == Command::NativeTextSet || command == Command::NativeTextPrepare ||
-        command == Command::NativeContentPrepare || command == Command::WorkspacePrepare;
+        command == Command::NativeContentPrepare || command == Command::WorkspacePrepare || command == Command::WorkspacePublish;
 }
 
 bool IsTargetRequest(Command command)

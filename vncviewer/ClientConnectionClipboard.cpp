@@ -438,6 +438,11 @@ void ClientConnection::ReadFileClipboard()
 			throw ErrorException(L"Invalid file clipboard data.");
 		if (!transport || m_opts->m_ViewOnly || m_opts->m_DisableClipboard)
 			return;
+		if (packet.command == Wire::Command::WorkspaceUpdate || packet.command == Wire::Command::WorkspacePublished) {
+			if (m_workspaceSyncSupported.load())
+				m_pApp->UpdateClipboardWorkspace(transport, std::move(packet));
+			return;
+		}
 		if (packet.command == Wire::Command::NativeTextReady) {
 			if (m_workspaceClipboardSupported.load()) {
 				if (!packet.request && !packet.file && packet.destination) {
@@ -512,12 +517,14 @@ void ClientConnection::ApplyNativeClipboardUpdate()
 
 bool ClientConnection::UsesLegacyClipboard() const
 {
-	return !m_textPasteSupported.load() && !m_textPrepareSupported.load() &&
+	return !m_workspaceSyncSupported.load() && !m_textPasteSupported.load() && !m_textPrepareSupported.load() &&
 		(!m_pApp->ManagedClipboard() || GetForegroundWindow() == m_hwndMain);
 }
 
 bool ClientConnection::PrepareNativeClipboard(uint32_t pasteKey)
 {
+	if (m_workspaceSyncSupported.load())
+		return true;
 	const bool workspace = m_workspaceClipboardSupported.load();
 	const bool content = m_nativeContentSupported.load();
 	const bool guarded = workspace || content || m_textPrepareSupported.load();
@@ -599,6 +606,16 @@ bool ClientConnection::PrepareNativeClipboard(uint32_t pasteKey)
 	return !guarded || !pasteKey;
 }
 
+void ClientConnection::UpdateWorkspaceClipboardFocus(bool focused)
+{
+	if (m_workspaceSyncSupported.load()) {
+		const bool usable = focused && m_running && !m_opts->m_ViewOnly && !m_opts->m_DisableClipboard &&
+			!m_remote_mouse_disable && GetForegroundWindow() == m_hwndMain &&
+			(GetFocus() == m_hwndcn || GetFocus() == m_hwndMain);
+		m_pApp->SetClipboardWorkspaceFocus(FileClipboardSession(), usable);
+	}
+}
+
 void ClientConnection::TextClipboardResult(DWORD request, HRESULT status)
 {
 	if (m_workspaceClipboardSupported.load()) {
@@ -628,6 +645,7 @@ void ClientConnection::DisconnectFileClipboard()
 	m_textPrepareSupported.store(false);
 	m_nativeContentSupported.store(false);
 	m_workspaceClipboardSupported.store(false);
+	m_workspaceSyncSupported.store(false);
 	const auto pendingCopy = m_workspacePendingCopy.exchange(0);
 	m_workspaceRemoteCopy.store(0);
 	m_textTargetSequence.store(0);
@@ -640,8 +658,10 @@ void ClientConnection::DisconnectFileClipboard()
 		channel->Stop();
 	const auto transport = std::atomic_exchange(&m_remoteFileClipboard,
 		std::shared_ptr<ClipboardFiles::RemoteSession>{});
-	if (transport)
+	if (transport) {
 		transport->Disconnect();
+		m_pApp->RemoveClipboardWorkspacePeer(transport);
+	}
 	if (transport && pendingCopy)
 		m_pApp->SetWorkspaceClipboardPending(transport, pendingCopy, false);
 }

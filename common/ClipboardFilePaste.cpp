@@ -7,6 +7,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <cwchar>
 #include <utility>
@@ -375,55 +376,75 @@ HRESULT PublishFileClipboard(IDataObject* object, ClipboardStamp expected, const
     return OleSetClipboard(object);
 }
 
-bool HasNativeClipboardContent()
+uint32_t NativeClipboardFormats()
 {
     if (IsClipboardFormatAvailable(CF_HDROP))
-        return false;
+        return 0;
+    uint32_t mask = 0;
     for (size_t index = 1; index <= NativeFormatCount; ++index) {
-        const UINT format = ClipboardFormat(static_cast<NativeFormat>(index));
-        if (format && IsClipboardFormatAvailable(format))
-            return true;
+        const auto format = static_cast<NativeFormat>(index);
+        const UINT id = ClipboardFormat(format);
+        if (id && IsClipboardFormatAvailable(id))
+            mask |= NativeFormatBit(format);
     }
-    return IsClipboardFormatAvailable(RegisterClipboardFormatW(L"image/png"));
+    if (IsClipboardFormatAvailable(RegisterClipboardFormatW(L"image/png")))
+        mask |= NativeFormatBit(NativeFormat::Png);
+    if (mask & NativeFormatBit(NativeFormat::DibV5))
+        mask &= ~NativeFormatBit(NativeFormat::Dib);
+    return mask;
 }
 
-HRESULT ReadNativeClipboardContent(NativeClipboardData& content, DWORD& sequence)
+bool HasNativeClipboardContent()
+{
+    return NativeClipboardFormats() != 0;
+}
+
+HRESULT ReadNativeClipboardContent(NativeClipboardData& content, DWORD& sequence,
+    NativeClipboardRead* details, uint32_t requested)
 {
     content.clear();
     sequence = 0;
+    NativeClipboardRead result;
+    struct Report {
+        NativeClipboardRead* out;
+        NativeClipboardRead& value;
+        ~Report() { if (out) *out = value; }
+    } report{details, result};
     const ClipboardLock lock(nullptr);
-    if (!lock.open)
+    result.advertised = NativeClipboardFormats() & requested;
+    if (!lock.open) {
+        result.pending = result.advertised;
         return CLIPBRD_E_CANT_OPEN;
-    if (IsClipboardFormatAvailable(CF_HDROP))
+    }
+    result.opened = ClipboardStamp{};
+    if (!result.advertised)
         return S_FALSE;
     try {
-        std::array<UINT, NativeFormatCount> formats{};
-        for (size_t index = 0; index < formats.size(); ++index)
-            formats[index] = ClipboardFormat(static_cast<NativeFormat>(index + 1));
         NativeClipboardData snapshot;
-        const UINT mimePng = RegisterClipboardFormatW(L"image/png");
-        unsigned seen = 0;
         size_t total = 0;
-        bool haveDib = false;
-        HRESULT readError = S_FALSE;
-        for (UINT id = EnumClipboardFormats(0); id; id = EnumClipboardFormats(id)) {
-            const auto found = std::find(formats.begin(), formats.end(), id == mimePng ? formats.back() : id);
-            if (found == formats.end())
+        for (size_t index = 1; index <= NativeFormatCount; ++index) {
+            const auto format = static_cast<NativeFormat>(index);
+            const auto bit = NativeFormatBit(format);
+            if (!(result.advertised & bit))
                 continue;
-            const auto format = static_cast<NativeFormat>(found - formats.begin() + 1);
-            const unsigned bit = 1u << static_cast<unsigned>(format);
-            const bool isDib = format == NativeFormat::Dib || format == NativeFormat::DibV5;
-            if ((seen & bit) || (isDib && haveDib))
-                continue; // Windows synthesizes the other bitmap formats.
-            HGLOBAL handle = GetClipboardData(id);
-            auto size = handle ? GlobalSize(handle) : 0;
-            if (!size || size > MaxNativeClipboardBytes - total) {
-                readError = size ? HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) : CLIPBRD_E_CANT_OPEN;
+            SetLastError(ERROR_SUCCESS);
+            HGLOBAL handle = GetClipboardData(ClipboardFormat(format));
+            if (!handle && format == NativeFormat::Png)
+                handle = GetClipboardData(RegisterClipboardFormatW(L"image/png"));
+            if (!handle) {
+                const auto error = GetLastError();
+                result.pending |= bit;
+                result.formatError = error ? HRESULT_FROM_WIN32(error) : E_PENDING;
                 continue;
             }
-            const auto bytes = static_cast<const BYTE*>(GlobalLock(handle));
+            auto size = GlobalSize(handle);
+            if (format != NativeFormat::Unicode && size > MaxNativeClipboardBytes - total) {
+                result.formatError = HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+                continue;
+            }
+            const auto bytes = size ? static_cast<const BYTE*>(GlobalLock(handle)) : nullptr;
             if (!bytes) {
-                readError = E_FAIL;
+                result.formatError = DV_E_FORMATETC;
                 continue;
             }
             struct Unlock { HGLOBAL handle; ~Unlock() { GlobalUnlock(handle); } } unlock{handle};
@@ -434,17 +455,18 @@ HRESULT ReadNativeClipboardContent(NativeClipboardData& content, DWORD& sequence
                 size = terminator == end ? 0 : (terminator - start + 1) * sizeof(wchar_t);
             }
             if (!ValidContent(format, bytes, size)) {
-                readError = DV_E_FORMATETC;
+                result.formatError = DV_E_FORMATETC;
                 continue;
             }
             snapshot.push_back({format, {bytes, bytes + size}});
             total += size;
-            seen |= bit;
-            haveDib |= isDib;
         }
-        if (snapshot.empty())
-            return readError;
         sequence = GetClipboardSequenceNumber();
+        const auto unicode = NativeFormatBit(NativeFormat::Unicode);
+        if ((result.advertised & unicode) && (snapshot.empty() || snapshot.front().format != NativeFormat::Unicode))
+            return result.pending & unicode ? E_PENDING : result.formatError;
+        if (snapshot.empty())
+            return result.pending ? E_PENDING : result.formatError;
         content = std::move(snapshot);
         return S_OK;
     }
@@ -462,11 +484,12 @@ NativeClipboardData NativeTextContent(const std::wstring& text)
 }
 
 HRESULT PublishNativeClipboardContent(HWND window, const NativeClipboardData& content, ClipboardStamp expected,
-    const std::function<bool()>& stillCurrent, DWORD* sequence)
+    const std::function<bool()>& stillCurrent, DWORD* sequence, uint32_t waiting)
 {
     if (sequence)
         *sequence = 0;
-    if (!window || !expected.sequence || content.empty() || content.size() > NativeFormatCount)
+    if (!window || (!expected.sequence && GetClipboardSequenceNumber()) || (content.empty() && !waiting) ||
+        content.size() > NativeFormatCount || (waiting & ~NativeFormatMask))
         return E_INVALIDARG;
     struct PendingFormat {
         UINT id = 0;
@@ -494,10 +517,10 @@ HRESULT PublishNativeClipboardContent(HWND window, const NativeClipboardData& co
     for (const auto& entry : content) {
         const auto type = static_cast<unsigned>(entry.format);
         const auto bytes = entry.bytes.size();
-        if (!type || type > NativeFormatCount || (seen & (1u << type)) || bytes > MaxNativeClipboardBytes - total ||
+        if (!type || type > NativeFormatCount || (seen & NativeFormatBit(entry.format)) || bytes > MaxNativeClipboardBytes - total ||
             !ValidContent(entry.format, entry.bytes.data(), bytes))
             return DV_E_FORMATETC;
-        seen |= 1u << type;
+        seen |= NativeFormatBit(entry.format);
         total += bytes;
         const auto allocated = allocate(ClipboardFormat(entry.format), entry.bytes);
         if (FAILED(allocated))
@@ -510,6 +533,15 @@ HRESULT PublishNativeClipboardContent(HWND window, const NativeClipboardData& co
                 return alias;
         }
     }
+    for (size_t index = 1; index <= NativeFormatCount; ++index) {
+        const auto format = static_cast<NativeFormat>(index);
+        if (waiting & ~seen & NativeFormatBit(format)) {
+            if (!(pending[count++].id = ClipboardFormat(format)))
+                return DV_E_FORMATETC;
+            if (format == NativeFormat::Png)
+                pending[count++].id = RegisterClipboardFormatW(L"image/png");
+        }
+    }
     {
         const ClipboardLock lock(window);
         if (!lock.open)
@@ -520,8 +552,15 @@ HRESULT PublishNativeClipboardContent(HWND window, const NativeClipboardData& co
             return CLIPBRD_E_CANT_EMPTY;
         for (size_t i = 0; i < count; ++i) {
             auto& entry = pending[i];
-            if (!SetClipboardData(entry.id, entry.data))
-                return CLIPBRD_E_CANT_SET;
+            if (entry.data) {
+                if (!SetClipboardData(entry.id, entry.data))
+                    return CLIPBRD_E_CANT_SET;
+            } else {
+                SetLastError(ERROR_SUCCESS);
+                SetClipboardData(entry.id, nullptr);
+                if (GetLastError() && !IsClipboardFormatAvailable(entry.id))
+                    return CLIPBRD_E_CANT_SET;
+            }
             entry.data = nullptr;
         }
     }
@@ -530,6 +569,139 @@ HRESULT PublishNativeClipboardContent(HWND window, const NativeClipboardData& co
         *sequence = GetClipboardOwner() == window ? published : 0;
     }
     return S_OK;
+}
+
+HRESULT ClearNativeClipboard(HWND owner, ClipboardStamp expected)
+{
+    if (!owner || expected.owner != owner)
+        return S_FALSE;
+    const ClipboardLock lock(owner);
+    if (!lock.open)
+        return CLIPBRD_E_CANT_OPEN;
+    if (!(ClipboardStamp{} == expected))
+        return S_FALSE;
+    return EmptyClipboard() ? S_OK : CLIPBRD_E_CANT_EMPTY;
+}
+
+void NativeClipboardPayload::Update(std::shared_ptr<const NativeClipboardData> content, uint32_t pending)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        content_ = std::move(content);
+        pending_ = pending;
+    }
+    changed_.notify_all();
+}
+
+bool NativeClipboardPayload::Render(UINT id)
+{
+    for (size_t index = 1; index <= NativeFormatCount; ++index) {
+        const auto format = static_cast<NativeFormat>(index);
+        if (id != ClipboardFormat(format) &&
+            (format != NativeFormat::Png || id != RegisterClipboardFormatW(L"image/png")))
+            continue;
+        std::shared_ptr<const NativeClipboardData> snapshot;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            changed_.wait_for(lock, std::chrono::milliseconds(350), [&] {
+                return !(pending_ & NativeFormatBit(format));
+            });
+            snapshot = content_;
+        }
+        if (snapshot) {
+            for (const auto& entry : *snapshot) {
+                if (entry.format != format || !ValidContent(format, entry.bytes.data(), entry.bytes.size()))
+                    continue;
+                const auto handle = GlobalAlloc(GMEM_MOVEABLE, entry.bytes.size());
+                if (!handle)
+                    return false;
+                if (const auto data = GlobalLock(handle)) {
+                    memcpy(data, entry.bytes.data(), entry.bytes.size());
+                    GlobalUnlock(handle);
+                    if (SetClipboardData(id, handle))
+                        return true;
+                }
+                GlobalFree(handle);
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
+void NativeClipboardCapture::Start(ClipboardStamp baseline)
+{
+    stamp_ = baseline;
+    revision_ = {1, 0, {}};
+    readUntil_ = 0;
+    requested_ = 0;
+    readTextFirst_ = false;
+    readStatus_ = S_OK;
+}
+
+bool NativeClipboardCapture::Observe(ClipboardStamp stamp)
+{
+    if (stamp == stamp_)
+        return false;
+    stamp_ = stamp;
+    const auto formats = NativeClipboardFormats();
+    revision_ = {revision_.id == UINT32_MAX ? 1u : revision_.id + 1, formats, {}};
+    requested_ = formats;
+    readStatus_ = S_OK;
+    readUntil_ = GetTickCount64() + 1000;
+    const auto unicode = NativeFormatBit(NativeFormat::Unicode);
+    readTextFirst_ = (formats & unicode) && formats != unicode;
+    return true;
+}
+
+bool NativeClipboardCapture::Read()
+{
+    if (!requested_)
+        return false;
+    NativeClipboardRead details;
+    NativeClipboardData content;
+    DWORD sequence = 0;
+    const auto unicode = NativeFormatBit(NativeFormat::Unicode);
+    const uint32_t requested = readTextFirst_ ? unicode : NativeFormatMask;
+    const HRESULT status = ReadNativeClipboardContent(content, sequence, &details, requested);
+    const ClipboardStamp current;
+    if (current.owner != stamp_.owner || current.sequence != (sequence ? sequence : stamp_.sequence) ||
+        (status != CLIPBRD_E_CANT_OPEN && !(details.opened == stamp_)))
+        return false;
+    stamp_ = current;
+    readStatus_ = status == S_OK ? details.formatError : status;
+
+    const bool expired = GetTickCount64() >= readUntil_;
+    if (status == CLIPBRD_E_CANT_OPEN || status == E_PENDING) {
+        if (!expired || !revision_.pending)
+            return false;
+        revision_.pending = 0;
+        return true;
+    }
+    if (status == S_OK) {
+        requested_ = (requested_ & ~requested) | details.pending;
+        const auto pending = !expired ? requested_ : 0;
+        const auto sameContent = [&] {
+            if (!revision_.content || revision_.content->size() != content.size())
+                return false;
+            for (size_t index = 0; index < content.size(); ++index) {
+                if ((*revision_.content)[index].format != content[index].format ||
+                    (*revision_.content)[index].bytes != content[index].bytes)
+                    return false;
+            }
+            return true;
+        };
+        readTextFirst_ = false;
+        if (pending == revision_.pending && sameContent())
+            return false;
+        revision_.pending = pending;
+        revision_.content = std::make_shared<const NativeClipboardData>(std::move(content));
+    } else {
+        // Preserve already captured text if optional data never materializes.
+        revision_.pending = 0;
+        requested_ = 0;
+    }
+    return true;
 }
 
 HRESULT PublishTextClipboard(HWND window, const std::wstring& text, ClipboardStamp expected,

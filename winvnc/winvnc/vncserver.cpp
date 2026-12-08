@@ -1052,7 +1052,7 @@ void vncServer::NoteClipboardChange()
 }
 
 HRESULT vncServer::SetManagedClipboardContent(const ClipboardFiles::NativeClipboardData& content, DWORD expectedSequence, HWND expectedOwner,
-	DWORD* publishedSequence)
+	DWORD* publishedSequence, DWORD pending, std::shared_ptr<ClipboardFiles::NativeClipboardPayload> payload)
 {
 	const ClipboardFiles::ClipboardStamp expected{expectedSequence, expectedOwner};
 	omni_mutex_lock lock(m_desktopLock, 53);
@@ -1063,9 +1063,35 @@ HRESULT vncServer::SetManagedClipboardContent(const ClipboardFiles::NativeClipbo
 		if (attempt)
 			Sleep(10);
 		status = ClipboardFiles::PublishNativeClipboardContent(m_desktop->Window(), content, expected,
-			[] { return !processHelper::IsWSLocked(); }, publishedSequence);
+			[this, &payload] {
+				if (processHelper::IsWSLocked())
+					return false;
+				std::atomic_store(&m_clipboardPayload, payload);
+				return true;
+			}, publishedSequence, pending);
 	}
 	return status;
+}
+
+void vncServer::RenderManagedClipboard(HWND window, UINT format)
+{
+	if (GetClipboardOwner() == window && !processHelper::IsWSLocked()) {
+		if (const auto payload = std::atomic_load(&m_clipboardPayload))
+			payload->Render(format);
+	}
+}
+
+bool vncServer::HasClipboardPayload(const std::shared_ptr<ClipboardFiles::NativeClipboardPayload>& payload) const
+{
+	return payload && std::atomic_load(&m_clipboardPayload) == payload;
+}
+
+HRESULT vncServer::ClearManagedClipboard(DWORD sequence, HWND owner)
+{
+	omni_mutex_lock lock(m_desktopLock, 53);
+	if (!m_desktop || processHelper::IsWSLocked())
+		return E_ACCESSDENIED;
+	return ClipboardFiles::ClearNativeClipboard(m_desktop->Window(), {sequence, owner});
 }
 
 // adzm - 2010-07 - Extended clipboard
