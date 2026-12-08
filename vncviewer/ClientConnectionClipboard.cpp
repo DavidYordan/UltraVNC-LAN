@@ -440,7 +440,18 @@ void ClientConnection::ReadFileClipboard()
 			return;
 		if (packet.command == Wire::Command::NativeTextReady) {
 			if (m_workspaceClipboardSupported.load()) {
-				if (packet.request && packet.file && FAILED(packet.error))
+				if (!packet.request && !packet.file && packet.destination) {
+					const auto copy = static_cast<uint32_t>(packet.destination);
+					if (packet.error == E_PENDING) {
+						m_workspacePendingCopy.store(copy);
+						m_pApp->SetWorkspaceClipboardPending(transport, copy, true);
+					}
+					else if (packet.error == S_FALSE && m_workspacePendingCopy.load() == copy) {
+						m_workspacePendingCopy.store(0);
+						m_pApp->SetWorkspaceClipboardPending(transport, copy, false);
+					}
+				}
+				else if (packet.request && packet.file && FAILED(packet.error))
 					PostMessageW(m_hwndcn, WM_TEXT_CLIPBOARD_RESULT, packet.request, packet.error);
 			}
 			else if (m_textPrepareSupported.load()) {
@@ -454,7 +465,9 @@ void ClientConnection::ReadFileClipboard()
 		}
 		if (packet.command == Wire::Command::WorkspaceCopy && m_workspaceClipboardSupported.load()) {
 			const auto before = GetClipboardSequenceNumber();
-			const bool accepted = m_pApp->PublishNativeClipboard(transport, 0, std::move(packet.nativeContent), true);
+			const auto pendingCopy = m_workspacePendingCopy.exchange(0);
+			const bool accepted = m_pApp->PublishNativeClipboard(transport, 0, std::move(packet.nativeContent),
+				true, pendingCopy == packet.request ? pendingCopy : 0);
 			m_workspaceRemoteCopy.store((uint64_t(packet.request) << 32) | (accepted ? before : 0));
 			return;
 		}
@@ -538,7 +551,11 @@ bool ClientConnection::PrepareNativeClipboard(uint32_t pasteKey)
 		Wire::Packet packet;
 		DWORD sequence = 0;
 		const bool rich = workspace || content;
-		const bool routed = workspace && m_pApp->ReadWorkspaceClipboard(session, packet.nativeContent, sequence);
+		const HRESULT workspaceRead = workspace ?
+			m_pApp->ReadWorkspaceClipboard(session, packet.nativeContent, sequence, pasteKey != 0) : S_FALSE;
+		if (workspaceRead == E_PENDING)
+			return reject(current, workspaceRead);
+		const bool routed = workspaceRead == S_OK;
 		HRESULT read = routed ? (packet.nativeContent.empty() ? S_FALSE : S_OK) :
 			(rich ? ReadNativeClipboardContent(packet.nativeContent, sequence) : ReadClipboardText(packet.text, sequence));
 		for (unsigned attempt = 0; workspace && pasteKey && read == CLIPBRD_E_CANT_OPEN && attempt < 4; ++attempt) {
@@ -611,6 +628,7 @@ void ClientConnection::DisconnectFileClipboard()
 	m_textPrepareSupported.store(false);
 	m_nativeContentSupported.store(false);
 	m_workspaceClipboardSupported.store(false);
+	const auto pendingCopy = m_workspacePendingCopy.exchange(0);
 	m_workspaceRemoteCopy.store(0);
 	m_textTargetSequence.store(0);
 	m_textAttemptedSequence.store(0);
@@ -624,6 +642,8 @@ void ClientConnection::DisconnectFileClipboard()
 		std::shared_ptr<ClipboardFiles::RemoteSession>{});
 	if (transport)
 		transport->Disconnect();
+	if (transport && pendingCopy)
+		m_pApp->SetWorkspaceClipboardPending(transport, pendingCopy, false);
 }
 
 // This file contains the code for getting text from, and putting text into

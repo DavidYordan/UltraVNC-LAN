@@ -514,6 +514,27 @@ private:
 			textTarget_ = stamp;
 	}
 
+	uint32_t NextWorkspaceCopy() const
+	{
+		return workspaceCopy_ == UINT32_MAX ? 1 : workspaceCopy_ + 1;
+	}
+
+	bool SetWorkspaceReadPending(bool pending, bool& retry)
+	{
+		if (workspaceReadPending_ == pending)
+			return true;
+		// Request zero denotes a source notification, not a paste result.
+		// Older workspace viewers already ignore these notifications.
+		ClipboardFiles::Wire::Packet state;
+		state.command = ClipboardFiles::Wire::Command::NativeTextReady;
+		state.destination = NextWorkspaceCopy();
+		state.error = pending ? E_PENDING : S_FALSE;
+		if (!Send(state, &retry))
+			return false;
+		workspaceReadPending_ = pending;
+		return true;
+	}
+
 	bool ApplyNativePaste(const ClipboardFiles::Wire::Packet& packet)
 	{
 		using namespace ClipboardFiles;
@@ -904,6 +925,11 @@ private:
 		DWORD ownerProcess = 0;
 		GetWindowThreadProcessId(owner, &ownerProcess);
 		if (ownerProcess == GetCurrentProcessId()) {
+			if (workspace) {
+				std::lock_guard<std::mutex> lock(workspaceMutex_);
+				if (!SetWorkspaceReadPending(false, retry))
+					return true;
+			}
 			nativeSequence_ = sequence;
 			nativeVersion_ = version;
 			return true;
@@ -917,18 +943,25 @@ private:
 			if (FAILED(status) || GetClipboardOwner() != owner ||
 				GetClipboardSequenceNumber() != (status == S_OK ? contentSequence : sequence)) {
 				retry = status == CLIPBRD_E_CANT_OPEN || SUCCEEDED(status);
+				if (workspace && status == CLIPBRD_E_CANT_OPEN) {
+					std::lock_guard<std::mutex> lock(workspaceMutex_);
+					SetWorkspaceReadPending(true, retry);
+				}
 				return true;
 			}
 			if (workspace) {
 				std::lock_guard<std::mutex> lock(workspaceMutex_);
 				if (status == S_OK) {
 					contents.command = Wire::Command::WorkspaceCopy;
-					contents.request = workspaceCopy_ == UINT32_MAX ? 1 : workspaceCopy_ + 1;
-					if (Send(contents, &retry))
+					contents.request = NextWorkspaceCopy();
+					if (Send(contents, &retry)) {
 						workspaceCopy_ = contents.request;
-					else if (retry)
+						workspaceReadPending_ = false;
+					} else if (retry)
 						return true;
 				}
+				else if (!SetWorkspaceReadPending(false, retry))
+					return true;
 				nativeSequence_ = status == S_OK ? contentSequence : sequence;
 				nativeVersion_ = version;
 				workspaceObserved_ = {nativeSequence_, owner};
@@ -940,6 +973,11 @@ private:
 			if (status == S_OK && Send(contents) && textPrepareEnabled_.load())
 				SendTextState(0, S_OK, {contentSequence, owner});
 			return true;
+		}
+		if (workspace) {
+			std::lock_guard<std::mutex> lock(workspaceMutex_);
+			if (!SetWorkspaceReadPending(false, retry))
+				return true;
 		}
 		// Automatic file offers still follow an interactive remote session.
 		if (!input)
@@ -1112,6 +1150,7 @@ private:
 	std::mutex workspaceMutex_;
 	ClipboardFiles::ClipboardStamp workspaceObserved_{0, nullptr};
 	uint32_t workspaceCopy_ = 0;
+	bool workspaceReadPending_ = false;
 	bool textPasteEnabled_ = false;
 	std::atomic<bool> textPrepareEnabled_{false};
 	uint32_t rejectedPasteKey_ = 0;

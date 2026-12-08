@@ -587,6 +587,7 @@ private:
 	std::atomic<bool> m_textPrepareSupported{false};
 	std::atomic<bool> m_nativeContentSupported{false};
 	std::atomic<bool> m_workspaceClipboardSupported{false};
+	std::atomic<uint32_t> m_workspacePendingCopy{0};
 	std::atomic<uint64_t> m_workspaceRemoteCopy{0}; // peer copy revision and controller's pre-publication sequence
 	uint32_t m_workspaceRequest = 0;
 	std::atomic<DWORD> m_textTargetSequence{0};

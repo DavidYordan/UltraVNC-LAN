@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <future>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 namespace {
@@ -390,6 +391,18 @@ void TestNativeClipboardContent(HWND window)
 
 void TestWorkspaceClipboard(HWND window)
 {
+    // Unsolicited bookkeeping must not look like a reply to an application's paste.
+    Wire::Packet reading;
+    reading.command = Wire::Command::NativeTextReady;
+    reading.destination = 41;
+    reading.error = E_PENDING;
+    const auto pending = RoundTrip(reading);
+    CHECK_FILE(pending.command == Wire::Command::NativeTextReady && pending.request == 0 && pending.file == 0);
+    CHECK_FILE(pending.destination == 41 && pending.error == E_PENDING);
+    reading.error = S_FALSE;
+    const auto cancelled = RoundTrip(reading);
+    CHECK_FILE(cancelled.destination == pending.destination && cancelled.error == S_FALSE);
+
     const HWND owner = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0,
         HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
     const HWND edit = CreateWindowExW(0, L"EDIT", nullptr, WS_CHILD | ES_MULTILINE, 0, 0, 240, 140,
@@ -403,6 +416,30 @@ void TestWorkspaceClipboard(HWND window)
     PutClipboardData(window, CF_UNICODETEXT, desktopCopy, sizeof(desktopCopy), true);
     MSG notification{};
     CHECK_FILE(PeekMessageW(&notification, owner, WM_CLIPBOARDUPDATE, WM_CLIPBOARDUPDATE, PM_REMOVE));
+    {
+        const HANDLE release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        CHECK_FILE(release);
+        std::promise<bool> acquired;
+        auto result = acquired.get_future();
+        std::thread blocker([&] {
+            const bool opened = OpenClipboard(owner) != FALSE;
+            acquired.set_value(opened);
+            if (opened) {
+                WaitForSingleObject(release, INFINITE);
+                CloseClipboard();
+            }
+        });
+        const struct ReleaseClipboard {
+            HANDLE release;
+            std::thread& blocker;
+            ~ReleaseClipboard() { SetEvent(release); blocker.join(); CloseHandle(release); }
+        } releaseClipboard{release, blocker};
+        CHECK_FILE(result.get());
+        NativeClipboardData temporarilyUnavailable;
+        DWORD blockedSequence = 0;
+        CHECK_FILE(ReadNativeClipboardContent(temporarilyUnavailable, blockedSequence) == CLIPBRD_E_CANT_OPEN);
+        CHECK_FILE(temporarilyUnavailable.empty() && blockedSequence == 0);
+    }
     Wire::Packet announced;
     announced.command = Wire::Command::WorkspaceCopy;
     announced.request = 1;

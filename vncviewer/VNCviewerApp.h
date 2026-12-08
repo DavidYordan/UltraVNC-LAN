@@ -53,10 +53,12 @@ public:
 	std::vector<ClipboardPeer> FileClipboardPeers(const ClientConnection* target, bool includeLocal = true);
 	bool ManagedClipboard();
 	void NoteNativeClipboardInput(HWND window, const std::shared_ptr<ClipboardFiles::RemoteSession>& source);
+	void SetWorkspaceClipboardPending(const std::shared_ptr<ClipboardFiles::RemoteSession>& source,
+		uint32_t copy, bool pending);
 	bool PublishNativeClipboard(std::shared_ptr<ClipboardFiles::RemoteSession> source,
-		uint64_t fileOffer, ClipboardFiles::NativeClipboardData content, bool workspace = false);
-	bool ReadWorkspaceClipboard(const std::shared_ptr<ClipboardFiles::RemoteSession>& target,
-		ClipboardFiles::NativeClipboardData& content, DWORD& sequence);
+		uint64_t fileOffer, ClipboardFiles::NativeClipboardData content, bool workspace = false, uint32_t pendingCopy = 0);
+	HRESULT ReadWorkspaceClipboard(const std::shared_ptr<ClipboardFiles::RemoteSession>& target,
+		ClipboardFiles::NativeClipboardData& content, DWORD& sequence, bool waitForCopy);
 	bool NativeClipboardFrom(const std::shared_ptr<ClipboardFiles::RemoteSession>& source, DWORD sequence);
 	
 	VNCOptions m_options;
