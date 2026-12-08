@@ -50,26 +50,35 @@ namespace {
 	struct FocusedKeyPress {
 		bool down = false;
 		HWND viewport = nullptr;
+		bool suppressed = false;
 	};
 
 	bool ForwardFocusedKey(FocusedKeyPress& press, HWND viewport, HWND pressTarget, UINT message,
-		const KBDLLHOOKSTRUCT& key, bool down, bool allowRepeat)
+		const KBDLLHOOKSTRUCT& key, bool down, bool allowRepeat, InjectedLockTaps* lockTaps = nullptr)
 	{
 		const bool freshPress = down && !press.down;
+		const bool injected = (key.flags & LLKHF_INJECTED) != 0;
 		press.down = down;
 
-		if (freshPress)
+		if (freshPress) {
 			press.viewport = pressTarget;
+			press.suppressed = lockTaps && injected && lockTaps->Repeats(pressTarget, key.time);
+		}
 
 		const HWND destination = press.viewport;
-		if (!down)
+		const bool suppressed = press.suppressed;
+		if (!down) {
+			if (lockTaps)
+				lockTaps->Released(injected && destination == viewport ? destination : nullptr, key.time);
 			press.viewport = nullptr;
+			press.suppressed = false;
+		}
 		if (!destination)
 			return false;
 
 		// The connection releases its keys on focus loss. Keep the rest of this
 		// key press away from the local desktop and any newly focused session.
-		if (destination != viewport)
+		if (destination != viewport || suppressed)
 			return true;
 		if (down && !freshPress && !allowRepeat)
 			return true;
@@ -105,6 +114,7 @@ namespace {
 		static FocusedKeyPress printScreen;
 		static FocusedKeyPress capsLock;
 		static FocusedKeyPress numLock;
+		static InjectedLockTaps capsTaps;
 		FocusedKeyPress* press = nullptr;
 		switch (key.vkCode) {
 		case VK_SNAPSHOT: press = &printScreen; break;
@@ -113,7 +123,7 @@ namespace {
 		}
 		if (press) {
 			if (ForwardFocusedKey(*press, viewport, viewport, static_cast<UINT>(message), key, down,
-				key.vkCode == VK_SNAPSHOT))
+				key.vkCode == VK_SNAPSHOT, key.vkCode == VK_CAPITAL ? &capsTaps : nullptr))
 				return 1;
 			return CallNextHookEx(nullptr, code, message, data);
 		}
