@@ -132,9 +132,8 @@ namespace {
 		// Put physical key-downs and key-ups on the same queue. Posted modifier
 		// messages can otherwise overtake regular keyboard input.
 		static std::array<FocusedKeyPress, 512> physicalPresses;
-		const unsigned scan = key.scanCode & 0x7f;
-		const unsigned keyIndex = scan ? PhysicalScanCode(scan, (key.flags & LLKHF_EXTENDED) != 0)
-			: 256 + (key.vkCode & 0xff);
+		const unsigned scan = RemoteScanCode(key.vkCode, key.scanCode & 0xff, (key.flags & LLKHF_EXTENDED) != 0);
+		const unsigned keyIndex = scan ? scan : 256 + (key.vkCode & 0xff);
 		const HWND physicalTarget = forwardNewPress ? viewport : nullptr;
 		if (ForwardFocusedKey(physicalPresses[keyIndex], viewport, physicalTarget, WM_REMOTE_PHYSICAL_KEY,
 			key, down, true)) {

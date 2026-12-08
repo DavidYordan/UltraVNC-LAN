@@ -27,6 +27,30 @@ inline constexpr unsigned PhysicalScanCode(unsigned scan, bool extended)
     return scan | ((extended && scan != 0x36) ? 0x80u : 0u);
 }
 
+inline unsigned RemoteScanCode(unsigned virtualKey, unsigned scan, bool extended)
+{
+    // These virtual keys have a fixed physical identity. Remote input can
+    // describe the same press with different scan fields on down and up.
+    switch (virtualKey) {
+    case VK_PACKET: return 0;
+    case VK_SNAPSHOT: return 0x54;
+    case VK_PAUSE: case VK_CANCEL: return 0xc6;
+    case VK_CAPITAL: return 0x3a;
+    case VK_NUMLOCK: return 0x45;
+    case VK_LSHIFT: return 0x2a;
+    case VK_RSHIFT: return 0x36;
+    case VK_LCONTROL: return 0x1d;
+    case VK_RCONTROL: return 0x9d;
+    case VK_LMENU: return 0x38;
+    case VK_RMENU: return 0xb8;
+    }
+    if (scan && scan < 0x7f)
+        return PhysicalScanCode(scan, extended);
+    const unsigned mapped = MapVirtualKeyW(virtualKey, MAPVK_VK_TO_VSC_EX);
+    const unsigned code = mapped & 0xff;
+    return code && code < 0x7f ? PhysicalScanCode(code, (mapped & 0xff00) == 0xe000) : 0;
+}
+
 class LowLevelHook
 {
 public:

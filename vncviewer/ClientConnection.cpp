@@ -5624,17 +5624,9 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 
 	const DWORD scan = (keyData >> 16) & 0xff;
 	const bool extended = (keyData & (1u << 24)) != 0;
-	unsigned keycode = PhysicalScanCode(scan, extended);
-	switch (virtKey) {
-	case VK_SNAPSHOT: keycode = 0x54; break;
-	case VK_PAUSE:
-	case VK_CANCEL: keycode = 0xc6; break;
-	case VK_NUMLOCK: keycode = 0x45; break;
-	case VK_PACKET: return false;
-	default:
-		if (!scan || scan >= 0x7f)
-			return false;
-	}
+	const unsigned keycode = RemoteScanCode(virtKey, scan, extended);
+	if (!keycode)
+		return false;
 
 	const bool down = (keyData & (1u << 31)) == 0;
 	auto& held = m_extendedKeysDown[keycode];
@@ -5647,6 +5639,8 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 	}
 	if (m_remote_mouse_disable || (m_pFileTransfer->m_fFileTransferRunning &&
 		(m_pFileTransfer->m_fVisible || m_pFileTransfer->UsingOldProtocol())))
+		return true;
+	if (held && (keycode == 0x3a || keycode == 0x45))
 		return true;
 	if (!held) {
 		// The key already belonged to another window before focus arrived.
@@ -5665,7 +5659,8 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 			(virtKey == VK_INSERT && (modifiers & FSHIFT) && !(modifiers & FCONTROL))) &&
 			!PrepareNativeClipboard(ClipboardFiles::Wire::PhysicalPasteKey | keycode))
 			return true;
-		const bool symbolExtended = extended || (scan == 0x36 && (virtKey == VK_SHIFT || virtKey == VK_RSHIFT));
+		const bool symbolExtended = virtKey == VK_NUMLOCK ||
+			(virtKey != VK_PAUSE && ((keycode & 0x80) || keycode == 0x36));
 		const auto mapping = std::find_if(std::begin(keyMap), std::end(keyMap),
 			[virtKey, symbolExtended](const vncKeyMapping_t& item) {
 				return item.WinCode == virtKey && item.extVK == symbolExtended;
@@ -5680,7 +5675,7 @@ bool ClientConnection::ProcessExtendedKey(int virtKey, DWORD keyData)
 			wchar_t translated[4] = {};
 			if (GetKeyboardState(state)) {
 				state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_RCONTROL] = 0;
-				if (ToUnicode(virtKey, scan, state, translated, 4, 4) == 1 && translated[0] >= L' ')
+			if (ToUnicode(virtKey, keycode & 0x7f, state, translated, 4, 4) == 1 && translated[0] >= L' ')
 					keysym = translated[0] <= 0xff ? translated[0] : 0x01000000u | translated[0];
 			}
 		}
