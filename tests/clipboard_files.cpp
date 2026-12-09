@@ -18,6 +18,8 @@
 #include <thread>
 #include <utility>
 
+STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** output);
+
 namespace {
 
 using namespace ClipboardFiles;
@@ -387,6 +389,58 @@ void TestNativeClipboardContent(HWND window)
     update.nativeContent.push_back(update.nativeContent.front());
     std::vector<BYTE> frame;
     CHECK_FILE(!Wire::Encode(update, frame));
+}
+
+void TestShareMenuCommands(const ScratchDirectory& scratch)
+{
+    const auto executable = scratch.Path(L"downloaded executable fixture.exe");
+    MakeFile(executable);
+    {
+        TestHandle marker(CreateFileW((executable + L":Zone.Identifier").c_str(), GENERIC_WRITE, 0,
+            nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        const char internet[] = "[ZoneTransfer]\r\nZoneId=3\r\n";
+        DWORD written = 0;
+        CHECK_FILE(WriteFile(marker.handle, internet, sizeof(internet) - 1, &written, nullptr));
+        CHECK_FILE(written == sizeof(internet) - 1);
+    }
+    struct AbsoluteItem { PIDLIST_ABSOLUTE id = nullptr; ~AbsoluteItem() { CoTaskMemFree(id); } } item;
+    CHECK_FILE(SUCCEEDED(SHParseDisplayName(executable.c_str(), nullptr, &item.id, 0, nullptr)));
+    ComPtr<IShellFolder> folder;
+    PCUITEMID_CHILD child = nullptr;
+    CHECK_FILE(SUCCEEDED(SHBindToParent(item.id, IID_PPV_ARGS(folder.GetAddressOf()), &child)));
+    ComPtr<IDataObject> selection;
+    CHECK_FILE(SUCCEEDED(folder->GetUIObjectOf(nullptr, 1, &child, IID_IDataObject, nullptr,
+        reinterpret_cast<void**>(selection.GetAddressOf()))));
+
+    CLSID clsid{};
+    CHECK_FILE(SUCCEEDED(CLSIDFromString(L"{6745D297-BBAC-448B-A7BF-362DB803416F}", &clsid)));
+    ComPtr<IClassFactory> factory;
+    CHECK_FILE(DllGetClassObject(clsid, IID_PPV_ARGS(factory.GetAddressOf())) == S_OK);
+    ComPtr<IShellExtInit> init;
+    CHECK_FILE(factory->CreateInstance(nullptr, IID_PPV_ARGS(init.GetAddressOf())) == S_OK);
+    CHECK_FILE(init->Initialize(nullptr, selection.Get(), nullptr) == S_OK);
+    ComPtr<IContextMenu> share;
+    CHECK_FILE(init.As(&share) == S_OK);
+    const HMENU native = CreatePopupMenu();
+    CHECK_FILE(native);
+    const struct Menu { HMENU handle; ~Menu() { DestroyMenu(handle); } } cleanup{native};
+    CHECK_FILE(share->QueryContextMenu(native, 0, 1, 10, CMF_DEFAULTONLY) == S_OK);
+    CHECK_FILE(GetMenuItemCount(native) == 0);
+    const auto inserted = share->QueryContextMenu(native, 0, 1, 10, CMF_NORMAL);
+    CHECK_FILE(SUCCEEDED(inserted) && HRESULT_CODE(inserted) == 2);
+    CHECK_FILE(GetMenuDefaultItem(native, FALSE, 0) == static_cast<UINT>(-1));
+    wchar_t verb[48]{};
+    CHECK_FILE(share->GetCommandString(0, GCS_VERBW, nullptr, reinterpret_cast<LPSTR>(verb), ARRAYSIZE(verb)) == S_OK);
+    CHECK_FILE(wcscmp(verb, L"UltraVNC-LAN.ShareCopy") == 0);
+
+    // A native Open request must fall through even with a selected executable.
+    CHECK_FILE(DeleteFileW(executable.c_str()));
+    CMINVOKECOMMANDINFOEX open{};
+    open.cbSize = sizeof(open);
+    open.fMask = CMIC_MASK_FLAG_NO_UI | CMIC_MASK_UNICODE;
+    open.lpVerb = "open";
+    open.lpVerbW = L"open";
+    CHECK_FILE(share->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&open)) == E_INVALIDARG);
 }
 
 void TestWorkspaceNativeFormats(HWND window)
@@ -1532,6 +1586,7 @@ int TestClipboardFilesInWindowStation()
     TestWindowsClipboard(owner, scratch);
     TestNativeText(owner);
     TestNativeClipboardContent(owner);
+    TestShareMenuCommands(scratch);
     TestWorkspaceNativeFormats(owner);
     TestWorkspaceClipboard(owner);
     TestExplorerPaste(owner, scratch, false);

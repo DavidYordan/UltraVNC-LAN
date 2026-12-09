@@ -1,5 +1,6 @@
 ; Pass /DPayloadDir=<absolute staging path> and /DTargetArch=x64 (or x86).
 ; The staging directory contains the Release builds, the two zh resource DLLs,
+; both ShareMenu DLLs from addon/sharemenu/ShareMenu.vcxproj,
 ; and the verified Desktop Duplication DLL prepared by Stage-CaptureDll.ps1.
 #ifndef PayloadDir
   #error Specify PayloadDir on the compiler command line.
@@ -100,6 +101,8 @@ Source: "{#PayloadDir}\vnchooks.dll"; DestDir: "{app}"; Components: server; Flag
 Source: "{#PayloadDir}\{#CaptureDll}"; DestDir: "{app}"; Components: server; Flags: ignoreversion
 Source: "{#PayloadDir}\languages\vnclang_zh.dll"; DestDir: "{app}\languages"; Components: viewer; Flags: ignoreversion
 Source: "{#PayloadDir}\languages\winvnclang_zh.dll"; DestDir: "{app}\languages"; Components: server; Flags: ignoreversion
+Source: "{#PayloadDir}\UltraVNCShareMenu32.dll"; DestDir: "{app}"; Components: viewer or server; Flags: ignoreversion restartreplace uninsrestartdelete
+Source: "{#PayloadDir}\UltraVNCShareMenu64.dll"; DestDir: "{app}"; Components: viewer or server; Check: IsWin64; Flags: ignoreversion restartreplace uninsrestartdelete
 Source: "Update-LanServer.ps1"; DestDir: "{app}"; Components: server; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
@@ -108,20 +111,22 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste"; ValueType: string; ValueName: "MUIVerb"; ValueData: "{cm:SharePaste}"; Components: viewer or server; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste\command"; ValueType: string; ValueData: """{app}\winvnc.exe"" -share-paste-here ""%V\."""; Components: server
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste\command"; ValueType: string; ValueData: """{app}\vncviewer.exe"" -share-paste-here ""%V\."""; Components: viewer and not server
-Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCopy"; ValueType: string; ValueName: "MUIVerb"; ValueData: "{cm:ShareCopy}"; Components: viewer or server; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCopy"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Components: viewer or server
-Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCopy\command"; ValueType: string; ValueName: "DelegateExecute"; ValueData: "{{0F7ED1A4-68E1-4570-A888-07B3869D831B}"; Components: viewer or server
-Root: HKLM32; Subkey: "Software\Classes\CLSID\{{0F7ED1A4-68E1-4570-A888-07B3869D831B}\LocalServer32"; ValueType: string; ValueData: """{app}\winvnc.exe"" -share-command"; Components: server; Flags: uninsdeletekey
-Root: HKLM32; Subkey: "Software\Classes\CLSID\{{0F7ED1A4-68E1-4570-A888-07B3869D831B}\LocalServer32"; ValueType: string; ValueData: """{app}\vncviewer.exe"" -share-command"; Components: viewer and not server; Flags: uninsdeletekey
-Root: HKLM64; Subkey: "Software\Classes\CLSID\{{0F7ED1A4-68E1-4570-A888-07B3869D831B}\LocalServer32"; ValueType: string; ValueData: """{app}\winvnc.exe"" -share-command"; Components: server; Check: IsWin64; Flags: uninsdeletekey
-Root: HKLM64; Subkey: "Software\Classes\CLSID\{{0F7ED1A4-68E1-4570-A888-07B3869D831B}\LocalServer32"; ValueType: string; ValueData: """{app}\vncviewer.exe"" -share-command"; Components: viewer and not server; Check: IsWin64; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCut"; ValueType: string; ValueName: "MUIVerb"; ValueData: "{cm:ShareCut}"; Components: viewer or server; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCut"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Components: viewer or server
-Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCut\command"; ValueType: string; ValueName: "DelegateExecute"; ValueData: "{{34F986F2-E518-4FE8-8811-1256CF45A309}"; Components: viewer or server
-Root: HKLM32; Subkey: "Software\Classes\CLSID\{{34F986F2-E518-4FE8-8811-1256CF45A309}\LocalServer32"; ValueType: string; ValueData: """{app}\winvnc.exe"" -share-command"; Components: server; Flags: uninsdeletekey
-Root: HKLM32; Subkey: "Software\Classes\CLSID\{{34F986F2-E518-4FE8-8811-1256CF45A309}\LocalServer32"; ValueType: string; ValueData: """{app}\vncviewer.exe"" -share-command"; Components: viewer and not server; Flags: uninsdeletekey
-Root: HKLM64; Subkey: "Software\Classes\CLSID\{{34F986F2-E518-4FE8-8811-1256CF45A309}\LocalServer32"; ValueType: string; ValueData: """{app}\winvnc.exe"" -share-command"; Components: server; Check: IsWin64; Flags: uninsdeletekey
-Root: HKLM64; Subkey: "Software\Classes\CLSID\{{34F986F2-E518-4FE8-8811-1256CF45A309}\LocalServer32"; ValueType: string; ValueData: """{app}\vncviewer.exe"" -share-command"; Components: viewer and not server; Check: IsWin64; Flags: uninsdeletekey
+Root: HKLM32; Subkey: "Software\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers\UltraVNC-LAN.ShareMenu"; ValueType: string; ValueData: "{{6745D297-BBAC-448B-A7BF-362DB803416F}"; Components: viewer or server; Flags: uninsdeletekey
+Root: HKLM64; Subkey: "Software\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers\UltraVNC-LAN.ShareMenu"; ValueType: string; ValueData: "{{6745D297-BBAC-448B-A7BF-362DB803416F}"; Components: viewer or server; Check: IsWin64; Flags: uninsdeletekey
+Root: HKLM32; Subkey: "Software\Classes\CLSID\{{6745D297-BBAC-448B-A7BF-362DB803416F}"; ValueType: string; ValueData: "UltraVNC-LAN Share Menu"; Components: viewer or server; Flags: uninsdeletekey
+Root: HKLM64; Subkey: "Software\Classes\CLSID\{{6745D297-BBAC-448B-A7BF-362DB803416F}"; ValueType: string; ValueData: "UltraVNC-LAN Share Menu"; Components: viewer or server; Check: IsWin64; Flags: uninsdeletekey
+Root: HKLM32; Subkey: "Software\Classes\CLSID\{{6745D297-BBAC-448B-A7BF-362DB803416F}"; ValueType: string; ValueName: "ShareCopyTitle"; ValueData: "{cm:ShareCopy}"; Components: viewer or server
+Root: HKLM64; Subkey: "Software\Classes\CLSID\{{6745D297-BBAC-448B-A7BF-362DB803416F}"; ValueType: string; ValueName: "ShareCopyTitle"; ValueData: "{cm:ShareCopy}"; Components: viewer or server; Check: IsWin64
+Root: HKLM32; Subkey: "Software\Classes\CLSID\{{6745D297-BBAC-448B-A7BF-362DB803416F}"; ValueType: string; ValueName: "ShareCutTitle"; ValueData: "{cm:ShareCut}"; Components: viewer or server
+Root: HKLM64; Subkey: "Software\Classes\CLSID\{{6745D297-BBAC-448B-A7BF-362DB803416F}"; ValueType: string; ValueName: "ShareCutTitle"; ValueData: "{cm:ShareCut}"; Components: viewer or server; Check: IsWin64
+Root: HKLM32; Subkey: "Software\Classes\CLSID\{{6745D297-BBAC-448B-A7BF-362DB803416F}\InprocServer32"; ValueType: string; ValueData: "{app}\UltraVNCShareMenu32.dll"; Components: viewer or server
+Root: HKLM64; Subkey: "Software\Classes\CLSID\{{6745D297-BBAC-448B-A7BF-362DB803416F}\InprocServer32"; ValueType: string; ValueData: "{app}\UltraVNCShareMenu64.dll"; Components: viewer or server; Check: IsWin64
+Root: HKLM32; Subkey: "Software\Classes\CLSID\{{6745D297-BBAC-448B-A7BF-362DB803416F}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Components: viewer or server
+Root: HKLM64; Subkey: "Software\Classes\CLSID\{{6745D297-BBAC-448B-A7BF-362DB803416F}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Components: viewer or server; Check: IsWin64
+Root: HKLM32; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCopy"; ValueType: none; Components: viewer or server; Flags: deletekey
+Root: HKLM32; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCut"; ValueType: none; Components: viewer or server; Flags: deletekey
+Root: HKLM64; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCopy"; ValueType: none; Components: viewer or server; Check: IsWin64; Flags: deletekey
+Root: HKLM64; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCut"; ValueType: none; Components: viewer or server; Check: IsWin64; Flags: deletekey
 
 [Icons]
 Name: "{group}\{cm:LanViewer}"; Filename: "{app}\vncviewer.exe"; Parameters: "-workspace"; WorkingDir: "{app}"; Components: viewer

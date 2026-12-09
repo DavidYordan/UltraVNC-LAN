@@ -34,13 +34,15 @@
     </ClCompile>
     <Link>
       <AdditionalLibraryDirectories>$(ClipboardDependencies)\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>$(ClipboardZlibLibrary);user32.lib;shell32.lib;ole32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(ClipboardZlibLibrary);user32.lib;shell32.lib;ole32.lib;advapi32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Console</SubSystem>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="clipboard.cpp" />
     <ClCompile Include="clipboard_files.cpp" />
+    <ClCompile Include="..\addon\sharemenu\ShareMenu.cpp" />
+    <ClCompile Include="..\common\ClipboardShare.cpp" />
     <ClCompile Include="..\common\Clipboard.cpp"><ObjectFileName>$(IntDir)ClipboardCommon.obj</ObjectFileName></ClCompile>
     <ClCompile Include="..\common\ClipboardFiles.cpp" />
     <ClCompile Include="..\common\ClipboardFileChannel.cpp" />

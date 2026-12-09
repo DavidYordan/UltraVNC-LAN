@@ -966,7 +966,7 @@ HRESULT ReadClipboardText(std::wstring& text, DWORD& sequence)
     const HGLOBAL handle = GetClipboardData(CF_UNICODETEXT);
     if (!handle)
         return LastError();
-    const size_t units = (std::min)(GlobalSize(handle) / sizeof(wchar_t), MaxNativeTextUnits + 1);
+    const size_t units = (std::min<size_t>)(GlobalSize(handle) / sizeof(wchar_t), MaxNativeTextUnits + 1);
     const auto data = static_cast<const wchar_t*>(GlobalLock(handle));
     if (!data)
         return LastError();
