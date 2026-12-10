@@ -18,6 +18,7 @@
 #endif
 
 #define ProductName "UltraVNC-LAN"
+#define ViewerStartupShortcut "UltraVNC-LAN Viewer"
 #define ProductVersion GetVersionNumbersString(PayloadDir + "\winvnc.exe")
 #if GetVersionNumbersString(PayloadDir + "\vncviewer.exe") != ProductVersion
   #error Viewer and Server version numbers differ.
@@ -82,6 +83,7 @@ en.SharePaste=UltraVNC-LAN - Paste shared files here
 en.AutoStartServer=Start the Server automatically when Windows starts
 en.AutoStartViewer=Show the Viewer in the notification area when I sign in
 en.ServiceSetupError=The UltraVNC-LAN service could not be registered.
+en.ServiceStartupError=The startup setting for the UltraVNC-LAN service could not be saved.
 en.ServiceUpdateRequired=Update the running Server with Update-LanServer.ps1 during a maintenance window.
 zh.LanViewer=UltraVNC-LAN 主控端
 zh.LanServer=UltraVNC-LAN 被控端
@@ -92,6 +94,7 @@ zh.SharePaste=UltraVNC-LAN - 共享粘贴到此处
 zh.AutoStartServer=Windows 启动时自动启动被控端
 zh.AutoStartViewer=登录 Windows 后在通知区域启动主控端
 zh.ServiceSetupError=无法注册 UltraVNC-LAN 服务。
+zh.ServiceStartupError=无法保存 UltraVNC-LAN 被控服务的启动设置。
 zh.ServiceUpdateRequired=请在维护时段使用 Update-LanServer.ps1 更新正在运行的被控端。
 
 [Files]
@@ -107,7 +110,8 @@ Source: "Update-LanServer.ps1"; DestDir: "{app}"; Components: server; Flags: ign
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
 [Registry]
-Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "UltraVNC-LAN Viewer"; ValueData: """{app}\vncviewer.exe"" -tray"; Components: viewer; Tasks: autostartviewer; Flags: uninsdeletevalue
+Root: HKLM32; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "UltraVNC-LAN Viewer"; Components: viewer; Flags: deletevalue
+Root: HKLM64; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "UltraVNC-LAN Viewer"; Components: viewer; Check: IsWin64; Flags: deletevalue
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste"; ValueType: string; ValueName: "MUIVerb"; ValueData: "{cm:SharePaste}"; Components: viewer or server; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste\command"; ValueType: string; ValueData: """{app}\winvnc.exe"" -share-paste-here ""%V\."""; Components: server
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste\command"; ValueType: string; ValueData: """{app}\vncviewer.exe"" -share-paste-here ""%V\."""; Components: viewer and not server
@@ -128,7 +132,11 @@ Root: HKLM32; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.
 Root: HKLM64; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCopy"; ValueType: none; Components: viewer or server; Check: IsWin64; Flags: deletekey
 Root: HKLM64; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCut"; ValueType: none; Components: viewer or server; Check: IsWin64; Flags: deletekey
 
+[InstallDelete]
+Type: files; Name: "{commonstartup}\{#ViewerStartupShortcut}.lnk"; Components: viewer; Tasks: not autostartviewer
+
 [Icons]
+Name: "{commonstartup}\{#ViewerStartupShortcut}"; Filename: "{app}\vncviewer.exe"; Parameters: "-tray"; WorkingDir: "{app}"; Components: viewer; Tasks: autostartviewer
 Name: "{group}\{cm:LanViewer}"; Filename: "{app}\vncviewer.exe"; Parameters: "-workspace"; WorkingDir: "{app}"; Components: viewer
 Name: "{group}\{cm:LanServer}"; Filename: "{app}\winvnc.exe"; WorkingDir: "{app}"; Components: server
 Name: "{group}\{cm:LanServerSettings}"; Filename: "{app}\winvnc.exe"; WorkingDir: "{app}"; Parameters: "-settings"; Components: server
@@ -193,22 +201,32 @@ end;
 
 procedure ConfigureServer();
 var
-  Ini, Password: String;
+  Ini, Password, StartMode: String;
+  AutoStart: Boolean;
   ExitCode: Integer;
 begin
   Ini := ExpandConstant('{commonappdata}\UltraVNC\ultravnc.ini');
   ForceDirectories(ExtractFileDir(Ini));
   SetIniString('admin', 'Language', ActiveLanguage(), Ini);
   SetIniString('admin', 'DisableTrayIcon', '0', Ini);
-  if not WizardIsTaskSelected('autostartserver') then
-    Exit;
+  AutoStart := WizardIsTaskSelected('autostartserver');
   if not OwnLanService() then begin
+    if not AutoStart then
+      Exit;
     if RegKeyExists(HKLM, LanServiceKey) or
       (not Exec(ExpandConstant('{app}\winvnc.exe'), '-registerservice', ExpandConstant('{app}'),
         SW_HIDE, ewWaitUntilTerminated, ExitCode)) or (ExitCode <> 0) or (not OwnLanService()) then
       RaiseException(CustomMessage('ServiceSetupError'));
   end;
-  Exec(ExpandConstant('{sys}\sc.exe'), 'config UltraVNC-LAN start= auto', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  if AutoStart then
+    StartMode := 'auto'
+  else
+    StartMode := 'demand';
+  if not Exec(ExpandConstant('{sys}\sc.exe'), 'config UltraVNC-LAN start= ' + StartMode,
+      '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+    RaiseException(CustomMessage('ServiceStartupError'));
+  if not AutoStart then
+    Exit;
   Exec(ExpandConstant('{sys}\sc.exe'), 'failure UltraVNC-LAN reset= 86400 actions= restart/5000/restart/15000/restart/30000',
     '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
   Password := GetIniString('UltraVNC', 'passwd', '', Ini);

@@ -542,6 +542,14 @@ LRESULT CALLBACK Daemon::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lPa
 		case IDC_OPTIONBUTTON:
 			pApp->m_options.DoDialog();
 			break;
+		case ID_STARTUP_APPS:
+			if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", L"ms-settings:startupapps",
+					nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+				wchar_t message[256];
+				if (LoadStringW(m_hInstResDLL, IDS_STARTUP_APPS_UNAVAILABLE, message, ARRAYSIZE(message)))
+					MessageBoxW(hwnd, message, L"UltraVNC-LAN", MB_OK | MB_ICONWARNING);
+			}
+			break;
 		// Phil Money @ Advantig, LLC 7-9-2005
 		case ID_LISTEN_MODE:
 			if (GetListenMode()){ 

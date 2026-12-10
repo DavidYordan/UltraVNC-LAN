@@ -144,6 +144,7 @@ BEGIN
     BEGIN
         MENUITEM "新建连接",                        ID_NEWCONN
         MENUITEM "连接选项",                        IDC_OPTIONBUTTON
+        MENUITEM "Windows 启动设置…",                ID_STARTUP_APPS
         MENUITEM SEPARATOR
         MENUITEM "关于 UltraVNC Viewer(&A)...",   IDD_APP_ABOUT
         MENUITEM SEPARATOR
@@ -1539,6 +1540,7 @@ BEGIN
     IDS_TEXT_CLIPBOARD_NOT_READY "目标剪贴板已变化或暂时无法准备。请重新复制后再试。"
     IDS_WORKSPACE_PASTE_NOT_READY "这次粘贴未能准备好剪贴板。请再粘贴一次。"
     IDS_CLIPBOARD_SYNC_UNAVAILABLE "最新复制的内容暂时无法跨机共享。"
+    IDS_STARTUP_APPS_UNAVAILABLE "无法打开 Windows 启动设置。请在任务管理器的“启动应用”中修改此设置。"
     IDS_CLIPBOARD_CONTENT_UNAVAILABLE "剪贴板格式不受支持，或内容超出传输大小。请尝试复制较小的内容或换一种格式。"
     IDS_MOVE_TO_NEXT_MONITOR    "移到下一块本机屏幕"
     IDS_MENU_CLEAR_PASSWORD    "清除已保存的密码"
