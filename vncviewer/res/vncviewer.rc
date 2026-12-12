@@ -304,6 +304,7 @@ BEGIN
     EDITTEXT        IDC_PROXY_EDIT,96,39,125,12,ES_AUTOHSCROLL
     DEFPUSHBUTTON   "Connect",IDCONNECT,230,24,51,13
     PUSHBUTTON      "",IDC_BUTTON_EXPAND,9,56,9,8,BS_BITMAP
+    PUSHBUTTON      "Windows sign-in...",IDC_LAN_SIGNIN_SETTINGS,174,53,107,14
     LTEXT           "Show Options",IDC_SHOWOPTIONS,22,55,69,9,SS_NOTIFY | SS_CENTERIMAGE
     CONTROL         "Direct",IDC_RADIODIRECT,"Button",BS_AUTORADIOBUTTON | BS_LEFT | BS_VCENTER | WS_GROUP | WS_TABSTOP,96,14,47,10
     CONTROL         "Repeater",IDC_RADIOREPEATER,"Button",BS_AUTORADIOBUTTON | BS_LEFT | BS_VCENTER,146,14,47,10
@@ -320,6 +321,23 @@ BEGIN
     LTEXT           "Repeater:",IDC_LINE2,43,41,48,8
     CONTROL         "",IDC_DEFAULTBOX,"Static",SS_BLACKFRAME | SS_REALSIZEIMAGE,4,0,286,75
     CONTROL         IDB_VNC64,IDC_STATIC,"Static",SS_BITMAP | SS_CENTERIMAGE | SS_REALSIZEIMAGE,7,5,32,28
+END
+
+IDD_LAN_WINDOWS_SIGNIN DIALOGEX 0, 0, 296, 122
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Windows sign-in"
+FONT 11, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "Use the pairing key provided by the controlled computer.",IDC_STATIC,8,8,280,12
+    LTEXT           "Pairing key",IDC_STATIC,8,28,73,11
+    EDITTEXT        IDC_LAN_SIGNIN_KEY,84,25,204,15,ES_AUTOHSCROLL
+    LTEXT           "Windows account",IDC_STATIC,8,48,73,11
+    EDITTEXT        IDC_LAN_SIGNIN_ACCOUNT,84,45,204,15,ES_AUTOHSCROLL
+    LTEXT           "Windows password",IDC_STATIC,8,68,73,11
+    EDITTEXT        IDC_LAN_SIGNIN_PASSWORD,84,65,204,15,ES_PASSWORD | ES_AUTOHSCROLL
+    PUSHBUTTON      "Forget",IDC_LAN_SIGNIN_FORGET,8,98,63,15
+    DEFPUSHBUTTON   "Remember",IDOK,137,98,73,15
+    PUSHBUTTON      "Cancel",IDCANCEL,218,98,70,15
 END
 
 IDD_SERVINFO_DLG DIALOGEX 0, 0, 224, 170
@@ -1572,6 +1590,11 @@ BEGIN
     IDS_WORKSPACE_PASTE_NOT_READY "The clipboard could not be prepared for this paste. Try pasting again."
     IDS_CLIPBOARD_SYNC_UNAVAILABLE "The latest clipboard data is still unavailable for sharing."
     IDS_STARTUP_TASK_UNAVAILABLE "Could not open Task Scheduler. Manage the UltraVNC-LAN Viewer task in Task Scheduler."
+    IDS_LAN_SIGNIN_INPUT_ERROR "Enter the controlled computer's pairing key, Windows account and password."
+    IDS_LAN_SIGNIN_SAVE_ERROR "Could not update the saved Windows sign-in."
+    IDS_LAN_SIGNIN_PAIRING_ERROR "The Windows sign-in pairing key does not match. Verify the computer or sign in manually."
+    IDS_LAN_SIGNIN_UNAVAILABLE "Automatic Windows sign-in is unavailable. Sign in manually."
+    IDS_LAN_SIGNIN_DIRECT_REQUIRED "Enter a direct connection address before configuring Windows sign-in."
     IDS_CLIPBOARD_CONTENT_UNAVAILABLE "The clipboard format is unsupported or the data is too large. Copy a smaller selection or a different format and retry."
     IDS_MOVE_TO_NEXT_MONITOR    "Move to the next local display"
     IDS_MENU_CLEAR_PASSWORD    "Clear Saved Password"

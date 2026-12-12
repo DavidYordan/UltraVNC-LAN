@@ -16,6 +16,7 @@ find_package(libjpeg-turbo CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(zstd CONFIG REQUIRED)
 find_package(LibLZMA REQUIRED)
+find_package(unofficial-sodium CONFIG REQUIRED)
 
 set(${PROJECT_NAME}_SOURCES
     ../DSMPlugin/DSMPlugin.cpp
@@ -28,6 +29,7 @@ set(${PROJECT_NAME}_SOURCES
     ../common/ClipboardShareCommand.cpp
     ../common/ClipboardFileProtocol.cpp
     ../common/ClipboardFileRemote.cpp
+    ../common/WindowsSignIn.cpp
     ../common/Hyperlinks.cpp
     ../common/UltraVncZ.cpp
     ../common/mnemonic.c
@@ -39,6 +41,8 @@ set(${PROJECT_NAME}_SOURCES
     AboutBox.cpp
     AccelKeys.cpp
     AuthDialog.cpp
+    CredentialManager.cpp
+    WindowsSignInSettings.cpp
     ClientConnection.cpp
     ClientConnectionCacheRect.cpp
     ClientConnectionClipboard.cpp
@@ -99,6 +103,7 @@ target_link_libraries(${PROJECT_NAME}
     PRIVATE ZLIB::ZLIB
     PRIVATE zstd::libzstd
     PRIVATE LibLZMA::LibLZMA
+    PRIVATE unofficial-sodium::sodium
     libomnithread
     librdr
     libzip32

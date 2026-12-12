@@ -1420,6 +1420,8 @@ copy "$(OutDir)$(TargetName)$(TargetExt)" c:\uvnc\64\xp</Command>
     <ClCompile Include="..\..\common\ClipboardShare.cpp" />
     <ClCompile Include="..\..\common\ClipboardShareCommand.cpp" />
     <ClCompile Include="..\..\common\ClipboardFileProtocol.cpp" />
+    <ClCompile Include="..\..\common\WindowsSignIn.cpp" />
+    <ClCompile Include="..\..\common\WindowsSignInPipe.cpp" />
     <ClCompile Include="..\..\common\ClipboardFileSession.cpp" />
     <ClCompile Include="..\..\common\ClipboardFilePaste.cpp" />
     <ClCompile Include="..\..\common\ClipboardFileRemote.cpp" />

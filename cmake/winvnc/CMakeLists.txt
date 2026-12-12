@@ -30,6 +30,8 @@ set(${PROJECT_NAME}_SOURCES
     ../../common/ClipboardFileSession.cpp
     ../../common/ClipboardFilePaste.cpp
     ../../common/ClipboardFileRemote.cpp
+    ../../common/WindowsSignIn.cpp
+    ../../common/WindowsSignInPipe.cpp
     ../../common/Hyperlinks.cpp
     ../../common/UltraVncZ.cpp
     ../../common/d3des.c

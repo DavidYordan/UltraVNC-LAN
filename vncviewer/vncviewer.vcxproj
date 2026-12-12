@@ -1762,6 +1762,8 @@
     <ClCompile Include="..\common\ClipboardFileSession.cpp" />
     <ClCompile Include="..\common\ClipboardShareCommand.cpp" />
     <ClCompile Include="..\common\ClipboardFileProtocol.cpp" />
+    <ClCompile Include="..\common\WindowsSignIn.cpp" />
+    <ClCompile Include="WindowsSignInSettings.cpp" />
     <ClCompile Include="..\common\ClipboardFileRemote.cpp" />
     <ClCompile Include="Daemon.cpp">
       <AdditionalIncludeDirectories Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

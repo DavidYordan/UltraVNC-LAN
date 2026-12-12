@@ -1,6 +1,7 @@
 ; Pass /DPayloadDir=<absolute staging path> and /DTargetArch=x64 (or x86).
 ; The staging directory contains the Release builds, the two zh resource DLLs,
 ; both ShareMenu DLLs from addon/sharemenu/ShareMenu.vcxproj,
+; UltraVNCWindowsSignIn.dll built for the target architecture,
 ; and the verified Desktop Duplication DLL prepared by Stage-CaptureDll.ps1.
 #ifndef PayloadDir
   #error Specify PayloadDir on the compiler command line.
@@ -18,6 +19,7 @@
 #endif
 
 #define ProductName "UltraVNC-LAN"
+#define WindowsSignInClsid "{{507E31DF-73AB-4E2F-BB32-73C78C261EDA}"
 #define ProductVersion GetVersionNumbersString(PayloadDir + "\winvnc.exe")
 #if GetVersionNumbersString(PayloadDir + "\vncviewer.exe") != ProductVersion
   #error Viewer and Server version numbers differ.
@@ -71,6 +73,7 @@ Name: server; Description: "{cm:LanServer}"; Types: full server
 [Tasks]
 Name: autostartserver; Description: "{cm:AutoStartServer}"; Components: server
 Name: autostartviewer; Description: "{cm:AutoStartViewer}"; Components: viewer
+Name: windowssignin; Description: "{cm:WindowsSignIn}"; Components: server; Check: NativeServerProvider; Flags: unchecked
 
 [CustomMessages]
 en.LanViewer=UltraVNC-LAN Viewer
@@ -81,6 +84,10 @@ en.ShareCut=UltraVNC-LAN - Share cut
 en.SharePaste=UltraVNC-LAN - Paste shared files here
 en.AutoStartServer=Start the Server automatically when Windows starts
 en.AutoStartViewer=Show the Viewer in the notification area when I sign in
+en.WindowsSignIn=Allow paired Viewers to sign in to Windows
+en.WindowsSignInPairing=UltraVNC-LAN Windows sign-in pairing key
+en.WindowsSignInSetupError=Could not configure Windows sign-in.
+en.WindowsSignInNeedsService=Windows sign-in needs the UltraVNC-LAN Server service.
 en.ViewerStartupError=The UltraVNC-LAN Viewer startup task could not be configured.
 en.ServiceSetupError=The UltraVNC-LAN service could not be registered.
 en.ServiceStartupError=The startup setting for the UltraVNC-LAN service could not be saved.
@@ -93,6 +100,10 @@ zh.ShareCut=UltraVNC-LAN - 共享剪切
 zh.SharePaste=UltraVNC-LAN - 共享粘贴到此处
 zh.AutoStartServer=Windows 启动时自动启动被控端
 zh.AutoStartViewer=登录 Windows 后在通知区域启动主控端
+zh.WindowsSignIn=允许已配对的主控端登录 Windows
+zh.WindowsSignInPairing=UltraVNC-LAN Windows 登录配对码
+zh.WindowsSignInSetupError=无法配置 Windows 登录。
+zh.WindowsSignInNeedsService=Windows 登录需要 UltraVNC-LAN 被控服务。
 zh.ViewerStartupError=无法配置 UltraVNC-LAN 主控端的启动任务。
 zh.ServiceSetupError=无法注册 UltraVNC-LAN 服务。
 zh.ServiceStartupError=无法保存 UltraVNC-LAN 被控服务的启动设置。
@@ -105,12 +116,19 @@ Source: "{#PayloadDir}\vnchooks.dll"; DestDir: "{app}"; Components: server; Flag
 Source: "{#PayloadDir}\{#CaptureDll}"; DestDir: "{app}"; Components: server; Flags: ignoreversion
 Source: "{#PayloadDir}\languages\vnclang_zh.dll"; DestDir: "{app}\languages"; Components: viewer; Flags: ignoreversion
 Source: "{#PayloadDir}\languages\winvnclang_zh.dll"; DestDir: "{app}\languages"; Components: server; Flags: ignoreversion
+Source: "{#PayloadDir}\UltraVNCWindowsSignIn.dll"; DestDir: "{app}"; Components: server; Tasks: windowssignin; Flags: ignoreversion restartreplace uninsrestartdelete
 Source: "{#PayloadDir}\UltraVNCShareMenu32.dll"; DestDir: "{app}"; Components: viewer or server; Flags: ignoreversion restartreplace uninsrestartdelete
 Source: "{#PayloadDir}\UltraVNCShareMenu64.dll"; DestDir: "{app}"; Components: viewer or server; Check: IsWin64; Flags: ignoreversion restartreplace uninsrestartdelete
 Source: "Update-LanServer.ps1"; DestDir: "{app}"; Components: server; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
 [Registry]
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{#WindowsSignInClsid}"; ValueType: string; ValueData: "UltraVNC-LAN"; Components: server; Tasks: windowssignin; Flags: uninsdeletekey
+Root: HKLM; Subkey: "SOFTWARE\Classes\CLSID\{#WindowsSignInClsid}"; ValueType: none; Components: server; Tasks: windowssignin; Flags: uninsdeletekey
+Root: HKLM; Subkey: "SOFTWARE\Classes\CLSID\{#WindowsSignInClsid}\InprocServer32"; ValueType: string; ValueData: "{app}\UltraVNCWindowsSignIn.dll"; Components: server; Tasks: windowssignin
+Root: HKLM; Subkey: "SOFTWARE\Classes\CLSID\{#WindowsSignInClsid}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Components: server; Tasks: windowssignin
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{#WindowsSignInClsid}"; ValueType: none; Components: server; Tasks: not windowssignin; Check: NativeServerProvider; Flags: deletekey
+Root: HKLM; Subkey: "SOFTWARE\Classes\CLSID\{#WindowsSignInClsid}"; ValueType: none; Components: server; Tasks: not windowssignin; Check: NativeServerProvider; Flags: deletekey
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste"; ValueType: string; ValueName: "MUIVerb"; ValueData: "{cm:SharePaste}"; Components: viewer or server; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste\command"; ValueType: string; ValueData: """{app}\winvnc.exe"" -share-paste-here ""%V\."""; Components: server
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste\command"; ValueType: string; ValueData: """{app}\vncviewer.exe"" -share-paste-here ""%V\."""; Components: viewer and not server
@@ -135,10 +153,12 @@ Root: HKLM64; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.
 Name: "{group}\{cm:LanViewer}"; Filename: "{app}\vncviewer.exe"; Parameters: "-workspace"; WorkingDir: "{app}"; Components: viewer
 Name: "{group}\{cm:LanServer}"; Filename: "{app}\winvnc.exe"; WorkingDir: "{app}"; Components: server
 Name: "{group}\{cm:LanServerSettings}"; Filename: "{app}\winvnc.exe"; WorkingDir: "{app}"; Parameters: "-settings"; Components: server
+Name: "{group}\{cm:WindowsSignInPairing}"; Filename: "{app}\WindowsSignInPairing.txt"; WorkingDir: "{app}"; Components: server; Tasks: windowssignin
 
 [UninstallRun]
 Filename: "{sys}\sc.exe"; Parameters: "stop UltraVNC-LAN"; RunOnceId: "StopLanServer"; Flags: runhidden; Check: OwnLanService
 Filename: "{sys}\sc.exe"; Parameters: "delete UltraVNC-LAN"; RunOnceId: "RemoveLanServer"; Flags: runhidden; Check: OwnLanService
+Filename: "{app}\winvnc.exe"; Parameters: "-disable-windows-sign-in"; RunOnceId: "ForgetWindowsSignIn"; Flags: runhidden skipifdoesntexist; Check: NativeServerProvider
 
 [Code]
 const
@@ -153,6 +173,12 @@ const
 
 var
   ViewerStartupFailed: Boolean;
+  WindowsSignInFailed: Boolean;
+
+function NativeServerProvider(): Boolean;
+begin
+  Result := not IsArm64 and (not IsWin64 or Is64BitInstallMode());
+end;
 
 function OwnLanService(): Boolean;
 var
@@ -183,6 +209,11 @@ var
   Status: TServiceStatus;
 begin
   Result := '';
+  if WizardIsTaskSelected('windowssignin') and not WizardIsTaskSelected('autostartserver') and
+      not OwnLanService() then begin
+    Result := CustomMessage('WindowsSignInNeedsService');
+    Exit;
+  end;
   if not WizardIsComponentSelected('server') or not RegKeyExists(HKLM, LanServiceKey) then
     Exit;
   if not OwnLanService() then begin
@@ -202,6 +233,24 @@ begin
     CloseServiceHandle(Service);
   end;
   CloseServiceHandle(Manager);
+end;
+
+procedure ConfigureServerWindowsSignIn();
+var
+  Parameters: String;
+  ExitCode: Integer;
+begin
+  if not NativeServerProvider() then
+    Exit;
+  if WizardIsTaskSelected('windowssignin') then
+    Parameters := '-enable-windows-sign-in'
+  else
+    Parameters := '-disable-windows-sign-in';
+  if not Exec(ExpandConstant('{app}\winvnc.exe'), Parameters, ExpandConstant('{app}'),
+      SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then begin
+    WindowsSignInFailed := True;
+    RaiseException(CustomMessage('WindowsSignInSetupError'));
+  end;
 end;
 
 procedure ConfigureServer();
@@ -340,13 +389,17 @@ begin
     SetIniString('options', 'language', ActiveLanguage(), Options);
     ConfigureViewerStartup();
   end;
-  if WizardIsComponentSelected('server') then
+  if WizardIsComponentSelected('server') then begin
     ConfigureServer();
+    ConfigureServerWindowsSignIn();
+  end;
 end;
 
 function GetCustomSetupExitCode(): Integer;
 begin
-  if ViewerStartupFailed then
+  if WindowsSignInFailed then
+    Result := 21
+  else if ViewerStartupFailed then
     Result := 20
   else
     Result := 0;

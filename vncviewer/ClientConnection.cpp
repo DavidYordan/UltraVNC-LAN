@@ -13,6 +13,7 @@
 #pragma warning(disable: 4996) // Suppress deprecated API warnings
 
 #include "stdhdrs.h"
+#include "WindowsSignInSettings.h"
 
 #include "vncviewer.h"
 
@@ -759,6 +760,8 @@ void ClientConnection::Run()
 // sf@2007 - Autoreconnect
 void ClientConnection::DoConnection(bool reconnect)
 {
+	if (reconnect)
+		FinishWindowsSignIn();
 	ResetInputProtocol();
 	omni_mutex_lock l(m_bitmapdcMutex);
 	if (m_pDSMPlugin->IsEnabled())
@@ -1962,6 +1965,11 @@ void ClientConnection::GetConnectDetails()
 				_tcsncpy_s(m_proxyhost, sessdlg.m_proxyhost, MAX_HOST_NAME_LEN);
 				m_proxyport = sessdlg.m_proxyport;
 				m_connectionType = sessdlg.m_connectionType;
+				if (m_connectionType == DIRECT_TCP && !m_opts->m_ViewOnly &&
+					!m_opts->m_restricted && !m_opts->m_fUseDSMPlugin &&
+					!m_opts->m_szUploadLocal[0] && !m_opts->m_szUploadRemote[0] &&
+					ViewerWindowsSignIn::ReadPairedKey(m_host, m_port, m_windowsSignInKey))
+					m_windowsSignInStage.store(WindowsSignInStage::Authorized);
 				if (m_opts->autoDetect)
 					m_opts->m_Use8Bit = rfbPFFullColors;
 					
@@ -4869,6 +4877,12 @@ void ClientConnection::SetFormatAndEncodings()
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingpseudoSession);
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingMonitorInfo);
 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingHighResolutionWheel);
+	auto signInStage = WindowsSignInStage::Authorized;
+	if (m_windowsSignInStage.compare_exchange_strong(signInStage, WindowsSignInStage::AwaitingOffer)) {
+		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingLanWindowsSignInV1);
+		SetTimer(m_hwndMain, WindowsSignInTimer,
+			static_cast<UINT>(WindowsSignIn::RequestLifetime), nullptr);
+	}
 	if (!m_fUsePlugin)
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingQemuExtendedKeyEvent);
 	if (!m_fUsePlugin && FollowsLocalDisplay())
@@ -4913,6 +4927,75 @@ void ClientConnection::SetFormatAndEncodings()
 
 	WriteExact((char *)buf, sz_rfbSetEncodingsMsg + sizeof(CARD32) * nEncodings, rfbSetEncodings);
 }
+
+void ClientConnection::FinishWindowsSignIn(UINT notice)
+{
+	const auto previous = m_windowsSignInStage.exchange(WindowsSignInStage::Idle);
+	if (previous == WindowsSignInStage::Idle)
+		return;
+	KillTimer(m_hwndMain, WindowsSignInTimer);
+	if (notice)
+		PostMessageW(m_hwndMain, WindowsSignInNotice, notice, 0);
+}
+
+void ClientConnection::ReadWindowsSignIn()
+{
+	using WindowsSignIn::Message;
+	BYTE type = 0;
+	ReadExact(reinterpret_cast<char*>(&type), sizeof(type));
+	switch (static_cast<Message>(type)) {
+	case Message::Offer: {
+		WindowsSignIn::Offer offer;
+		ReadExact(reinterpret_cast<char*>(&offer), sizeof(offer));
+		auto expected = WindowsSignInStage::AwaitingOffer;
+		if (!m_windowsSignInStage.compare_exchange_strong(expected, WindowsSignInStage::AwaitingReceipt))
+			return;
+		if (!WindowsSignIn::VerifyOffer(offer, m_windowsSignInKey)) {
+			FinishWindowsSignIn(IDS_LAN_SIGNIN_PAIRING_ERROR);
+			return;
+		}
+		WindowsSignIn::Credentials credentials;
+		WindowsSignIn::Submission submission{};
+		if (m_opts->m_ViewOnly || m_bKillThread ||
+			!ViewerWindowsSignIn::LoadCredentials(m_host, m_port, m_windowsSignInKey, credentials) ||
+			!WindowsSignIn::Seal(offer, credentials, submission)) {
+			FinishWindowsSignIn(IDS_LAN_SIGNIN_UNAVAILABLE);
+			return;
+		}
+		credentials.Clear();
+		if (m_windowsSignInStage.load() != WindowsSignInStage::AwaitingReceipt || m_bKillThread)
+			return;
+		BYTE packet[2 + sizeof(submission)]{rfbLanWindowsSignIn, static_cast<BYTE>(Message::Submit)};
+		memcpy(packet + 2, submission.data(), submission.size());
+		WriteExact(reinterpret_cast<char*>(packet), sizeof(packet), rfbLanWindowsSignIn);
+		break;
+	}
+	case Message::DesktopPresent:
+		FinishWindowsSignIn();
+		break;
+	case Message::Submitted: {
+		auto expected = WindowsSignInStage::AwaitingReceipt;
+		if (m_windowsSignInStage.compare_exchange_strong(expected, WindowsSignInStage::AwaitingDesktop))
+			SetTimer(m_hwndMain, WindowsSignInTimer, WindowsSignIn::DesktopReadyTimeout, nullptr);
+		break;
+	}
+	case Message::DesktopReady:
+		if (m_windowsSignInStage.load() == WindowsSignInStage::AwaitingDesktop) {
+			FinishWindowsSignIn();
+			// Reuse the normal negotiation now that the console user is available
+			// for capabilities which cannot start on the sign-in desktop.
+			SetFormatAndEncodings();
+		}
+		break;
+	case Message::Unavailable:
+	case Message::Rejected:
+		FinishWindowsSignIn(IDS_LAN_SIGNIN_UNAVAILABLE);
+		break;
+	default:
+		throw WarningException(sz_L64);
+	}
+}
+
 void ClientConnection::Createdib()
 {
 	omni_mutex_lock l(m_bitmapdcMutex);
@@ -6390,6 +6473,10 @@ void* ClientConnection::run_undetached(void* arg) {
                 }
                     break;
 
+				case rfbLanWindowsSignIn:
+					ReadWindowsSignIn();
+					break;
+
 				case rfbClipboardFiles:
 					ReadFileClipboard();
 					break;
@@ -6420,6 +6507,7 @@ void* ClientConnection::run_undetached(void* arg) {
 		}
 		catch (Exception &)
 		{
+			FinishWindowsSignIn();
 			DisconnectFileClipboard();
 			// sf@2002
 			// m_pFileTransfer->m_fFileTransferRunning = false;
@@ -6450,6 +6538,7 @@ void* ClientConnection::run_undetached(void* arg) {
 		}
 		catch (rdr::Exception& e)
 		{
+			FinishWindowsSignIn();
 			DisconnectFileClipboard();
 			// EndOfStream is a normal disconnect (e.g. user closed the window or
 			// the server closed the connection), not an error.
@@ -9036,7 +9125,19 @@ LRESULT CALLBACK ClientConnection::WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, 
 
 			switch (iMsg)
 			{
+			case WindowsSignInNotice: {
+				wchar_t notice[256]{};
+				if (LoadStringW(m_hInstResDLL, static_cast<UINT>(wParam), notice, ARRAYSIZE(notice))) {
+					const auto caption = std::wstring(_this->m_desktopName) + L" - " + notice;
+					SetWindowTextW(hwnd, caption.c_str());
+				}
+				return 0;
+			}
 			case WM_TIMER:
+				if (wParam == WindowsSignInTimer) {
+					_this->FinishWindowsSignIn(IDS_LAN_SIGNIN_UNAVAILABLE);
+					return 0;
+				}
 				if (wParam == VirtualDisplaySizeTimer) {
 					KillTimer(hwnd, VirtualDisplaySizeTimer);
 					_this->SendMonitorSizes(true);

@@ -18,6 +18,7 @@
 ////////////////////////////
 // System headers
 #include "stdhdrs.h"
+#include "common/WindowsSignIn.h"
 #include "common/ClipboardShare.h"
 #include "mmsystem.h"
 ////////////////////////////
@@ -177,6 +178,37 @@ bool return2(bool value)
 		ScSelect::Restore_UAC_for_admin_elevated();
 #endif // SC_20
 	return value;
+}
+
+static bool ConfigureWindowsSignIn(bool enable)
+{
+	wchar_t executable[MAX_PATH]{};
+	const DWORD chars = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
+	if (!chars || chars >= ARRAYSIZE(executable))
+		return false;
+	std::wstring file(executable);
+	file.resize(file.find_last_of(L'\\') + 1);
+	file += L"WindowsSignInPairing.txt";
+	if (!enable) {
+		const bool removed = DeleteFileW(file.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+		return WindowsSignIn::DeleteIdentity() && removed;
+	}
+	WindowsSignIn::PublicKey key{};
+	if (!WindowsSignIn::CreateIdentity(key))
+		return false;
+	const auto formatted = WindowsSignIn::FormatPublicKey(key);
+	std::string text;
+	for (const wchar_t digit : formatted)
+		text.push_back(static_cast<char>(digit));
+	HANDLE output = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+		nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (output == INVALID_HANDLE_VALUE)
+		return false;
+	DWORD written = 0;
+	const bool ok = WriteFile(output, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
+		written == text.size();
+	CloseHandle(output);
+	return ok;
 }
 
 void replaceFilename(char* path, const char* newFilename) {
@@ -449,6 +481,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PSTR szCmdLine2
 {
 	SetDllDirectory(TEXT(""));
 	SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+	int argumentCount = 0;
+	auto arguments = CommandLineToArgvW(GetCommandLineW(), &argumentCount);
+	if (arguments) {
+		const bool enableSignIn = argumentCount == 2 &&
+			_wcsicmp(arguments[1], L"-enable-windows-sign-in") == 0;
+		const bool disableSignIn = argumentCount == 2 &&
+			_wcsicmp(arguments[1], L"-disable-windows-sign-in") == 0;
+		LocalFree(arguments);
+		if (enableSignIn || disableSignIn)
+			return ConfigureWindowsSignIn(enableSignIn) ? 0 : 1;
+	}
 	int shareExit = 0;
 	if (ClipboardFiles::RunShareCommand(ClipboardFiles::PasteConsumer::Server, shareExit))
 		return shareExit;

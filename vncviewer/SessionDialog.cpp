@@ -12,6 +12,7 @@
 // SessionDialog.cpp: implementation of the SessionDialog class.
 
 #include "stdhdrs.h"
+#include "WindowsSignInSettings.h"
 #include "vncviewer.h"
 #include "SessionDialog.h"
 #include "Exception.h"
@@ -281,6 +282,20 @@ BOOL CALLBACK SessDlgProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 		case IDCONNECT:
 			_this->InitTab(hwnd);
 			return _this->connect(hwnd);
+		case IDC_LAN_SIGNIN_SETTINGS: {
+			wchar_t display[MAX_HOST_NAME_LEN]{}, host[MAX_HOST_NAME_LEN]{};
+			int port = 0;
+			GetDlgItemTextW(hwnd, IDC_HOSTNAME_EDIT, display, ARRAYSIZE(display));
+			if (IsDlgButtonChecked(hwnd, IDC_RADIODIRECT) == BST_CHECKED && display[0] &&
+				ParseDisplay(display, host, ARRAYSIZE(host), &port) && host[0] && port > 0 && port <= 65535) {
+				ViewerWindowsSignIn::Configure(hwnd, host, port);
+			} else {
+				wchar_t text[256]{};
+				LoadStringW(m_hInstResDLL, IDS_LAN_SIGNIN_DIRECT_REQUIRED, text, ARRAYSIZE(text));
+				MessageBoxW(hwnd, text, L"UltraVNC-LAN", MB_OK | MB_ICONINFORMATION);
+			}
+			return TRUE;
+		}
 		case IDCANCEL:
 			EndDialog(hwnd, FALSE);
 			return TRUE;

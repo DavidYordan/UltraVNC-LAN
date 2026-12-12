@@ -89,6 +89,7 @@
 #include "common/ClipboardFilePaste.h"
 #include "common/ClipboardFileChannel.h"
 #include "common/ClipboardShare.h"
+#include "common/WindowsSignIn.h"
 #include <condition_variable>
 #include <thread>
 using namespace std;
@@ -3946,6 +3947,22 @@ vncClientThread::run(void* arg)
 	m_socket->SetTimeout(settings->getIdleTimeout() * 1000);
 	vnclog.Print(LL_INTINFO, VNCLOG("authenticated connection\n"));
 
+	WindowsSignIn::Challenge signInChallenge;
+	bool signInOffered = false;
+	DWORD signInSession = 0;
+	ULONGLONG signInDeadline = 0;
+	ULONGLONG checkSignInAt = 0;
+	auto canSignIn = [&] {
+		return settings->RunningFromExternalService() && settings->getAuthRequired() &&
+			settings->getEnableRemoteInputs() && m_client->m_keyboardenabled &&
+			m_client->m_pointerenabled && m_client->authAttempted && !m_auth &&
+			!m_client->m_outgoing && !m_socket->IsForwarded();
+	};
+	auto sendSignInStatus = [&](WindowsSignIn::Message status) {
+		BYTE message[]{rfbLanWindowsSignIn, static_cast<BYTE>(status)};
+		return m_client->SendRFBMsg(rfbLanWindowsSignIn, message, sizeof(message));
+	};
+
 	// Set Client Connect time
 	m_client->SetConnectTime(GetTimeFunction());
 
@@ -4087,6 +4104,20 @@ vncClientThread::run(void* arg)
 			if (!CheckFTDesktop(&input_desktop,
 				m_client->m_fFileSessionOpen && settings->RunningFromExternalService()))
 				break;
+		}
+		if (signInSession && GetTickCount64() >= checkSignInAt) {
+			const auto now = GetTickCount64();
+			checkSignInAt = now + 250;
+			wchar_t desktop[32]{};
+			DWORD size = 0;
+			if (now >= signInDeadline || WTSGetActiveConsoleSessionId() != signInSession)
+				signInSession = 0;
+			else if (GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME,
+					desktop, sizeof(desktop), &size) && _wcsicmp(desktop, L"Default") == 0 &&
+					!processHelper::IsWSLocked()) {
+				signInSession = 0;
+				sendSignInStatus(WindowsSignIn::Message::DesktopReady);
+			}
 		}
 		if (need_to_disable_input)
 		{
@@ -4288,6 +4319,7 @@ vncClientThread::run(void* arg)
 				bool clipboardSyncRequested = false;
 				bool virtualDisplayFollowRequested = false;
 				bool serverStateRequested = false;
+				bool windowsSignInRequested = false;
 #ifdef _Gii
 				BOOL gii_set = FALSE;
 #endif
@@ -4307,6 +4339,10 @@ vncClientThread::run(void* arg)
 
 					if (Swap32IfLE(encoding) == rfbEncodingQemuExtendedKeyEvent) {
 						extendedKeysRequested = true;
+						continue;
+					}
+					if (Swap32IfLE(encoding) == rfbEncodingLanWindowsSignInV1) {
+						windowsSignInRequested = true;
 						continue;
 					}
 
@@ -4604,6 +4640,25 @@ vncClientThread::run(void* arg)
 				if (m_client->cl_connected && highResolutionWheelRequested && serverStateRequested) {
 					m_client->m_supportsHighResolutionWheel = true;
 					m_client->SendServerStateUpdate(rfbHighResolutionWheelState, rfbServerState_Enabled);
+				}
+				if (m_client->cl_connected && windowsSignInRequested && !signInOffered) {
+					signInOffered = true;
+					DWORD sessionId = 0;
+					using WindowsSignIn::Message;
+					if (!canSignIn()) {
+						sendSignInStatus(Message::Unavailable);
+					} else if (!WindowsSignIn::ConsoleSignInSession(sessionId)) {
+						sendSignInStatus(Message::DesktopPresent);
+					} else {
+						WindowsSignIn::Offer offer;
+						if (WindowsSignIn::LogonUIAvailable(sessionId) && signInChallenge.Start(offer)) {
+							BYTE packet[2 + sizeof(offer)]{rfbLanWindowsSignIn, static_cast<BYTE>(Message::Offer)};
+							memcpy(packet + 2, &offer, sizeof(offer));
+							m_client->SendRFBMsg(rfbLanWindowsSignIn, packet, sizeof(packet));
+						} else {
+							sendSignInStatus(Message::Unavailable);
+						}
+					}
 				}
 				if (m_client->cl_connected && virtualDisplayFollowRequested && serverStateRequested) {
 					virtualDisplayFollowEnabled = m_server->virtualDisplay && m_server->m_virtualDisplaySupported;
@@ -5425,6 +5480,32 @@ vncClientThread::run(void* arg)
 			}
 			else if (preciseWheel) {
 				m_client->cl_connected = FALSE;
+			}
+			break;
+		}
+
+		case rfbLanWindowsSignIn:
+		{
+			using WindowsSignIn::Message;
+			BYTE type = 0;
+			WindowsSignIn::Submission submission{};
+			if (nTO != 1 || !m_socket->ReadExact(reinterpret_cast<char*>(&type), sizeof(type)) ||
+				type != static_cast<BYTE>(Message::Submit) ||
+				!m_socket->ReadExact(reinterpret_cast<char*>(submission.data()),
+					static_cast<int>(submission.size()))) {
+				m_client->cl_connected = FALSE;
+				break;
+			}
+			DWORD sessionId = 0;
+			WindowsSignIn::Credentials credentials;
+			const bool ready = signInOffered && canSignIn() && WindowsSignIn::ConsoleSignInSession(sessionId);
+			const bool accepted = ready && signInChallenge.Consume(submission, credentials) &&
+				WindowsSignIn::SubmitToLogonUI(credentials, sessionId);
+			signInChallenge.Cancel();
+			sendSignInStatus(accepted ? Message::Submitted : Message::Rejected);
+			if (accepted) {
+				signInSession = sessionId;
+				signInDeadline = GetTickCount64() + WindowsSignIn::DesktopReadyTimeout;
 			}
 			break;
 		}

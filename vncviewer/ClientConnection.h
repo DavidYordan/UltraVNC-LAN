@@ -22,6 +22,7 @@
 #include "KeyMapjap.h"
 #include <rdr/types.h>
 #include "../common/UltraVncZ.h"
+#include "../common/WindowsSignIn.h"
 #ifdef _VCPKG
 #include <zlib.h>
 #include <zstd.h>
@@ -407,6 +408,13 @@ private:
 	bool FollowsLocalDisplay() const;
 	void SendMonitorSizes(bool moved = false);
 	static constexpr UINT_PTR VirtualDisplaySizeTimer = 32018;
+	static constexpr UINT_PTR WindowsSignInTimer = 32019;
+	static constexpr UINT WindowsSignInNotice = WM_APP + 63;
+	enum class WindowsSignInStage { Idle, Authorized, AwaitingOffer, AwaitingReceipt, AwaitingDesktop };
+	std::atomic<WindowsSignInStage> m_windowsSignInStage{WindowsSignInStage::Idle};
+	WindowsSignIn::PublicKey m_windowsSignInKey{};
+	void ReadWindowsSignIn();
+	void FinishWindowsSignIn(UINT notice = 0);
 
 	// Caching
 	void SaveArea(RECT &r);

@@ -454,6 +454,8 @@ typedef struct {
 #define rfbHighResolutionWheel 100
 // UltraVNC-LAN file clipboard extension, sent only after SetEncodings negotiation.
 #define rfbClipboardFiles 101
+// Bidirectional LAN Windows sign-in, negotiated by the viewer's pseudo encoding.
+#define rfbLanWindowsSignIn 102
 #define rfbSetDesktopSize 251
 #define rfbMonitorInfo 252
 #define rfbSetMonitor 254
@@ -529,6 +531,7 @@ typedef struct {
 #define rfbEncodingClipboardContentV1         0xFFFF8014
 #define rfbEncodingClipboardWorkspaceV1       0xFFFF8015
 #define rfbEncodingClipboardWorkspaceV2       0xFFFF8016
+#define rfbEncodingLanWindowsSignInV1         0xFFFF8017
 #define rfbEncodingQemuExtendedKeyEvent       0xFFFFFEFE /* -258 */
 
 // Same encoder number as in tight 
