@@ -216,7 +216,8 @@ public:
 	virtual void SetAuthHosts(const char *hostlist);
 	virtual char *AuthHosts();
 	enum AcceptQueryReject {aqrAccept, aqrQuery, aqrReject};
-	virtual AcceptQueryReject VerifyHost(const char *hostname);
+	virtual AcceptQueryReject VerifyHost(const char* hostname, bool* rateLimited = nullptr);
+	AcceptQueryReject CheckHostRules(const char* hostname, const char* rules);
 
 	// Blacklisting of machines which fail connection attempts too often
 	// Such machines will fail VerifyHost for a short period

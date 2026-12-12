@@ -274,6 +274,8 @@ typedef char rfbProtocolVersionMsg[13];	/* allow extra byte for null */
 */
 
 #define rfbConnFailed 0
+#define rfbLanConnectionRateLimited "Too many authentication attempts. Try again shortly."
+#define rfbLanConnectionNotAllowed "The server access rules do not allow this connection."
 #define rfbInvalidAuth 0
 #define rfbNoAuth 1
 #define rfbVncAuth 2

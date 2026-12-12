@@ -15,15 +15,14 @@
 class RulesListView
 {
 private:
-	int index;
-	void addItem(char* caption);	
+	void addItem(const char* rule);
 	void selectItem(int index);
+	void moveItem(int offset);
 	HWND hListView = NULL;
 
-	bool isValidNumber(const char* str);
-	bool isValidIPAddress(const char* ip);
-	bool isEdit;
-	char oldrule[256];
+	bool isEdit = false;
+	bool allowOnly = false;
+	char oldrule[1280];
 	int oldindex;
 	
 public:
@@ -33,9 +32,11 @@ public:
 	void removeSelectedItem();
 	void moveUp();
 	void moveDown();
-	void updateItem(int index, char* caption);
+	void updateItem(int index, const char* rule);
 	void add();
 	void edit();
+	void resetToAllowAll();
+	void allowOnlyAddress();
 	bool onInitDialog(HWND hwnd);
 	bool onCommand(HWND hwnd, UINT cID, UINT nID);
 	void onOkButtonClick(HWND hwnd);

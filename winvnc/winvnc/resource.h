@@ -274,6 +274,8 @@
 #define IDC_ADD_BUTTON                  1238
 #define IDC_EDIT_BUTTON                 1239
 #define IDC_REMOVE_BUTTON               1240
+#define IDC_RULES_ALLOW_ALL             1456
+#define IDC_RULES_ALLOW_ONLY            1457
 #define IDC_MOVE_UP_BUTTON              1241
 #define IDC_DRefuseOnly                 1242
 #define IDC_MOVE_DOWN_BUTTON            1243
@@ -526,6 +528,15 @@
 #define IDS_TRAY_NOT_LISTENING             32919
 #define IDS_TRAY_APPLICATION               32920
 #define IDS_TRAY_CONNECTION                32921
+#define IDS_RULE_ACTION                    32922
+#define IDS_RULE_ADDRESS                   32923
+#define IDS_RULE_ALLOW                     32924
+#define IDS_RULE_DENY                      32925
+#define IDS_RULE_QUERY                     32926
+#define IDS_RULE_ALL_ADDRESSES             32927
+#define IDS_RULE_INVALID_ADDRESS           32928
+#define IDS_RULE_LIST_FULL                 32929
+#define IDS_RULE_ALLOW_ONLY_TITLE          32930
 
 // Next default values for new objects
 // 
@@ -533,7 +544,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_3D_CONTROLS                     1
 #define _APS_NEXT_RESOURCE_VALUE        211
-#define _APS_NEXT_COMMAND_VALUE         32922
+#define _APS_NEXT_COMMAND_VALUE         32931
 #define _APS_NEXT_CONTROL_VALUE         1356
 #define _APS_NEXT_SYMED_VALUE           101
 #endif

@@ -23,6 +23,7 @@
 #include <lmcons.h>
 #include "winvnc.h"
 #include "vncserver.h"
+#include "Ipv4AccessRule.h"
 #include "vncsockconnect.h"
 #include "vncclient.h"
 #include "vnctimedmsgbox.h"
@@ -1549,6 +1550,9 @@ MatchStringToTemplate(const char* addr, UINT addrlen,
 	const char* filtstr, UINT filtlen) {
 	if (filtlen == 0)
 		return 1;
+	const std::string_view rule(filtstr, filtlen);
+	if (rule.find('/') != std::string_view::npos)
+		return Ipv4AccessRule::MatchesNetwork({addr, addrlen}, rule);
 	if (addrlen < filtlen)
 		return 0;
 	for (UINT x = 0; x < filtlen; x++) {
@@ -1561,7 +1565,11 @@ MatchStringToTemplate(const char* addr, UINT addrlen,
 }
 
 vncServer::AcceptQueryReject
-vncServer::VerifyHost(const char* hostname) {
+vncServer::VerifyHost(const char* hostname, bool* rateLimited) {
+	if (rateLimited)
+		*rateLimited = false;
+	if (!hostname || !*hostname)
+		return vncServer::aqrReject;
 	omni_mutex_lock l(m_clientsLockBlackList, 59);
 
 	// -=- Is the specified host blacklisted?
@@ -1603,6 +1611,8 @@ vncServer::VerifyHost(const char* hostname) {
 		// Is this the entry we're interested in?
 		if ((_stricmp(current->_machineName, hostname) == 0) &&
 			(current->_blocked)) {
+			if (rateLimited)
+				*rateLimited = true;
 			// Machine is blocked, so just reject it
 			vnclog.Print(LL_CONNERR, VNCLOG("client %s rejected due to blacklist entry\n"), hostname);
 
@@ -1612,7 +1622,11 @@ vncServer::VerifyHost(const char* hostname) {
 		previous = current;
 		current = current->_next;
 	}
+	return CheckHostRules(hostname, settings->getAuthhosts());
+}
 
+vncServer::AcceptQueryReject
+vncServer::CheckHostRules(const char* hostname, const char* rules) {
 	// Has a hostname been specified?
 	if (hostname == 0) {
 		vnclog.Print(LL_INTWARN, VNCLOG("verify failed - null hostname\n"));
@@ -1625,7 +1639,7 @@ vncServer::VerifyHost(const char* hostname) {
 
 	// If QuerySetting=4 and authhost is empty, default to query instead of accept
 	vncServer::AcceptQueryReject verifiedHost = 
-		(settings->getQuerySetting() == 4 && (settings->getAuthhosts()[0] == '\0')) 
+		(settings->getQuerySetting() == 4 && rules[0] == '\0')
 		? vncServer::aqrQuery 
 		: vncServer::aqrAccept;
 
@@ -1641,22 +1655,22 @@ vncServer::VerifyHost(const char* hostname) {
 		switch (machineMode) {
 			// ExpectIncludeExclude - we should see a + or -.
 		case vh_ExpectIncludeExclude:
-			if (settings->getAuthhosts()[authHostsPos] == '+') {
+			if (rules[authHostsPos] == '+') {
 				patternType = vncServer::aqrAccept;
 				patternStart = authHostsPos + 1;
 				machineMode = vh_ExpectPattern;
 			}
-			else if (settings->getAuthhosts()[authHostsPos] == '-') {
+			else if (rules[authHostsPos] == '-') {
 				patternType = vncServer::aqrReject;
 				patternStart = authHostsPos + 1;
 				machineMode = vh_ExpectPattern;
 			}
-			else if (settings->getAuthhosts()[authHostsPos] == '?') {
+			else if (rules[authHostsPos] == '?') {
 				patternType = vncServer::aqrQuery;
 				patternStart = authHostsPos + 1;
 				machineMode = vh_ExpectPattern;
 			}
-			else if (settings->getAuthhosts()[authHostsPos] != '\0') {
+			else if (rules[authHostsPos] != '\0') {
 				vnclog.Print(LL_INTWARN, VNCLOG("verify host - malformed AuthHosts string\n"));
 				machineMode = vh_ExpectDelimiter;
 			}
@@ -1666,8 +1680,7 @@ vncServer::VerifyHost(const char* hostname) {
 		case vh_ExpectPattern:
 			// ExpectDelimiter - we're scanning for the next ':', skipping a pattern
 		case vh_ExpectDelimiter:
-			if ((settings->getAuthhosts()[authHostsPos] == ':') ||
-				(settings->getAuthhosts()[authHostsPos] == '\0')) {
+			if (rules[authHostsPos] == ':' || rules[authHostsPos] == '\0') {
 				if (machineMode == vh_ExpectPattern) {
 					if (patternStart == 0) {
 						vnclog.Print(LL_INTWARN, VNCLOG("verify host - pattern processing failed!\n"));
@@ -1675,7 +1688,7 @@ vncServer::VerifyHost(const char* hostname) {
 					else {
 						// Process the match
 						if (MatchStringToTemplate(hostname, hostNameLen,
-							&(settings->getAuthhosts()[patternStart]), authHostsPos - patternStart)) {
+							rules + patternStart, authHostsPos - patternStart)) {
 							// The hostname matched - apply the include/exclude rule
 							verifiedHost = patternType;
 						}
@@ -1689,7 +1702,7 @@ vncServer::VerifyHost(const char* hostname) {
 		}
 
 		// Have we hit the end of the pattern string?
-		if (settings->getAuthhosts()[authHostsPos] == '\0')
+		if (rules[authHostsPos] == '\0')
 			break;
 		authHostsPos++;
 	}

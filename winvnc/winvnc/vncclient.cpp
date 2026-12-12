@@ -2295,7 +2295,7 @@ vncClientThread::FilterClients_Ask_Permission()
 // Filter Blacklisted are refused connection
 // Not interactive, not destop depended
 BOOL
-vncClientThread::FilterClients_Blacklist()
+vncClientThread::FilterClients_Blacklist(bool* rateLimited)
 {
 	// Verify the peer host name against the AuthHosts string
 	vncServer::AcceptQueryReject verified;
@@ -2303,7 +2303,7 @@ vncClientThread::FilterClients_Blacklist()
 		verified = vncServer::aqrAccept;
 	}
 	else {
-		verified = m_server->VerifyHost(m_socket->GetPeerName(false));
+		verified = m_server->VerifyHost(m_socket->GetPeerName(false), rateLimited);
 	}
 
 	if (verified == vncServer::aqrReject) {
@@ -2449,10 +2449,10 @@ vncClientThread::InitAuthenticate()
 	vnclog.Print(LL_INTINFO, "Entered InitAuthenticate\n");
 	// RDV 2010-4-10
 	// Split Filter in desktop in/depended
-	if (!FilterClients_Blacklist())
+	bool rateLimited = false;
+	if (!FilterClients_Blacklist(&rateLimited))
 	{
-		vnclog.Print(LL_LOGSCREEN, "Blacklisten: connection has been rejected");
-		SendConnFailed("Your connection has been rejected to many attempts.");
+		SendConnFailed(rateLimited ? rfbLanConnectionRateLimited : rfbLanConnectionNotAllowed);
 		return FALSE;
 	}
 	if (!CheckEmptyPasswd()) return FALSE;

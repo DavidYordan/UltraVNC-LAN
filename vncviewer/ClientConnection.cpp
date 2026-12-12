@@ -3088,7 +3088,7 @@ void ClientConnection::Authenticate(std::vector<CARD32>& current_auth)
 
 	// Perform the actual authentication exchange based on the selected scheme
 	switch (authScheme) {
-	case rfbConnFailed:
+	case rfbConnFailed: {
 		ReadExact((char *)&reasonLen, 4);
 		reasonLen = Swap32IfLE(reasonLen);
 		/* Security fix: validate reasonLen before addition to prevent UINT overflow */
@@ -3097,8 +3097,20 @@ void ClientConnection::Authenticate(std::vector<CARD32>& current_auth)
 		CheckBufferSize(reasonLen+1);
 		ReadString(m_netbuf, reasonLen);
 		vnclog.Print(0, _T("Connection failed: %hs\n"), m_netbuf);
-		{ std::vector<wchar_t> _wnetbuf2(reasonLen+1); MultiByteToWideChar(CP_ACP,0,m_netbuf,-1,_wnetbuf2.data(),(int)_wnetbuf2.size()); throw WarningException(_wnetbuf2.data()); }
-		break;
+		UINT notice = 0;
+		if (strcmp(m_netbuf, rfbLanConnectionRateLimited) == 0)
+			notice = IDS_LAN_CONNECTION_RATE_LIMITED;
+		else if (strcmp(m_netbuf, rfbLanConnectionNotAllowed) == 0)
+			notice = IDS_LAN_CONNECTION_NOT_ALLOWED;
+		else if (strcmp(m_netbuf, "Your connection has been rejected to many attempts.") == 0)
+			notice = IDS_LAN_CONNECTION_REFUSED;
+		wchar_t message[256]{};
+		if (notice && LoadStringW(m_hInstResDLL, notice, message, ARRAYSIZE(message)))
+			throw WarningException(message);
+		std::vector<wchar_t> wideReason(reasonLen + 1);
+		MultiByteToWideChar(CP_ACP, 0, m_netbuf, -1, wideReason.data(), static_cast<int>(wideReason.size()));
+		throw WarningException(wideReason.data());
+	}
 	case rfbNoAuth:
 		if (m_hwndStatus)SetDlgItemTextW(m_hwndStatus,IDC_STATUS,sz_L92);
 		vnclog.Print(0, _T("No authentication needed\n"));

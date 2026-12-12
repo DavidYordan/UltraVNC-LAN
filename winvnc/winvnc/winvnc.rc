@@ -269,16 +269,16 @@ CAPTION "UltraVNC-LAN Server - Edit IPv4 Access Rule"
 FONT 11, "MS Shell Dlg", 400, 0, 0x0
 BEGIN
     GROUPBOX        "IPv4 Addresses",IDC_STATIC,0,5,223,58,WS_GROUP
-    LTEXT           "Matching template",IDC_STATIC,15,17,59,8
-    EDITTEXT        IDC_FIRST_IP,80,16,64,12,ES_AUTOHSCROLL | WS_GROUP
+    LTEXT           "Address or subnet",IDC_STATIC,15,17,59,8
+    EDITTEXT        IDC_FIRST_IP,80,16,125,12,ES_AUTOHSCROLL | WS_GROUP
     GROUPBOX        "Action",IDC_STATIC,0,65,223,56
     DEFPUSHBUTTON   "OK",IDOK,110,127,50,15,WS_GROUP
     PUSHBUTTON      "CANCEL",IDCANCEL,169,127,50,15
     CONTROL         "Allow",IDC_ALLOW,"Button",BS_AUTORADIOBUTTON | BS_MULTILINE,12,78,33,10
     CONTROL         "Refuse",IDC_DENY,"Button",BS_AUTORADIOBUTTON,12,91,37,10
     CONTROL         "Ask local user",IDC_QUERY,"Button",BS_AUTORADIOBUTTON,12,104,59,10
-    LTEXT           "IPv4 address format template:\na.b.c.d or a.b.c. or a.b or a or empty\na.b.c = range from a.b.c.1 to a.b.c.254",IDC_STATIC,8,39,209,28
-    LTEXT           "",IDC_ERROR_TEXT,7,130,97,8
+    LTEXT           "Enter an IPv4 address or a CIDR subnet.\nExamples are 192.168.1.20 and 192.168.1.0/24.\nA blank address in a custom rule matches every address.",IDC_STATIC,8,33,209,29
+    LTEXT           "",IDC_ERROR_TEXT,7,122,98,23
 END
 
 IDD_FORM_capture DIALOGEX 0, 0, 361, 209
@@ -335,6 +335,8 @@ BEGIN
     EDITTEXT        IDC_IP_FOR_CHECK_EDIT,72,186,44,12,ES_AUTOHSCROLL | WS_GROUP
     LTEXT           "[check result]",IDC_IP_CHECK_RESULT_LABEL,177,188,46,8
     PUSHBUTTON      "CHECK",IDC_CHECKIP,125,186,44,12
+    PUSHBUTTON      "Allow all IPs",IDC_RULES_ALLOW_ALL,224,185,56,12
+    PUSHBUTTON      "Allow only...",IDC_RULES_ALLOW_ONLY,284,185,57,12
     LTEXT           "Popup a timed messagebox to allow the user to allow/reject an incoming connect",IDC_STATIC,24,19,316,11
     LTEXT           "Allow locked: no messagebox when screen is locked",IDC_STATIC,87,99,253,12
 END
@@ -1120,6 +1122,15 @@ BEGIN
     IDS_SETTINGS_TAB_NOTIFICATIONS    "Notifications"
     IDS_SETTINGS_TAB_NETWORK          "Network"
     IDS_SETTINGS_TAB_RULES            "Rules"
+    IDS_RULE_ACTION                  "Action"
+    IDS_RULE_ADDRESS                 "Address or subnet"
+    IDS_RULE_ALLOW                   "Allow"
+    IDS_RULE_DENY                    "Deny"
+    IDS_RULE_QUERY                   "Ask local user"
+    IDS_RULE_ALL_ADDRESSES           "All addresses"
+    IDS_RULE_INVALID_ADDRESS         "Enter a valid address or subnet."
+    IDS_RULE_LIST_FULL               "The rule list is full."
+    IDS_RULE_ALLOW_ONLY_TITLE        "Allow only this address or subnet"
     IDS_SETTINGS_TAB_CAPTURE          "Capture"
     IDS_SETTINGS_TAB_LOG              "Log"
     IDS_SETTINGS_TAB_ADMINISTRATION   "Administration"

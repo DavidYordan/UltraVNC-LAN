@@ -681,7 +681,7 @@ public:
 	BOOL AuthSCPrompt(std::string& auth_message); // adzm 2010-10
 	BOOL AuthSessionSelect(std::string& auth_message); // adzm 2010-10
 
-	BOOL FilterClients_Blacklist();
+	BOOL FilterClients_Blacklist(bool* rateLimited = nullptr);
 #ifndef SC_20
 	BOOL FilterClients_Ask_Permission();
 #endif // SC_20

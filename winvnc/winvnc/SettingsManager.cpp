@@ -138,7 +138,6 @@ void SettingsManager::setDefaults()
 #endif // SC_20
 	
 	memset(reinterpret_cast<void*>(m_pref_authhosts), 0, sizeof(m_pref_authhosts));
-	strcpy(m_pref_authhosts, "?");
 
 	m_pref_fUseBridge = TRUE;
 	m_pref_alloweditclients = TRUE;

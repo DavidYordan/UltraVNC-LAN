@@ -1169,11 +1169,19 @@ bool PropertiesDialog::onCommand( int command, HWND hwnd, int subcommand)
 		isRunning = false;
 		break;
 	case IDC_ADD_BUTTON:
+	case IDC_RULES_ALLOW_ONLY:
 		if (isRunning)
 			break;
 		isRunning = true;
-		rulesListView->add();
+		if (command == IDC_RULES_ALLOW_ONLY)
+			rulesListView->allowOnlyAddress();
+		else
+			rulesListView->add();
 		isRunning = false;
+		break;
+	case IDC_RULES_ALLOW_ALL:
+		if (!isRunning)
+			rulesListView->resetToAllowAll();
 		break;
 	case IDC_EDIT_BUTTON:
 		if (isRunning)
@@ -1552,25 +1560,15 @@ bool PropertiesDialog::onCommand( int command, HWND hwnd, int subcommand)
 
 	case IDC_CHECKIP: 
 		{
-		char oldAuthHost[1280];
-		strcpy_s(oldAuthHost, settings->getAuthhosts());
-		settings->setAuthhosts(rulesListView->getAuthHost());
-		char tempchar[25];
-		GetDlgItemText(hwnd, IDC_IP_FOR_CHECK_EDIT, tempchar, 25);
+		char address[25]{};
+		GetDlgItemText(hwnd, IDC_IP_FOR_CHECK_EDIT, address, ARRAYSIZE(address));
 		if (m_server) {
-			vncServer::AcceptQueryReject status = m_server->VerifyHost(tempchar);
-			switch (status) {
-			case vncServer::aqrAccept:
-				SetDlgItemText(hwnd, IDC_IP_CHECK_RESULT_LABEL, "Accept");
-				break;
-			case vncServer::aqrQuery:
-				SetDlgItemText(hwnd, IDC_IP_CHECK_RESULT_LABEL, "Query");
-				break;
-			case vncServer::aqrReject:
-				SetDlgItemText(hwnd, IDC_IP_CHECK_RESULT_LABEL, "Reject");
-				break;
-			}
-		settings->setAuthhosts(oldAuthHost);
+			const auto decision = m_server->CheckHostRules(address, rulesListView->getAuthHost());
+			const UINT label = decision == vncServer::aqrAccept ? IDS_RULE_ALLOW :
+				decision == vncServer::aqrQuery ? IDS_RULE_QUERY : IDS_RULE_DENY;
+			wchar_t text[128]{};
+			LoadStringW(hInstResDLL, label, text, ARRAYSIZE(text));
+			SetDlgItemTextW(hwnd, IDC_IP_CHECK_RESULT_LABEL, text);
 		}
 		break; 
 		}
