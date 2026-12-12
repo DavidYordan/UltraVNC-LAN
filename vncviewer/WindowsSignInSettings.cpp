@@ -9,7 +9,14 @@
 namespace ViewerWindowsSignIn {
 namespace {
 constexpr wchar_t ProfileKey[] = LR"(Software\UltraVNC-LAN\WindowsSignIn)";
+constexpr wchar_t TrustKey[] = LR"(Software\UltraVNC-LAN\WindowsSignIn\TrustedHosts)";
 using StoredProfile = std::array<BYTE, 4096>;
+
+struct Settings {
+    std::wstring endpoint;
+    WindowsSignIn::PublicKey trustedKey{};
+    bool managed = false;
+};
 
 std::wstring Endpoint(const wchar_t* host, int port) {
     wchar_t name[320]{};
@@ -36,6 +43,18 @@ bool ReadKey(const std::wstring& endpoint, WindowsSignIn::PublicKey& key) {
         return false;
     memcpy(key.data(), profile.data(), key.size());
     return true;
+}
+
+bool ReadTrustedKey(const std::wstring& endpoint, WindowsSignIn::PublicKey& key) {
+    HKEY registry = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, TrustKey, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY,
+            &registry) != ERROR_SUCCESS)
+        return false;
+    DWORD size = static_cast<DWORD>(key.size());
+    const auto result = RegGetValueW(registry, nullptr, endpoint.c_str(),
+        RRF_RT_REG_BINARY | RRF_ZEROONFAILURE, nullptr, key.data(), &size);
+    RegCloseKey(registry);
+    return result == ERROR_SUCCESS && size == key.size();
 }
 
 bool ReadCredential(const std::wstring& endpoint, const WindowsSignIn::PublicKey& key,
@@ -99,19 +118,21 @@ bool Remove(const std::wstring& endpoint) {
 
 INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_INITDIALOG) {
-        const auto* endpoint = reinterpret_cast<const std::wstring*>(lp);
+        const auto* settings = reinterpret_cast<const Settings*>(lp);
         SetWindowLongPtrW(dialog, DWLP_USER, lp);
         for (int field : {IDC_LAN_SIGNIN_ACCOUNT, IDC_LAN_SIGNIN_PASSWORD})
             SendDlgItemMessageW(dialog, field, EM_SETLIMITTEXT, WindowsSignIn::MaxField, 0);
-        SendDlgItemMessageW(dialog, IDC_LAN_SIGNIN_KEY, EM_SETLIMITTEXT, WindowsSignIn::KeyBytes * 2, 0);
+        if (!settings->managed)
+            SendDlgItemMessageW(dialog, IDC_LAN_SIGNIN_KEY, EM_SETLIMITTEXT, WindowsSignIn::KeyBytes * 2, 0);
         WindowsSignIn::PublicKey key{};
-        if (ReadKey(*endpoint, key)) {
-            SetDlgItemTextW(dialog, IDC_LAN_SIGNIN_KEY, WindowsSignIn::FormatPublicKey(key).c_str());
+        const bool saved = ReadKey(settings->endpoint, key);
+        EnableWindow(GetDlgItem(dialog, IDC_LAN_SIGNIN_FORGET), saved);
+        if (saved && (!settings->managed || key == settings->trustedKey)) {
+            if (!settings->managed)
+                SetDlgItemTextW(dialog, IDC_LAN_SIGNIN_KEY, WindowsSignIn::FormatPublicKey(key).c_str());
             WindowsSignIn::Credentials stored;
-            if (ReadCredential(*endpoint, key, stored))
+            if (ReadCredential(settings->endpoint, key, stored))
                 SetDlgItemTextW(dialog, IDC_LAN_SIGNIN_ACCOUNT, stored.account);
-        } else {
-            EnableWindow(GetDlgItem(dialog, IDC_LAN_SIGNIN_FORGET), FALSE);
         }
         return TRUE;
     }
@@ -119,8 +140,8 @@ INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         SetDlgItemTextW(dialog, IDC_LAN_SIGNIN_PASSWORD, L"");
         return FALSE;
     }
-    const auto* endpoint = reinterpret_cast<const std::wstring*>(GetWindowLongPtrW(dialog, DWLP_USER));
-    if (message != WM_COMMAND || !endpoint)
+    const auto* settings = reinterpret_cast<const Settings*>(GetWindowLongPtrW(dialog, DWLP_USER));
+    if (message != WM_COMMAND || !settings)
         return FALSE;
     const auto command = LOWORD(wp);
     bool ok = false;
@@ -129,20 +150,24 @@ INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     switch (command) {
     case IDOK: {
         WindowsSignIn::Credentials input;
-        wchar_t text[WindowsSignIn::KeyBytes * 2 + 1]{};
-        GetDlgItemTextW(dialog, IDC_LAN_SIGNIN_KEY, text, ARRAYSIZE(text));
         GetDlgItemTextW(dialog, IDC_LAN_SIGNIN_ACCOUNT, input.account, ARRAYSIZE(input.account));
         GetDlgItemTextW(dialog, IDC_LAN_SIGNIN_PASSWORD, input.password, ARRAYSIZE(input.password));
-        WindowsSignIn::PublicKey key{};
-        if (input.Valid() && WindowsSignIn::ParsePublicKey(text, key)) {
-            code = Save(*endpoint, key, input);
+        auto key = settings->trustedKey;
+        bool validKey = settings->managed;
+        if (!settings->managed) {
+            wchar_t text[WindowsSignIn::KeyBytes * 2 + 1]{};
+            GetDlgItemTextW(dialog, IDC_LAN_SIGNIN_KEY, text, ARRAYSIZE(text));
+            validKey = WindowsSignIn::ParsePublicKey(text, key);
+        }
+        if (input.Valid() && validKey) {
+            code = Save(settings->endpoint, key, input);
             ok = code == ERROR_SUCCESS;
         } else
-            error = IDS_LAN_SIGNIN_INPUT_ERROR;
+            error = settings->managed ? IDS_LAN_SIGNIN_ACCOUNT_REQUIRED : IDS_LAN_SIGNIN_INPUT_ERROR;
         break;
     }
     case IDC_LAN_SIGNIN_FORGET:
-        ok = Remove(*endpoint);
+        ok = Remove(settings->endpoint);
         break;
     case IDCANCEL:
         ok = true;
@@ -166,19 +191,23 @@ INT_PTR CALLBACK DialogProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
 }
 
 void Configure(HWND owner, const wchar_t* host, int port) {
-    const auto endpoint = Endpoint(host, port);
-    DialogBoxParamW(m_hInstResDLL, MAKEINTRESOURCEW(IDD_LAN_WINDOWS_SIGNIN), owner,
-        DialogProc, reinterpret_cast<LPARAM>(&endpoint));
+    Settings settings{Endpoint(host, port)};
+    settings.managed = ReadTrustedKey(settings.endpoint, settings.trustedKey);
+    const auto dialog = settings.managed ? IDD_LAN_WINDOWS_SIGNIN_MANAGED : IDD_LAN_WINDOWS_SIGNIN;
+    DialogBoxParamW(m_hInstResDLL, MAKEINTRESOURCEW(dialog), owner,
+        DialogProc, reinterpret_cast<LPARAM>(&settings));
 }
 
 bool ReadPairedKey(const wchar_t* host, int port, WindowsSignIn::PublicKey& key) {
-    return ReadKey(Endpoint(host, port), key);
+    const auto endpoint = Endpoint(host, port);
+    WindowsSignIn::PublicKey trusted{};
+    return ReadKey(endpoint, key) && (!ReadTrustedKey(endpoint, trusted) || trusted == key);
 }
 
 bool LoadCredentials(const wchar_t* host, int port, const WindowsSignIn::PublicKey& key,
     WindowsSignIn::Credentials& credentials) {
     const auto endpoint = Endpoint(host, port);
     WindowsSignIn::PublicKey current{};
-    return ReadKey(endpoint, current) && current == key && ReadCredential(endpoint, key, credentials);
+    return ReadPairedKey(host, port, current) && current == key && ReadCredential(endpoint, key, credentials);
 }
 }

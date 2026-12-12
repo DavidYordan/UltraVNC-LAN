@@ -340,6 +340,20 @@ BEGIN
     PUSHBUTTON      "Cancel",IDCANCEL,218,98,70,15
 END
 
+IDD_LAN_WINDOWS_SIGNIN_MANAGED DIALOGEX 0, 0, 296, 80
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Windows sign-in"
+FONT 11, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "Windows account",IDC_STATIC,8,11,73,11
+    EDITTEXT        IDC_LAN_SIGNIN_ACCOUNT,84,8,204,15,ES_AUTOHSCROLL
+    LTEXT           "Windows password",IDC_STATIC,8,31,73,11
+    EDITTEXT        IDC_LAN_SIGNIN_PASSWORD,84,28,204,15,ES_PASSWORD | ES_AUTOHSCROLL
+    PUSHBUTTON      "Forget",IDC_LAN_SIGNIN_FORGET,8,56,63,15
+    DEFPUSHBUTTON   "Remember",IDOK,137,56,73,15
+    PUSHBUTTON      "Cancel",IDCANCEL,218,56,70,15
+END
+
 IDD_SERVINFO_DLG DIALOGEX 0, 0, 224, 170
 STYLE DS_SETFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "UltraVNC-LAN Viewer - RFB Server information"
@@ -1595,6 +1609,7 @@ BEGIN
     IDS_LAN_SIGNIN_PAIRING_ERROR "The Windows sign-in pairing key does not match. Verify the computer or sign in manually."
     IDS_LAN_SIGNIN_UNAVAILABLE "Automatic Windows sign-in is unavailable. Sign in manually."
     IDS_LAN_SIGNIN_DIRECT_REQUIRED "Enter a direct connection address before configuring Windows sign-in."
+    IDS_LAN_SIGNIN_ACCOUNT_REQUIRED "Enter the controlled computer's Windows account and password."
     IDS_CLIPBOARD_CONTENT_UNAVAILABLE "The clipboard format is unsupported or the data is too large. Copy a smaller selection or a different format and retry."
     IDS_MOVE_TO_NEXT_MONITOR    "Move to the next local display"
     IDS_MENU_CLEAR_PASSWORD    "Clear Saved Password"
