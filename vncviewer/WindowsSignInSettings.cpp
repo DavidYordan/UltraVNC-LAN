@@ -10,6 +10,8 @@ namespace ViewerWindowsSignIn {
 namespace {
 constexpr wchar_t ProfileKey[] = LR"(Software\UltraVNC-LAN\WindowsSignIn)";
 constexpr wchar_t TrustKey[] = LR"(Software\UltraVNC-LAN\WindowsSignIn\TrustedHosts)";
+constexpr wchar_t CredentialAliases[] = LR"(Software\UltraVNC-LAN\WindowsSignIn\CredentialAliases)";
+constexpr wchar_t SignInTargetPrefix[] = L"ULTRAVNC:WINDOWS-SIGN-IN:";
 using StoredProfile = std::array<BYTE, 4096>;
 
 struct Settings {
@@ -209,5 +211,26 @@ bool LoadCredentials(const wchar_t* host, int port, const WindowsSignIn::PublicK
     const auto endpoint = Endpoint(host, port);
     WindowsSignIn::PublicKey current{};
     return ReadPairedKey(host, port, current) && current == key && ReadCredential(endpoint, key, credentials);
+}
+
+std::wstring VncCredentialTarget(const wchar_t* host, int port) {
+    const auto endpoint = Endpoint(host, port);
+    HKEY registry = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, CredentialAliases, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY,
+            &registry) != ERROR_SUCCESS)
+        return {};
+    wchar_t primary[320]{};
+    DWORD size = sizeof(primary);
+    const auto result = RegGetValueW(registry, nullptr, endpoint.c_str(),
+        RRF_RT_REG_SZ | RRF_ZEROONFAILURE, nullptr, primary, &size);
+    RegCloseKey(registry);
+    const auto prefix = ARRAYSIZE(SignInTargetPrefix) - 1;
+    if (result != ERROR_SUCCESS || _wcsnicmp(primary, SignInTargetPrefix, prefix) != 0 ||
+            _wcsicmp(primary, endpoint.c_str()) == 0)
+        return {};
+    WindowsSignIn::PublicKey expected{}, current{};
+    if (!ReadTrustedKey(endpoint, expected) || !ReadTrustedKey(primary, current) || current != expected)
+        return {};
+    return std::wstring(L"ultravnc:vnc:") + (primary + prefix);
 }
 }

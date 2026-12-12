@@ -8,6 +8,7 @@
 
 #include "stdhdrs.h"
 #include "CredentialManager.h"
+#include "WindowsSignInSettings.h"
 #include <wincred.h>
 #include <wchar.h>
 #pragma comment(lib, "advapi32.lib")
@@ -20,6 +21,11 @@ void CredentialManager::BuildTargetName(const wchar_t* prefix, const wchar_t* ho
 
 static void BuildVncTargetName(const wchar_t* host, int port, wchar_t* target, size_t targetSize)
 {
+    const auto managed = ViewerWindowsSignIn::VncCredentialTarget(host, port);
+    if (!managed.empty() && managed.size() < targetSize) {
+        wcscpy_s(target, targetSize, managed.c_str());
+        return;
+    }
     CredentialManager::BuildTargetName(L"vnc", host, port, target, targetSize);
 }
 
