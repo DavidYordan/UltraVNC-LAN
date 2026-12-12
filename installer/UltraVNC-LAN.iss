@@ -18,7 +18,6 @@
 #endif
 
 #define ProductName "UltraVNC-LAN"
-#define ViewerStartupShortcut "UltraVNC-LAN Viewer"
 #define ProductVersion GetVersionNumbersString(PayloadDir + "\winvnc.exe")
 #if GetVersionNumbersString(PayloadDir + "\vncviewer.exe") != ProductVersion
   #error Viewer and Server version numbers differ.
@@ -82,6 +81,7 @@ en.ShareCut=UltraVNC-LAN - Share cut
 en.SharePaste=UltraVNC-LAN - Paste shared files here
 en.AutoStartServer=Start the Server automatically when Windows starts
 en.AutoStartViewer=Show the Viewer in the notification area when I sign in
+en.ViewerStartupError=The UltraVNC-LAN Viewer startup task could not be configured.
 en.ServiceSetupError=The UltraVNC-LAN service could not be registered.
 en.ServiceStartupError=The startup setting for the UltraVNC-LAN service could not be saved.
 en.ServiceUpdateRequired=Update the running Server with Update-LanServer.ps1 during a maintenance window.
@@ -93,6 +93,7 @@ zh.ShareCut=UltraVNC-LAN - 共享剪切
 zh.SharePaste=UltraVNC-LAN - 共享粘贴到此处
 zh.AutoStartServer=Windows 启动时自动启动被控端
 zh.AutoStartViewer=登录 Windows 后在通知区域启动主控端
+zh.ViewerStartupError=无法配置 UltraVNC-LAN 主控端的启动任务。
 zh.ServiceSetupError=无法注册 UltraVNC-LAN 服务。
 zh.ServiceStartupError=无法保存 UltraVNC-LAN 被控服务的启动设置。
 zh.ServiceUpdateRequired=请在维护时段使用 Update-LanServer.ps1 更新正在运行的被控端。
@@ -110,8 +111,6 @@ Source: "Update-LanServer.ps1"; DestDir: "{app}"; Components: server; Flags: ign
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
 [Registry]
-Root: HKLM32; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "UltraVNC-LAN Viewer"; Components: viewer; Flags: deletevalue
-Root: HKLM64; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "UltraVNC-LAN Viewer"; Components: viewer; Check: IsWin64; Flags: deletevalue
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste"; ValueType: string; ValueName: "MUIVerb"; ValueData: "{cm:SharePaste}"; Components: viewer or server; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste\command"; ValueType: string; ValueData: """{app}\winvnc.exe"" -share-paste-here ""%V\."""; Components: server
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\UltraVNC-LAN.SharePaste\command"; ValueType: string; ValueData: """{app}\vncviewer.exe"" -share-paste-here ""%V\."""; Components: viewer and not server
@@ -132,11 +131,7 @@ Root: HKLM32; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.
 Root: HKLM64; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCopy"; ValueType: none; Components: viewer or server; Check: IsWin64; Flags: deletekey
 Root: HKLM64; Subkey: "Software\Classes\AllFilesystemObjects\shell\UltraVNC-LAN.ShareCut"; ValueType: none; Components: viewer or server; Check: IsWin64; Flags: deletekey
 
-[InstallDelete]
-Type: files; Name: "{commonstartup}\{#ViewerStartupShortcut}.lnk"; Components: viewer; Tasks: not autostartviewer
-
 [Icons]
-Name: "{commonstartup}\{#ViewerStartupShortcut}"; Filename: "{app}\vncviewer.exe"; Parameters: "-tray"; WorkingDir: "{app}"; Components: viewer; Tasks: autostartviewer
 Name: "{group}\{cm:LanViewer}"; Filename: "{app}\vncviewer.exe"; Parameters: "-workspace"; WorkingDir: "{app}"; Components: viewer
 Name: "{group}\{cm:LanServer}"; Filename: "{app}\winvnc.exe"; WorkingDir: "{app}"; Components: server
 Name: "{group}\{cm:LanServerSettings}"; Filename: "{app}\winvnc.exe"; WorkingDir: "{app}"; Parameters: "-settings"; Components: server
@@ -148,6 +143,16 @@ Filename: "{sys}\sc.exe"; Parameters: "delete UltraVNC-LAN"; RunOnceId: "RemoveL
 [Code]
 const
   LanServiceKey = 'SYSTEM\CurrentControlSet\Services\UltraVNC-LAN';
+  ViewerStartupName = 'UltraVNC-LAN Viewer';
+  LegacyRunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  BuiltinUsers = 'S-1-5-32-545';
+  TaskLogonGroup = 4;
+  TaskTriggerLogon = 9;
+  TaskActionExec = 0;
+  TaskInstancesParallel = 0;
+
+var
+  ViewerStartupFailed: Boolean;
 
 function OwnLanService(): Boolean;
 var
@@ -236,6 +241,89 @@ begin
     Exec(ExpandConstant('{sys}\sc.exe'), 'start UltraVNC-LAN', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
 end;
 
+function ConnectViewerTaskScheduler(): Variant;
+begin
+  Result := CreateOleObject('Schedule.Service');
+  Result.Connect();
+end;
+
+procedure RemoveViewerStartupTask(const Folder: Variant);
+var
+  Tasks, Task: Variant;
+  Index: Integer;
+begin
+  Tasks := Folder.GetTasks(1);
+  for Index := 1 to Tasks.Count do begin
+    Task := Tasks.Item(Index);
+    if CompareText(Task.Name, ViewerStartupName) = 0 then begin
+      Folder.DeleteTask(ViewerStartupName, 0);
+      Exit;
+    end;
+  end;
+end;
+
+procedure ConfigureViewerStartup();
+var
+  Scheduler, Folder, Definition, Trigger, Action, Task, XmlFile: Variant;
+  LegacyShortcut, ViewerPath, TaskFile: String;
+  ExitCode: Integer;
+begin
+  try
+    Scheduler := ConnectViewerTaskScheduler();
+    Folder := Scheduler.GetFolder('\');
+    if WizardIsTaskSelected('autostartviewer') then begin
+      ViewerPath := ExpandConstant('{app}\vncviewer.exe');
+      Definition := Scheduler.NewTask(0);
+      Definition.RegistrationInfo.Description := CustomMessage('AutoStartViewer');
+      Definition.Principal.GroupId := BuiltinUsers;
+      Definition.Principal.LogonType := TaskLogonGroup;
+      Definition.Principal.RunLevel := 0;
+      Definition.Settings.DisallowStartIfOnBatteries := False;
+      Definition.Settings.StopIfGoingOnBatteries := False;
+      Definition.Settings.ExecutionTimeLimit := 'PT0S';
+      Definition.Settings.MultipleInstances := TaskInstancesParallel;
+      Trigger := Definition.Triggers.Create(TaskTriggerLogon);
+      Trigger.Enabled := True;
+      Action := Definition.Actions.Create(TaskActionExec);
+      Action.Path := ViewerPath;
+      Action.Arguments := '-tray';
+      Action.WorkingDirectory := ExpandConstant('{app}');
+      TaskFile := ExpandConstant('{tmp}\viewer-startup.xml');
+      XmlFile := CreateOleObject('ADODB.Stream');
+      XmlFile.Charset := 'unicode';
+      XmlFile.Open();
+      try
+        XmlFile.WriteText(Definition.XmlText);
+        XmlFile.SaveToFile(TaskFile, 2); { adSaveCreateOverWrite }
+      finally
+        XmlFile.Close();
+      end;
+      if not Exec(ExpandConstant('{sys}\schtasks.exe'),
+          '/Create /TN "' + ViewerStartupName + '" /XML "' + TaskFile + '" /F',
+          '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+        RaiseException(CustomMessage('ViewerStartupError'));
+      Task := Folder.GetTask(ViewerStartupName);
+      if not Task.Enabled then
+        RaiseException(CustomMessage('ViewerStartupError'));
+    end else
+      RemoveViewerStartupTask(Folder);
+
+    LegacyShortcut := ExpandConstant('{commonstartup}\UltraVNC-LAN Viewer.lnk');
+    if FileExists(LegacyShortcut) and not DeleteFile(LegacyShortcut) then
+      RaiseException(CustomMessage('ViewerStartupError'));
+    if RegValueExists(HKLM32, LegacyRunKey, ViewerStartupName) and
+        not RegDeleteValue(HKLM32, LegacyRunKey, ViewerStartupName) then
+      RaiseException(CustomMessage('ViewerStartupError'));
+    if IsWin64 and RegValueExists(HKLM64, LegacyRunKey, ViewerStartupName) and
+        not RegDeleteValue(HKLM64, LegacyRunKey, ViewerStartupName) then
+      RaiseException(CustomMessage('ViewerStartupError'));
+  except
+    ViewerStartupFailed := True;
+    Log(GetExceptionMessage);
+    RaiseException(CustomMessage('ViewerStartupError'));
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Options, UserOptions: String;
@@ -250,7 +338,30 @@ begin
       SetIniString('options', 'language', ActiveLanguage(), UserOptions);
     end;
     SetIniString('options', 'language', ActiveLanguage(), Options);
+    ConfigureViewerStartup();
   end;
   if WizardIsComponentSelected('server') then
     ConfigureServer();
+end;
+
+function GetCustomSetupExitCode(): Integer;
+begin
+  if ViewerStartupFailed then
+    Result := 20
+  else
+    Result := 0;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Scheduler: Variant;
+begin
+  if (CurUninstallStep = usUninstall) and FileExists(ExpandConstant('{app}\vncviewer.exe')) then begin
+    try
+      Scheduler := ConnectViewerTaskScheduler();
+      RemoveViewerStartupTask(Scheduler.GetFolder('\'));
+    except
+      Log(GetExceptionMessage);
+    end;
+  end;
 end;
