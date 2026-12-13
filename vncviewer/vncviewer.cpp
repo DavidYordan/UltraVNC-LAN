@@ -512,7 +512,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR szCmdLin
 	bool openProfile = false;
 	int argc = 0;
 	if (wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &argc)) {
-		if (argc == 2 && (_wcsicmp(args[1], L"-workspace") == 0 || _wcsicmp(args[1], L"-tray") == 0)) {
+		if (argc == 1) {
+			workspace = openConnection = true;
+		} else if (argc == 2 && (_wcsicmp(args[1], L"-workspace") == 0 || _wcsicmp(args[1], L"-tray") == 0)) {
 			workspace = true;
 			openConnection = _wcsicmp(args[1], L"-workspace") == 0;
 		} else if (argc == 3 && _wcsicmp(args[1], L"-workspace-profile") == 0) {
