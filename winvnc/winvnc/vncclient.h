@@ -271,6 +271,7 @@ public:
 	void Clear_Update_Tracker();
 	void TriggerUpdate();
 	void UpdateCursorShape();
+	void SetCursorShapeNegotiated(bool enabled);
 	void setTiming(DWORD value) {m_timing = value;}
 	DWORD getTiming() {return m_timing;}
 	bool forceBlacklist;
@@ -572,6 +573,8 @@ protected:
 	// nyama/marscha - PointerPos
 	BOOL			m_cursor_pos_changed;
 	BOOL			m_use_PointerPos;
+	bool m_useNativeCursor = false;
+	bool m_cursorShapeNegotiated = false;
 	POINT			m_cursor_pos;
 
 	// Modif sf@2002 - File Transfer 

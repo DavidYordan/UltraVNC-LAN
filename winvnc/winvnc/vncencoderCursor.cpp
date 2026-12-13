@@ -12,6 +12,7 @@
 //  Copyright (C) 2000 Const Kaplinsky. All Rights Reserved.
 #include "stdhdrs.h"
 #include "vncencoder.h"
+#include "common/NativeCursor.h"
 #include "vncbuffer.h"
 #include "vncdesktop.h"
 
@@ -135,7 +136,7 @@ RestoreAlphaCursorPixel(BYTE *pixel)
 }
 
 BOOL
-vncEncoder::SendCursorShape(VSocket *outConn, vncDesktop *desktop)
+vncEncoder::SendCursorShape(VSocket *outConn, vncDesktop *desktop, bool nativeCursor)
 {
 	// Make sure the function is used correctly
 	if (!m_use_xcursor && !m_use_richcursor)
@@ -153,6 +154,23 @@ vncEncoder::SendCursorShape(VSocket *outConn, vncDesktop *desktop)
 	if (!GetIconInfo(hcursor, &IconInfo)) {
 		vnclog.Print(LL_INTINFO, VNCLOG("GetIconInfo() failed.\n"));
 		return FALSE;
+	}
+	if (nativeCursor) {
+		int width = 0, height = 0;
+		const auto pixels = NativeCursor::Capture(IconInfo, width, height);
+		if (!pixels.empty()) {
+			DeleteObject(IconInfo.hbmMask);
+			if (IconInfo.hbmColor)
+				DeleteObject(IconInfo.hbmColor);
+			rfbFramebufferUpdateRectHeader header{};
+			header.r.x = Swap16IfLE(IconInfo.xHotspot);
+			header.r.y = Swap16IfLE(IconInfo.yHotspot);
+			header.r.w = Swap16IfLE(width);
+			header.r.h = Swap16IfLE(height);
+			header.encoding = Swap32IfLE(rfbEncodingLanNativeCursor);
+			return outConn->SendExactQueue(reinterpret_cast<char*>(&header), sizeof(header)) &&
+				outConn->SendExactQueue(reinterpret_cast<const char*>(pixels.data()), static_cast<int>(pixels.size()));
+		}
 	}
 	BOOL isColorCursor = FALSE;
 	BITMAP bmColor = {0};

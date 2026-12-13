@@ -14,6 +14,7 @@
 #include "ClientConnection.h"
 #include "ViewerBounds.h"
 #include "Exception.h"
+#include "common/NativeCursor.h"
 #include <algorithm>
 
 namespace {
@@ -76,16 +77,44 @@ void ClientConnection::QueueNativeCursor(HCURSOR cursor)
 
 void ClientConnection::ApplyNativeCursor()
 {
-	omni_mutex_lock lock(m_bitmapdcMutex);
-	if (!m_cursorMessagePending)
-		return;
-	m_cursorMessagePending = false;
+	HCURSOR previous = nullptr;
+	{
+		omni_mutex_lock lock(m_bitmapdcMutex);
+		if (!m_cursorMessagePending)
+			return;
+		m_cursorMessagePending = false;
+		previous = m_nativeCursor;
+		m_nativeCursor = m_pendingCursor;
+		m_pendingCursor = nullptr;
+	}
 	POINT pointer = {};
-	if (GetCursorPos(&pointer) && WindowFromPoint(pointer) == m_hwndcn && m_opts->m_localCursor == NORMALCURSOR)
-		SetCursor(m_pendingCursor ? m_pendingCursor : LoadCursor(nullptr, IDC_ARROW));
-	if (m_nativeCursor) DestroyCursor(m_nativeCursor);
-	m_nativeCursor = m_pendingCursor;
-	m_pendingCursor = nullptr;
+	if (GetCursorPos(&pointer) && WindowFromPoint(pointer) == m_hwndcn)
+		SendMessage(m_hwndcn, WM_SETCURSOR, reinterpret_cast<WPARAM>(m_hwndcn), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+	if (previous)
+		DestroyCursor(previous);
+}
+
+void ClientConnection::ReadWindowsCursor(const rfbFramebufferUpdateRectHeader& rect)
+{
+	const int width = rect.r.w;
+	const int height = rect.r.h;
+	if (width < 1 || height < 1 || width > NativeCursor::MaxDimension || height > NativeCursor::MaxDimension)
+		throw ErrorException(L"Invalid native cursor dimensions.");
+	NativeCursor::Format format{};
+	ReadExact(reinterpret_cast<char*>(&format), sizeof(format));
+	if (format != NativeCursor::Format::Color && format != NativeCursor::Format::Monochrome)
+		throw ErrorException(L"Invalid native cursor format.");
+	const bool color = format == NativeCursor::Format::Color;
+	const int maskHeight = color ? height : height * 2;
+	const int maskSize = NativeCursor::MaskStride(width) * maskHeight;
+	const int colorSize = color ? width * height * 4 : 0;
+	std::vector<BYTE> pixels(maskSize + colorSize);
+	ReadExact(reinterpret_cast<char*>(pixels.data()), maskSize + colorSize);
+	if (m_opts->m_localCursor != NORMALCURSOR || m_opts->m_ignoreShapeUpdates)
+		return;
+	SoftCursorFree();
+	QueueNativeCursor(NativeCursor::Restore(width, height, std::min<int>(rect.r.x, width - 1),
+		std::min<int>(rect.r.y, height - 1), format, pixels.data()));
 }
 
 void ClientConnection::ReadCursorShape(rfbFramebufferUpdateRectHeader *pfburh) {

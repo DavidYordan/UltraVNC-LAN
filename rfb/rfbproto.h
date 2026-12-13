@@ -534,6 +534,7 @@ typedef struct {
 #define rfbEncodingClipboardWorkspaceV1       0xFFFF8015
 #define rfbEncodingClipboardWorkspaceV2       0xFFFF8016
 #define rfbEncodingLanWindowsSignInV1         0xFFFF8017
+#define rfbEncodingLanNativeCursor           0xFFFF8018
 #define rfbEncodingQemuExtendedKeyEvent       0xFFFFFEFE /* -258 */
 
 // Same encoder number as in tight 

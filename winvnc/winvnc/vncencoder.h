@@ -92,7 +92,7 @@ public:
 	void EnableXCursor(BOOL enable) { m_use_xcursor = enable; }
 	void EnableRichCursor(BOOL enable) { m_use_richcursor = enable; }
 	BOOL SendEmptyCursorShape(VSocket *outConn);
-	BOOL SendCursorShape(VSocket *outConn, vncDesktop *desktop);
+	BOOL SendCursorShape(VSocket *outConn, vncDesktop *desktop, bool nativeCursor);
 	BOOL IsXCursorSupported();
 
 	virtual void LastRect(VSocket *outConn); //xorzlib

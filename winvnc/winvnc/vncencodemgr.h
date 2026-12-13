@@ -115,7 +115,7 @@ public:
 	// CURSOR HANDLING
 	inline BOOL IsCursorUpdatePending();
 	inline BOOL WasCursorUpdatePending();
-	inline BOOL SendCursorShape(VSocket* outConn);
+	inline BOOL SendCursorShape(VSocket* outConn, bool nativeCursor);
 	inline BOOL SendEmptyCursorShape(VSocket* outConn);
 	inline BOOL IsXCursorSupported();
 	// CLIENT OPTIONS
@@ -913,6 +913,8 @@ vncEncodeMgr::IsCursorUpdatePending()
 inline BOOL
 vncEncodeMgr::WasCursorUpdatePending()
 {
+	if (!m_use_xcursor && !m_use_richcursor)
+		return FALSE;
 	LONG serial = m_buffer->GetCursorSerial();
 	BOOL pending = serial != m_cursor_serial_taken;
 	m_cursor_serial_taken = serial;
@@ -920,8 +922,8 @@ vncEncodeMgr::WasCursorUpdatePending()
 }
 
 inline BOOL
-vncEncodeMgr::SendCursorShape(VSocket* outConn) {
-	return m_encoder->SendCursorShape(outConn, m_buffer->m_desktop);
+vncEncodeMgr::SendCursorShape(VSocket* outConn, bool nativeCursor) {
+	return m_encoder->SendCursorShape(outConn, m_buffer->m_desktop, nativeCursor);
 }
 
 inline BOOL

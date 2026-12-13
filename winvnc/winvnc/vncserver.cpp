@@ -153,7 +153,6 @@ vncServer::vncServer()
 	m_clientquitsig = new omni_condition(&m_clientsLock);
 	// sf@2002 - Data Stream Modification Plugin handling
 	m_pDSMPlugin = new CDSMPlugin();
-	m_fXRichCursor = false;
 	// sf@2003 - Autoreconnect
 	m_fAutoReconnect = false;
 	m_fIdReconnect = false;
@@ -936,6 +935,7 @@ vncServer::RemoveClient(vncClientId clientid)
 			// Is this the right client?
 			if ((*i) == clientid) {
 				// Yes, so remove the client and kill it
+				GetClient(clientid)->SetCursorShapeNegotiated(false);
 				m_authClients.erase(i);
 				if (clientid >= 0 && clientid < 512) m_clientmap[clientid] = NULL;
 
@@ -1971,9 +1971,9 @@ void vncServer::SetHookings()
 	sethook = false;
 }
 
-void vncServer::EnableXRichCursor(BOOL fEnable)
+void vncServer::AdjustCursorShapeClients(bool added)
 {
-	m_fXRichCursor = fEnable;
+	m_cursorShapeClients.fetch_add(added ? 1 : -1);
 }
 
 void

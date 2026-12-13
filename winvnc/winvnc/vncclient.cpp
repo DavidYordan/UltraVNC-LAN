@@ -4287,19 +4287,18 @@ vncClientThread::run(void* arg)
 			m_client->m_encodemgr.EnableLastRect(FALSE);
 
 			// Tight - CURSOR HANDLING
+			m_client->DisableProtocol();
 			m_client->m_encodemgr.EnableXCursor(FALSE);
 			m_client->m_encodemgr.EnableRichCursor(FALSE);
 			m_client->m_use_PointerPos = FALSE;
-			m_server->EnableXRichCursor(FALSE);
+			m_client->m_useNativeCursor = false;
 			m_client->m_cursor_update_pending = FALSE;
 			m_client->m_cursor_update_sent = FALSE;
-
-			// Prevent updates while the encoder is changed
-			m_client->DisableProtocol();
 
 			// Read in the preferred encodings
 			msg.se.nEncodings = Swap16IfLE(msg.se.nEncodings);
 			{
+				bool cursorShapeRequested = false;
 				int x;
 				BOOL encoding_set = FALSE;
 				bool highResolutionWheelRequested = false;
@@ -4495,8 +4494,7 @@ vncClientThread::run(void* arg)
 					// Is this an XCursor encoding request?
 					if (Swap32IfLE(encoding) == rfbEncodingXCursor) {
 						m_client->m_encodemgr.EnableXCursor(TRUE);
-						m_server->EnableXRichCursor(TRUE);
-						m_client->m_encodemgr.m_buffer->m_desktop->requestMouseShapeUpdate();
+						cursorShapeRequested = true;
 						vnclog.Print(LL_INTINFO, VNCLOG("X-style cursor shape updates enabled\n"));
 						continue;
 					}
@@ -4504,9 +4502,13 @@ vncClientThread::run(void* arg)
 					// Is this a RichCursor encoding request?
 					if (Swap32IfLE(encoding) == rfbEncodingRichCursor) {
 						m_client->m_encodemgr.EnableRichCursor(TRUE);
-						m_server->EnableXRichCursor(TRUE);
-						m_client->m_encodemgr.m_buffer->m_desktop->requestMouseShapeUpdate();
+						cursorShapeRequested = true;
 						vnclog.Print(LL_INTINFO, VNCLOG("Full-color cursor shape updates enabled\n"));
+						continue;
+					}
+
+					if (Swap32IfLE(encoding) == rfbEncodingLanNativeCursor) {
+						m_client->m_useNativeCursor = true;
 						continue;
 					}
 
@@ -4718,16 +4720,16 @@ vncClientThread::run(void* arg)
 					}
 				}
 
-				if (!m_client->m_use_PointerPos) {					
-					m_client->m_use_PointerPos = FALSE;
-					if (!m_client->m_ForceCursorShape) {
-						m_server->EnableXRichCursor(FALSE);
-						m_client->m_cursor_update_pending = FALSE;
-						m_client->m_cursor_update_sent = FALSE;
-						m_client->m_encodemgr.EnableXCursor(FALSE);
-						m_client->m_encodemgr.EnableRichCursor(FALSE);
-					}
+				const bool separateCursor = cursorShapeRequested && (m_client->m_use_PointerPos || m_client->m_ForceCursorShape);
+				if (!separateCursor) {
+					m_client->m_encodemgr.EnableXCursor(FALSE);
+					m_client->m_encodemgr.EnableRichCursor(FALSE);
+					m_client->m_useNativeCursor = false;
 				}
+				m_client->SetCursorShapeNegotiated(separateCursor);
+				if (separateCursor)
+					m_client->m_encodemgr.m_buffer->m_desktop->requestMouseShapeUpdate();
+
 
 				// sf@2002 - For now we disable cache protocol when more than one client are connected
 				// (But the cache buffer (if exists) is kept intact (for XORZlib usage))
@@ -7475,6 +7477,15 @@ vncClient::UpdateCursorShape()
 	TriggerUpdateThread();
 }
 
+void vncClient::SetCursorShapeNegotiated(bool enabled)
+{
+	if (m_cursorShapeNegotiated != enabled) {
+		m_cursorShapeNegotiated = enabled;
+		m_server->AdjustCursorShapeClients(enabled);
+	}
+}
+
+
 void
 vncClient::UpdatePalette(bool lock)
 {
@@ -8203,7 +8214,7 @@ vncClient::SendCursorShapeUpdate()
 {
 	m_cursor_update_pending = FALSE;
 
-	if (!m_encodemgr.SendCursorShape(m_socket)) {
+	if (!m_encodemgr.SendCursorShape(m_socket, m_useNativeCursor)) {
 		m_cursor_update_sent = FALSE;
 		return m_encodemgr.SendEmptyCursorShape(m_socket);
 	}

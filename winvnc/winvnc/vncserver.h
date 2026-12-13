@@ -233,8 +233,8 @@ public:
 	virtual CDSMPlugin* GetDSMPluginPointer() { return m_pDSMPlugin;};
 
 	// sf@2002 - Cursor handling
-	virtual void EnableXRichCursor(BOOL fEnable);
-	virtual BOOL IsXRichCursorEnabled() {return m_fXRichCursor;}; 
+	void AdjustCursorShapeClients(bool added);
+	virtual BOOL IsXRichCursorEnabled() { return m_cursorShapeClients.load() > 0; }
 
 	// sf@2002
 	virtual void DisableCacheForAllClients();
@@ -351,7 +351,7 @@ protected:
 	CDSMPlugin *m_pDSMPlugin;
 
 	// sf@2002 - Cursor handling
-	BOOL m_fXRichCursor; 
+	std::atomic<int> m_cursorShapeClients{0};
 
 	// sf@2003 - AutoReconnect
 	BOOL m_fAutoReconnect;

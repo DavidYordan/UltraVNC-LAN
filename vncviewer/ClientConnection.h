@@ -452,6 +452,7 @@ private:
 	int rcLockX, rcLockY, rcLockWidth, rcLockHeight;
 	bool rcCursorHidden, rcLockSet;
 	void ReadCursorShape(rfbFramebufferUpdateRectHeader *pfburh);
+	void ReadWindowsCursor(const rfbFramebufferUpdateRectHeader& rect);
 	// marscha PointerPos
 	void ReadCursorPos(rfbFramebufferUpdateRectHeader *pfburh);
 	void SoftCursorLockArea(int x, int y, int w, int h);

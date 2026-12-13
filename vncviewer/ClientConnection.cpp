@@ -4850,6 +4850,8 @@ void ClientConnection::SetFormatAndEncodings()
 	if (m_opts->m_requestShapeUpdates) {
 		//encs[se->nEncodings++] = Swap32IfLE(rfbEncodingXCursor);
 		encs[se->nEncodings++] = Swap32IfLE(rfbEncodingRichCursor);
+		if (m_opts->m_localCursor == NORMALCURSOR && !m_opts->m_ignoreShapeUpdates)
+			encs[se->nEncodings++] = Swap32IfLE(rfbEncodingLanNativeCursor);
 		// Servers in this family require PointerPos alongside RichCursor to keep
 		// the pointer out of the captured desktop, even for the native cursor.
 		if (!m_opts->m_ignoreShapeUpdates)
@@ -6977,6 +6979,10 @@ inline void ClientConnection::ReadScreenUpdate(ULONG_PTR inputGeneration)
 		}
 
 		// Tight cursor handling
+		if (surh.encoding == rfbEncodingLanNativeCursor) {
+			ReadWindowsCursor(surh);
+			continue;
+		}
 		if ( surh.encoding == rfbEncodingXCursor ||
 			surh.encoding == rfbEncodingRichCursor )
 		{
