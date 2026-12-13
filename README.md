@@ -9,141 +9,48 @@
 //
 -->
 
+# UltraVNC-LAN
 
-<p align="center">
-  <h2 align="center">UltraVNC-LAN</h2>
-  <p align="center">Windows LAN Remote Desktop</p>
-</p>
+UltraVNC-LAN 是从 UltraVNC 派生的 Windows 局域网远程桌面工具。你可以在一台 Windows 电脑上打开多台被控机的桌面，在本机应用和远程窗口之间切换，也可以在这些设备之间复制文本、图片、文件和文件夹。主控端、被控端和离线安装包均提供简体中文和英文。
 
-UltraVNC-LAN is a fork of UltraVNC for managing Windows development machines on a local network. Development focuses on English and Simplified Chinese interfaces, direct LAN connections, and cross-device clipboard transfers. The offline Installer source is in [installer/UltraVNC-LAN.iss](installer/UltraVNC-LAN.iss).
+## 安装和连接
 
-The following information describes the upstream UltraVNC project.
+1. 在 Windows 10 或更高版本上运行对应架构的安装包，文件名形如 `UltraVNC-LAN-<版本>-<架构>-Setup.exe`。发起连接的电脑安装 **主控端（Viewer）**，接受连接的电脑安装 **被控端（Server）**。一台电脑可以同时安装两端。
+2. 打开被控端设置的 **安全** 页，为 **VNC密码** 点击 **设置/更改** 并保存。被控服务默认随 Windows 启动，系统停在登录界面时也能接受连接。主控端默认在用户登录 Windows 后启动，可以从任务栏通知区域打开。
+3. 在主控端选择 **直连**，填入被控机的局域网地址，例如 `192.168.1.20`，点击 **连接** 并完成 VNC 认证。默认使用 TCP `5900`。若被控机改用了其他端口，可以显式填写端口，例如 `192.168.1.20::5901`。
 
-<p align="center">
-  <a href="https://uvnc.com/">
-    <img src="https://uvnc.com/images/Viewer1230.png" alt="UltraVNC Viewer" width="250">
-  </a>
-  <br><br>
-  <a href="https://github.com/orgs/ultravnc/followers" target="_blank" rel="noopener"><img src="https://img.shields.io/github/followers/ultravnc?color=%23066da5&label=followers&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Followers"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/stargazers" target="_blank" rel="noopener"><img src="https://img.shields.io/github/stars/ultravnc/UltraVNC?color=%23066da5&label=stars&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Stars"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/watchers" target="_blank" rel="noopener"><img src="https://img.shields.io/github/watchers/ultravnc/UltraVNC?color=%23066da5&label=watchers&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Watchers"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/network" target="_blank" rel="noopener"><img src="https://img.shields.io/github/forks/ultravnc/UltraVNC?color=%23066da5&label=forks&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Forks"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/graphs/contributors" target="_blank" rel="noopener"><img src="https://img.shields.io/github/contributors/ultravnc/UltraVNC?color=%23066da5&label=contributors&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Contributors"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/tags" target="_blank" rel="noopener"><img src="https://img.shields.io/github/v/tag/ultravnc/UltraVNC?color=%23066da5&label=tag&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Tags"></a>
-  <a href="https://github.com/ultravnc/UltraVNC/blob/main/LICENSE" target="_blank" rel="noopener"><img src="https://img.shields.io/github/license/ultravnc/UltraVNC?color=%23066da5&label=license&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub License"></a>
-  <a href="https://github.com/ultravnc/UltraVNC" target="_blank" rel="noopener"><img src="https://img.shields.io/github/last-commit/ultravnc/UltraVNC/main?color=%23066da5&label=last%20commit&logo=github&logoColor=%23fff&style=flat-square" alt="UltraVNC GitHub Last Commit"></a>
-</p>
+直连需要网络和 Windows 防火墙允许访问被控机的监听端口。被控端默认允许所有来源进入 VNC 认证。在被控端设置的 **规则** 页可以限制允许连接的 IPv4 地址或 CIDR 网段。
 
-<a href="https://uvnc.com/">UltraVNC</a> is a powerful, easy to use and free - remote pc access softwares - that can display the screen of another computer (via internet or network) on your own screen. The program allows you to use your mouse and keyboard to control the other PC remotely. It means that you can work on a remote computer, as if you were sitting in front of it, right from your current location.
+## 远程桌面
 
-VNC, the Remote Frame Buffer protocol (RFB) allows a desktop to be viewed and controlled remotely over the Internet. A VNC Server must be run on the computer sharing the desktop, a VNC client must be run on the computer that will access the shared desktop.
+远程窗口最大化时占满当前显示器的 Windows 工作区，保留本机任务栏。远程画面随窗口尺寸缩放，顶部工具栏可以浮动显示。被控机有多个显示器时，可以从工具栏切换要查看的屏幕。
 
----
+远程画布获得输入焦点后，鼠标和键盘操作发送到对应的被控机。本机应用获得焦点后，输入由本机 Windows 处理。远程鼠标样式随被控应用变化，例如指向文本时显示文本光标。
 
-### Supported operating systems
-- 🔗 Windows 7, 8, 8.1, 10, 11, Server 2008 R2, Server 2012, Server 2012 R2, Server 2016, Server 2019, Server 2022, Server 2025: current version: https://uvnc.com/downloads/ultravnc.html
-- 🔗 Windows XP, Windows Server 2003, Vista, Server 2003 R2, Server 2008: latest version: https://uvnc.com/downloads/ultravnc/129-download-ultravnc-1231.html
-- 🔗 Windows 2000: latest version: https://uvnc.eu/download/1215/Ultravnc_w2k_1215.zip
-- 🔗 Windows 95**, 98**, Me**, NT4**: latest version: https://uvnc.eu/download/102/
+## 跨机复制与文件共享
 
-Its embedded JavaViewer allows you to connect (and make File transfers) from a simple Web Browser on any system supporting Java (Linux, Mac OS, ...) to an UltraVNC Server.
-PcHelpWare and uvnc2me require XP or later.
+- **文本、图片和富文本**可使用应用的普通复制和粘贴，例如在一台电脑的 VS Code 中复制文本，在另一台电脑的记事本中粘贴。实际可用格式取决于两端的剪贴板能力和目标应用。
+- **文件和文件夹**可在资源管理器中多选，右键选择 **共享复制** 或 **共享剪切**。在目标文件夹的空白处右键选择 **共享粘贴到此处**，再选要粘贴的条目。Windows 11 上可以在 **显示更多选项** 中找到这些菜单。共享文件历史最多保留 10 条，每条可以包含多个文件或文件夹。
+- **两台被控机之间也能共享**。将它们连接到同一个 Viewer，在源端选取内容，再到目标端粘贴。文件传输开始后，其他设备上的新复制操作不会替换正在传输的任务。使用共享剪切时，目标端确认完成后才会移除源文件。
 
-<p align="center">
-  <a href="https://en.wikipedia.org/wiki/C_(programming_language)" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/C-00599C?style=for-the-badge&logo=c&logoColor=white" alt="C"></a>
-  <a href="https://en.wikipedia.org/wiki/C%2B%2B" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/C%2B%2B-00599C?style=for-the-badge&logo=c%2B%2B&logoColor=white" alt="C++"></a>
-  <a href="https://www.java.com/" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/java-%23ED8B00.svg?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java"></a>
-</p>
+跨机使用需要两端启用相应的剪贴板或文件共享能力。同一台电脑内部仍可使用 Windows 和应用各自的复制、剪切与粘贴。
 
-<p align="center">UltraVNC Viewer works with all VNC Servers<br><br>
-  <a href="https://www.microsoft.com/windows/" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Microsoft Windows"></a>
-  <a href="https://www.linux.org/" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux"></a>
-  <a href="https://www.apple.com/macos/" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/mac%20os-000000?style=for-the-badge&logo=macos&logoColor=F0F0F0" alt="Apple MacOS"></a>
-</p>
+## 可选的 Windows 登录
 
-<p align="center">UltraVNC Server works on Microsoft Windows OS<br><br>
-  <a href="https://www.microsoft.com/windows/" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Microsoft Windows"></a>
-</p>
+VNC 密码用于连接被控服务。连接后，可以在显示的 Windows 登录界面手动输入被控机的 Windows 账号和密码。也可以让 Viewer 保存这组 Windows 凭据，在连接已配对的被控机时提交。
 
----
+1. 在被控机安装 Server 时，勾选 **允许已配对的主控端登录 Windows**。安装完成后，从被控机开始菜单打开 **UltraVNC-LAN Windows 登录配对码**。
+2. 在 Viewer 中填写被控机的直连地址，打开 **Windows 登录…**，输入首次配对所需的配对码、Windows 账号和密码，点击 **记住**。
+3. 点击 **连接**。通过 VNC 认证并核对被控机身份后，如果目标停在 Windows 登录界面，Viewer 会提交已保存的凭据。
 
-### Compatibility
-All VNC flavors follow the RFB protocol. This common start point means that most of the VNC flavours available today "usually" talk nicely together, allowing for easy cross platform desktop sharing to occur.
-PcHelpWare and uvnc2me are not RFB compatible.
+Viewer 使用当前 Windows 用户的 DPAPI 加密保存 Windows 登录凭据。可以在同一配置窗口点击 **清除保存**。
 
----
+## 源码构建和打包
 
-### Remote PC Access Software
-If you provide computer support, you can quickly access your customer's computers from anywhere in the world and resolve helpdesk issues remotely! With addons like Single Click (SC) your customers don't even have to pre-install software or execute complex procedures to get remote helpdesk support.
+1. 使用 Visual Studio 的 C++ 桌面开发工具和 Windows SDK，按 [vcpkg 清单](vcpkg.json) 配置依赖。
+2. 构建 [Viewer](vncviewer/vncviewer.sln) 和 [Server](winvnc/winvnc.sln) 的 Release 版本，同时准备中文资源、资源管理器共享菜单和可选的 Windows 登录组件。
+3. 按 [安装脚本](installer/UltraVNC-LAN.iss) 的 `[Files]` 清单整理安装包文件。被控端的桌面捕获 DLL 可通过 [准备脚本](installer/Stage-CaptureDll.ps1) 从指定的上游归档提取。使用 Inno Setup 编译，传入 `/DPayloadDir=<暂存目录的绝对路径>` 和 `/DTargetArch=x64`，32 位包使用 `/DTargetArch=x86`。
 
----
+## 上游和许可
 
-### Who Should Use UltraVNC
-Anyone who needs to support local or remote Windows users will find UltraVNC Products are must-have tools UltraVNC Products have been specifically designed to answer the needs of:
-- 📌 Help Desk (Internal/External)
-- 📌 IT departments
-- 📌 Remote Computer Support companies
-- 📌 Remote Computer Access
-- 📌 Remote demonstration
-- 📌 eLearning, classroom control
-- 📌 Individuals that want to help their relatives and friends, or access their home PC from work or cybercafes
-
----
-
-### About Us
-We are a small team of highly motivated and cool people :-)
-Our goal is to make the more powerful, user-friendly and no-brainer free Remote Control software available.
-
-<a href="https://uvnc.com/">UltraVNC</a> is Free and distributed under the terms of the <a href="https://github.com/ultravnc/UltraVNC/blob/main/LICENSE">GNU General Public License</a>.
-
-The UltraVNC project is born in 2002, the first UltraVNC version has been released 2002-12-05, following the merger of two projects:
-- Vdacc-VNC started by Rudi De Vos in 1999
-- eSVNC started by Sam in 2002
-
-The UltraVNC team is made up of two people:
-- Rudi De Vos
-- Ludovic Bocquet
-
-Contact:
-- 📫 uvnc@skynet.be
-- 💬 For technical questions, use the <a href="https://forum.uvnc.com/">FORUM</a> or <a href="https://github.com/ultravnc/UltraVNC/issues">GitHub</a> first.
-
----
-
-### Our links
-- 🚩 [Website](https://uvnc.com/)
-- 🚩 [Forum](https://forum.uvnc.com/)
-- 🚩 [GitHub](https://github.com/ultravnc)
-- 🚩 [GitHub Issues](https://github.com/ultravnc/UltraVNC/issues)
-- 🚩 [GitHub Pull requests](https://github.com/ultravnc/UltraVNC/pulls)
-- 🚩 [Mastodon/Fediverse](https://mastodon.social/@ultravnc)
-- 🚩 [Bluesky/AT Protocol](https://bsky.app/profile/ultravnc.bsky.social)
-- 🚩 [Facebook](https://www.facebook.com/ultravnc1)
-- 🚩 [X/Twitter](https://x.com/ultravnc1)
-- 🚩 [Reddit](https://www.reddit.com/r/ultravnc)
-- 🚩 [OpenHub](https://openhub.net/p/ultravnc)
-
----
-
-### Compile and build in Visual Studio
-- 🛠️ Visual Studio: 2017 | 2019 | 2022 | 2026
-- 🛠️ Netwide Assembler (NASM): https://nasm.us/
-- ⚙️ vncviewer.sln to build UltraVNC Viewer
-- ⚙️ winvnc.sln to build UltraVNC Server
-
----
-
-<div align="center">
-  Copyright ©️ 2002-2026 <a href="https://uvnc.com/">UltraVNC</a> Team Members. All Rights Reserved.
-</div>
-
----
-
-<p align="center">
-  <a href="https://github.com/ultravnc" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/github-%23121011.svg?style=for-the-badge&logo=github&logoColor=white" alt="UltraVNC GitHub"></a>
-  <a href="https://mastodon.social/@ultravnc" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/mastodon-black?style=for-the-badge&logo=mastodon" alt="UltraVNC Mastodon"></a>
-  <a href="https://bsky.app/profile/ultravnc.bsky.social" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Bluesky-0285FF?style=for-the-badge&logo=Bluesky&logoColor=white" alt="UltraVNC Bluesky"></a>
-  <a href="https://www.facebook.com/Ultravnc1" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Facebook-%231877F2.svg?style=for-the-badge&logo=Facebook&logoColor=white" alt="UltraVNC Facebook"></a>
-  <a href="https://x.com/ultravnc1" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/X-%23000000.svg?style=for-the-badge&logo=X&logoColor=white" alt="UltraVNC X/Twitter"></a>
-  <a href="https://www.reddit.com/r/ultravnc" target="_blank" rel="noopener"><img src="https://img.shields.io/badge/Reddit-000?style=for-the-badge&logo=reddit&logoColor=FF4500" alt="UltraVNC Reddit"></a>
-</p>
+本项目基于 [UltraVNC](https://github.com/ultravnc/UltraVNC)，按 [GNU GPL v3 或更高版本](LICENSE) 发布。
