@@ -42,6 +42,7 @@ extern "C"
 {
 	// DLL functions:
 	DllExport DWORD HooksType();                    // Find out whether hooks are reliable/hints
+	DllExport BOOL SetCursorObserver(BOOL active);
 	DllExport BOOL SetHooks(
 		DWORD thread_id,
 		UINT UpdateMsg,

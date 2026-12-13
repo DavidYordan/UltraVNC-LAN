@@ -1952,15 +1952,21 @@ vncDesktop::MouseRect()
 }
 
 void
-vncDesktop::SetCursor(HCURSOR cursor)
+vncDesktop::ObserveCursor(HCURSOR cursor, HWND source)
 {
-	if (cursor == NULL)
-		m_hcursor = m_hdefcursor;
-	else
-	{
-		m_hOldcursor = m_hcursor; // sf@2002
-		m_hcursor = cursor;
-	}
+	omni_mutex_lock lock(m_cursorObservationLock);
+	m_observedCursorWindow = source;
+	m_observedCursor = cursor;
+}
+
+HCURSOR vncDesktop::ObservedCursor()
+{
+	POINT mouse{};
+	if (!GetCursorPos(&mouse))
+		return nullptr;
+	const auto window = WindowFromPoint(mouse);
+	omni_mutex_lock lock(m_cursorObservationLock);
+	return window && window == m_observedCursorWindow ? m_observedCursor : nullptr;
 }
 
 // Manipulation of the clipboard

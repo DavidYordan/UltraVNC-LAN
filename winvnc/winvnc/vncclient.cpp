@@ -4727,8 +4727,6 @@ vncClientThread::run(void* arg)
 					m_client->m_useNativeCursor = false;
 				}
 				m_client->SetCursorShapeNegotiated(separateCursor);
-				if (separateCursor)
-					m_client->m_encodemgr.m_buffer->m_desktop->requestMouseShapeUpdate();
 
 
 				// sf@2002 - For now we disable cache protocol when more than one client are connected
@@ -7479,10 +7477,13 @@ vncClient::UpdateCursorShape()
 
 void vncClient::SetCursorShapeNegotiated(bool enabled)
 {
+	const bool refresh = enabled || m_cursorShapeNegotiated;
 	if (m_cursorShapeNegotiated != enabled) {
 		m_cursorShapeNegotiated = enabled;
 		m_server->AdjustCursorShapeClients(enabled);
 	}
+	if (refresh)
+		m_encodemgr.m_buffer->m_desktop->requestMouseShapeUpdate();
 }
 
 

@@ -19,16 +19,8 @@
 #include "IPC.h"
 #include "CpuUsage.h"
 
-typedef struct _CURSORINFO
-{
-    DWORD   cbSize;
-    DWORD   flags;
-    HCURSOR hCursor;
-    POINT   ptScreenPos;
-} MyCURSORINFO, *PMyCURSORINFO, *LPMyCURSORINFO;
 // The desktop handler thread
 // This handles the messages posted by RFBLib to the vncDesktop window
-typedef BOOL (WINAPI *_GetCursorInfo)(PMyCURSORINFO pci);
 extern bool g_DesktopThread_running;
 
 extern const UINT RFB_SCREEN_UPDATE;
@@ -40,9 +32,6 @@ class vncDesktopThread : public omni_thread
 public:
 	vncDesktopThread() {
 		m_returnsig = NULL;
-		hUser32 = LoadLibraryEx("user32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-		MyGetCursorInfo=NULL;
-		if (hUser32) MyGetCursorInfo=(_GetCursorInfo )GetProcAddress(hUser32, "GetCursorInfo");
 		g_DesktopThread_running=true;
 
 		m_lLastMouseMoveTime = 0L;
@@ -64,13 +53,13 @@ public:
 protected:
 	~vncDesktopThread() {
 		if (m_returnsig != NULL) delete m_returnsig;
-		if (hUser32) FreeLibrary(hUser32);
 		g_DesktopThread_running=false;
-		if (hUser32) FreeLibrary(hUser32);
 	};
 private:
 	bool handle_display_change(HANDLE& threadhandle, rfb::Region2D& rgncache, rfb::SimpleUpdateTracker& clipped_updates, rfb::ClippedUpdateTracker& updates);
 	void do_polling(HANDLE& threadHandle, rfb::Region2D& rgncache, int& fullpollcounter, bool cursormoved);
+	void ReadDesktopCursor();
+	bool MarkCursorShapeChanged();
 	int framecounter;
 
 public:
@@ -96,8 +85,6 @@ protected:
 	BOOL m_returnset;
 	bool m_screen_moved;
 	bool lastsend;
-	HMODULE hUser32;
-	_GetCursorInfo MyGetCursorInfo;
 	bool XRichCursorEnabled;
 	DWORD newtick,oldtick,oldtick2;
 

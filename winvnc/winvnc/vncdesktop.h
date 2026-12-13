@@ -183,7 +183,8 @@ public:
 	// Mouse related
 	void CaptureMouse(BYTE *scrBuff, UINT scrBuffSize);
 	rfb::Rect MouseRect();
-	void SetCursor(HCURSOR cursor);
+	void ObserveCursor(HCURSOR cursor, HWND source);
+	HCURSOR ObservedCursor();
 	// CURSOR HANDLING
 	BOOL GetRichCursorData(BYTE *databuf, HCURSOR hcursor, int width, int height, BOOL isColorCursor);
 	HCURSOR GetCursor() { return m_hcursor; }
@@ -258,6 +259,7 @@ public:
 	// Screen info
 	rfbServerInitMsg	m_scrinfo;
 	void requestMouseShapeUpdate();
+	void SetCursorObservation(bool enabled);
 	int nr_monitors;
 protected:
 
@@ -337,6 +339,9 @@ protected:
 	// Handle of the default cursor
 	HCURSOR			m_hcursor;
 	HCURSOR			m_hOldcursor; // sf@2002
+	omni_mutex m_cursorObservationLock;
+	HWND m_observedCursorWindow = nullptr;
+	HCURSOR m_observedCursor = nullptr;
 
 	// Handle of the basic arrow cursor
 	HCURSOR			m_hdefcursor;
@@ -394,6 +399,9 @@ protected:
 	HMODULE hModuleVNCHook;
 	HMODULE hSCModule;
 	SetHooksFn SetHooks;
+	using CursorObservationFn = BOOL (*)(BOOL);
+	CursorObservationFn EnableCursorObserver = nullptr;
+	bool m_cursorObserverActive = false;
 	UnSetHooksFn  UnSetHooks;
 	SetHookFn SetHook;
 	UnSetHookFn  UnSetHook;

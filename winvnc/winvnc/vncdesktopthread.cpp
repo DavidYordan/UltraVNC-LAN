@@ -10,6 +10,7 @@
 
 
 #include "vncdesktopthread.h"
+#include "../vnchooks/CursorObservation.h"
 #include "vncOSVersion.h"
 #include "uvncUiAccess.h"
 #include "SettingsManager.h"
@@ -723,6 +724,27 @@ DWORD WINAPI ThreadCheckCursorUpdates(LPVOID lpParam)
 
 
 
+void vncDesktopThread::ReadDesktopCursor()
+{
+	auto cursor = CursorObservation::GlobalCursor();
+	if (!cursor)
+		cursor = m_desktop->ObservedCursor();
+	m_desktop->m_hcursor = cursor ? cursor : m_desktop->m_hdefcursor;
+}
+
+bool vncDesktopThread::MarkCursorShapeChanged()
+{
+	if (!m_server->IsXRichCursorEnabled())
+		return false;
+	const bool refresh = m_desktop->m_buffer.IsShapeCleared();
+	if (!refresh && m_desktop->m_hcursor == m_desktop->m_hOldcursor)
+		return false;
+	m_desktop->m_hOldcursor = m_desktop->m_hcursor;
+	m_desktop->m_buffer.SetCursorPending(TRUE);
+	return true;
+}
+
+
 void *
 vncDesktopThread::run_undetached(void *arg)
 {		
@@ -998,27 +1020,13 @@ vncDesktopThread::run_undetached(void *arg)
 									oldtick=newtick;
 									bool cursormoved = false;
 									POINT cursorpos;
-									if (GetCursorPos(&cursorpos) && ((cursorpos.x != oldcursorpos.x) ||(cursorpos.y != oldcursorpos.y))) {
+									if (GetCursorPos(&cursorpos) && (cursorpos.x != oldcursorpos.x || cursorpos.y != oldcursorpos.y)) {
 										cursormoved = TRUE;
 										oldcursorpos = rfb::Point(cursorpos);
 										m_desktop->m_server->UpdateMouse();
-										if (MyGetCursorInfo) {
-											MyCURSORINFO cinfo;
-											cinfo.cbSize=sizeof(MyCURSORINFO);
-											MyGetCursorInfo(&cinfo);
-											m_desktop->m_hcursor = cinfo.hCursor;
-										}
 									}
-									else if (MyGetCursorInfo) {
-										// The pointer did not move, but the application may have
-										// changed the cursor shape since the last pass (see
-										// ThreadCheckCursorUpdates). Keep the last handle while
-										// the cursor is hidden (NULL).
-										MyCURSORINFO cinfo;
-										cinfo.cbSize=sizeof(MyCURSORINFO);
-										if (MyGetCursorInfo(&cinfo) && cinfo.hCursor != NULL)
-											m_desktop->m_hcursor = cinfo.hCursor;
-									}
+									ReadDesktopCursor();
+
 
 									//****************************************************************************
 									//************* Check for moved windows
@@ -1133,9 +1141,7 @@ vncDesktopThread::run_undetached(void *arg)
 										}
 
 										if (m_desktop->m_server->IsXRichCursorEnabled()) {
-											if (m_desktop->m_hcursor != m_desktop->m_hOldcursor || m_desktop->m_buffer.IsShapeCleared()) {
-												m_desktop->m_hOldcursor = m_desktop->m_hcursor;
-												m_desktop->m_buffer.SetCursorPending(TRUE);
+											if (MarkCursorShapeChanged()) {
 												if (!m_desktop->m_hookdriver  || !m_desktop->can_be_hooked) 
 													m_desktop->m_buffer.GrabMouse(); // Grab mouse cursor in all cases
 												m_desktop->m_server->UpdateMouse();
@@ -1303,17 +1309,15 @@ vncDesktopThread::run_undetached(void *arg)
 					ResetEvent(m_desktop->trigger_events[2]);
 					break;
 				case WAIT_OBJECT_0+7:
-					ResetEvent(m_desktop->trigger_events[7]);
 				case WAIT_OBJECT_0+3:
-					if (MyGetCursorInfo)
-					{
-						MyCURSORINFO cinfo;
-						cinfo.cbSize=sizeof(MyCURSORINFO);
-						MyGetCursorInfo(&cinfo);
-						m_desktop->m_hcursor = cinfo.hCursor;
-					}
-					ResetEvent(m_desktop->trigger_events[3]);
+				{
+					ResetEvent(m_desktop->trigger_events[result - WAIT_OBJECT_0]);
+					omni_mutex_lock lock(m_desktop->m_update_lock, 275);
+					ReadDesktopCursor();
+					if (MarkCursorShapeChanged())
+						m_server->UpdateCursorShape();
 					break;
+				}
 				case WAIT_OBJECT_0+4:
 					m_desktop->lock_region_add = true;
 					rgncache.assign_union(m_desktop->m_Cliprect);

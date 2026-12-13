@@ -15,6 +15,7 @@
 //
 
 #include "VNCHooks.h"
+#include "CursorObservation.h"
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -72,6 +73,7 @@ static HHOOK hGetMsgHook = NULL;							// Handle to the GetMsg hook
 static HHOOK hDialogMsgHook = NULL;						// Handle to the DialogMsg hook
 static HHOOK hLLKeyboardHook = NULL;						// Handle to LowLevel kbd hook
 static HHOOK hLLMouseHook = NULL;							// Handle to LowLevel mouse hookT
+static HHOOK cursorObserver = nullptr;
 static HANDLE filemapping = NULL;
 static BOOL isAttached = FALSE;
 
@@ -137,6 +139,7 @@ BOOL WINAPI DllMain (HANDLE hInst, ULONG ul_reason_for_call, LPVOID lpReserved)
 		_RPT0(_CRT_WARN, "vncHooks : Hook DLL loaded\n");
 #endif
 
+		hInstance = (HINSTANCE)hInst;
 		filemapping = CreateFileMapping(INVALID_HANDLE_VALUE,
 							NULL,
 							PAGE_READWRITE,
@@ -163,11 +166,10 @@ BOOL WINAPI DllMain (HANDLE hInst, ULONG ul_reason_for_call, LPVOID lpReserved)
 				{
 					CloseHandle(filemapping);
 				}
-				return FALSE;
+				// The cursor observer uses the desktop sink directly. It can still
+				// run in apps without access to the legacy screen-update mapping.
+				return TRUE;
 			}
-
-		// Save the instance handle
-		hInstance = (HINSTANCE)hInst;
 
 		// Call the initialisation function
 		appHookedOK = InitInstance();
@@ -210,13 +212,52 @@ DllExport DWORD HooksType()
 	return 0;
 }
 
+static LRESULT CALLBACK ObserveCursor(int code, WPARAM wp, LPARAM lp)
+{
+	if (code == HC_ACTION && lp && reinterpret_cast<const CWPRETSTRUCT*>(lp)->message == WM_SETCURSOR) {
+		const auto& message = *reinterpret_cast<const CWPRETSTRUCT*>(lp);
+		const auto window = message.hwnd;
+		if (GetWindowThreadProcessId(window, nullptr) == GetCurrentThreadId()) {
+			if (!CursorObservation::GlobalCursor()) {
+				const HCURSOR cursor = GetCursor();
+				if (cursor) {
+					const auto pointedWindow = reinterpret_cast<HWND>(message.wParam);
+					const auto source = pointedWindow ? pointedWindow : window;
+					static const UINT notice = RegisterWindowMessageW(CursorObservation::Message);
+					HWND sink = nullptr;
+					while ((sink = FindWindowExW(nullptr, sink, CursorObservation::SinkClass, nullptr))) {
+						if (!GetPropW(sink, CursorObservation::Active))
+							continue;
+						if (cursor != GetPropW(sink, CursorObservation::LastCursor) || source != GetPropW(sink, CursorObservation::LastWindow))
+							PostMessageW(sink, notice, reinterpret_cast<WPARAM>(cursor), reinterpret_cast<LPARAM>(source));
+						break;
+					}
+				}
+			}
+		}
+	}
+	return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+DllExport BOOL SetCursorObserver(BOOL active)
+{
+	if (active && !cursorObserver)
+		cursorObserver = SetWindowsHookExW(WH_CALLWNDPROCRET, ObserveCursor, hInstance, 0);
+	if (!active && cursorObserver) {
+		if (!UnhookWindowsHookEx(cursorObserver))
+			return FALSE;
+		cursorObserver = nullptr;
+	}
+	return active ? cursorObserver != nullptr : TRUE;
+}
+
 // Add the new hook
 
 DllExport BOOL SetHooks(DWORD thread_id, UINT UpdateMsg, UINT CopyMsg, UINT MouseMsg,BOOL ddihook)
 {
 
 	// Don't add the hook if the thread id is NULL
-	if (!thread_id)
+	if (!thread_id || !g_shdata)
 		return FALSE;
 	m_ddihook=ddihook;
 	

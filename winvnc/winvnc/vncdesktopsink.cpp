@@ -132,6 +132,32 @@ InitWindowThread(LPVOID lpParam)
 
 ////////////////////////////////////////////////////////////////////////////////
 // Window procedure for the Desktop window
+#include "../vnchooks/CursorObservation.h"
+
+namespace {
+const UINT CursorObserved = RegisterWindowMessageW(CursorObservation::Message);
+}
+
+void vncDesktop::SetCursorObservation(bool enabled)
+{
+	if (enabled == m_cursorObserverActive || !EnableCursorObserver)
+		return;
+	if (enabled) {
+		if (!SetPropW(m_hwnd, CursorObservation::Active, reinterpret_cast<HANDLE>(1)))
+			return;
+		m_cursorObserverActive = EnableCursorObserver(TRUE) != FALSE;
+		if (!m_cursorObserverActive)
+			RemovePropW(m_hwnd, CursorObservation::Active);
+	} else {
+		RemovePropW(m_hwnd, CursorObservation::Active);
+		RemovePropW(m_hwnd, CursorObservation::LastCursor);
+		RemovePropW(m_hwnd, CursorObservation::LastWindow);
+		EnableCursorObserver(FALSE);
+		m_cursorObserverActive = false;
+		ObserveCursor(nullptr, nullptr);
+	}
+}
+
 LRESULT CALLBACK
 DesktopWndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -140,6 +166,22 @@ DesktopWndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 #else
 	vncDesktop *_this = (vncDesktop*)GetWindowLongPtr(hwnd, GWLP_USERDATA);
 #endif
+	if (CursorObserved && iMsg == CursorObserved) {
+		if (_this && wParam && GetPropW(hwnd, CursorObservation::Active)) {
+			POINT mouse{};
+			const auto source = reinterpret_cast<HWND>(lParam);
+			if (source && GetCursorPos(&mouse)) {
+				const auto current = WindowFromPoint(mouse);
+				if (current && (current == source || GetAncestor(current, GA_ROOT) == GetAncestor(source, GA_ROOT))) {
+					_this->ObserveCursor(reinterpret_cast<HCURSOR>(wParam), current);
+					SetPropW(hwnd, CursorObservation::LastCursor, reinterpret_cast<HANDLE>(wParam));
+					SetPropW(hwnd, CursorObservation::LastWindow, source);
+					SetEvent(_this->trigger_events[3]);
+				}
+			}
+		}
+		return 0;
+	}
 	/*#ifdef _DEBUG
 										OutputDevMessage("Message %i",iMsg );
 										//vnclog.Print(LL_INTERR, VNCLOG("%i  \n"),iMsg);
@@ -188,10 +230,6 @@ DesktopWndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 		}
 		if (wParam==1001 && settings->getEnableWin8Helper())
 			keepalive();
-		if (wParam == 110) {
-			_this->m_buffer.m_cursor_shape_cleared = TRUE;
-			KillTimer(hwnd, 110);
-		}
 		break;
 	case WM_MOUSESHAPE:
 		if (_this->can_be_hooked)
@@ -200,7 +238,9 @@ DesktopWndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 		}
 		break;
 	case WM_REQUESTMOUSESHAPE:
-		SetTimer(hwnd, 110, 3000, NULL);
+		_this->SetCursorObservation(_this->can_be_hooked && _this->m_server->IsXRichCursorEnabled());
+		_this->m_buffer.m_cursor_shape_cleared = TRUE;
+		SetEvent(_this->trigger_events[3]);
 		break;
 	case WM_HOOKCHANGE:
 		if (wParam==1)
@@ -482,6 +522,8 @@ vncDesktop::InitWindow()
 	ChangeWindowMessageFilter(RFB_SCREEN_UPDATE, MSGFLT_ADD);
 	ChangeWindowMessageFilter(RFB_COPYRECT_UPDATE, MSGFLT_ADD);
 	ChangeWindowMessageFilter(RFB_MOUSE_UPDATE, MSGFLT_ADD);
+	if (CursorObserved)
+		ChangeWindowMessageFilter(CursorObserved, MSGFLT_ADD);
 	ChangeWindowMessageFilter(WM_QUIT, MSGFLT_ADD);
 	ChangeWindowMessageFilter(WM_SHUTDOWN, MSGFLT_ADD);
 
@@ -560,6 +602,7 @@ vncDesktop::InitWindow()
 	SetMouseFilterHooks=NULL;
 	SetKeyboardFilterHooks=NULL;
 	SetHooks=NULL;
+	EnableCursorObserver = nullptr;
 
 	UnSetHook=NULL;
 	SetHook=NULL;
@@ -572,6 +615,7 @@ vncDesktop::InitWindow()
 			SetMouseFilterHook  = (SetMouseFilterHookFn) GetProcAddress(hModuleVNCHook, "SetMouseFilterHook" );
 			SetKeyboardFilterHook  = (SetKeyboardFilterHookFn) GetProcAddress(hModuleVNCHook, "SetKeyboardFilterHook" );
 			SetHooks  = (SetHooksFn) GetProcAddress(hModuleVNCHook, "SetHooks" );
+			EnableCursorObserver = reinterpret_cast<CursorObservationFn>(GetProcAddress(hModuleVNCHook, "SetCursorObserver"));
 		}
 	if (hSCModule)
 		{
@@ -629,8 +673,11 @@ vncDesktop::InitWindow()
 				{
 					if (can_be_hooked)
 					{
-					SetCursor((HCURSOR) msg.wParam);
-					SetEvent(trigger_events[2]);
+					POINT mouse{};
+					if (GetCursorPos(&mouse)) {
+						ObserveCursor(reinterpret_cast<HCURSOR>(msg.wParam), WindowFromPoint(mouse));
+						SetEvent(trigger_events[3]);
+					}
 					}
 				}
 			else
@@ -646,6 +693,7 @@ vncDesktop::InitWindow()
 		Sleep(100);
 	}
 	KillTimer(m_hwnd,1001);
+	SetCursorObservation(false);
 	if (hModuleVNCHook)
 		FreeLibrary(hModuleVNCHook);
 	if (hSCModule)
