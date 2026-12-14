@@ -42,6 +42,7 @@ class vncServer;
 #include "IPC.h"
 #include <map>
 #include <string>
+#include <atomic>
 
 #define MULTI_MON_PRIMARY		0
 #define MULTI_MON_ALL			99
@@ -419,7 +420,7 @@ protected:
 	void StopInitWindowthread();
 	void StartInitWindowthread();
 	void ShutdownInitWindowthread();
-	bool can_be_hooked;
+	std::atomic<bool> can_be_hooked{false};
 	int old_Blockinput;
 	int old_Blockinput1;
 	int old_Blockinput2;

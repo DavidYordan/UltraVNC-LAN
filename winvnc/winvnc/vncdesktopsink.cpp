@@ -32,7 +32,8 @@ vncDesktop::ShutdownInitWindowthread()
 {
 	// we keep the sink window running
 	// but ignore info
-	can_be_hooked=false;
+	can_be_hooked = false;
+	requestMouseShapeUpdate();
 	g_lockcode = 0;
 	vnclog.Print(LL_INTINFO, VNCLOG("ShutdownInitWindowthread \n"));
 }
@@ -105,17 +106,21 @@ vncDesktop::StartInitWindowthread()
 				}
 				else
 				{
-					can_be_hooked=true;
+					can_be_hooked = m_hwnd != nullptr;
 				}
 			}
 			else
 			{
 				// initwindowthread is still running
 				// make it back active
-				can_be_hooked=true;
+				can_be_hooked = m_hwnd != nullptr;
 			}
 		}
 	}
+	// A Viewer may have negotiated cursor shapes on the sign-in desktop,
+	// before the application desktop had a window to receive that request.
+	if (can_be_hooked)
+		requestMouseShapeUpdate();
 }
 
 DWORD WINAPI
@@ -167,7 +172,7 @@ DesktopWndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
 	vncDesktop *_this = (vncDesktop*)GetWindowLongPtr(hwnd, GWLP_USERDATA);
 #endif
 	if (CursorObserved && iMsg == CursorObserved) {
-		if (_this && wParam && GetPropW(hwnd, CursorObservation::Active)) {
+		if (_this && _this->can_be_hooked && wParam && GetPropW(hwnd, CursorObservation::Active)) {
 			POINT mouse{};
 			const auto source = reinterpret_cast<HWND>(lParam);
 			if (source && GetCursorPos(&mouse)) {
@@ -493,30 +498,20 @@ ATOM m_wndClass = INVALID_ATOM;
 BOOL
 vncDesktop::InitWindow()
 {
-	HDESK desktop;
-	desktop = OpenInputDesktop(0, FALSE,
+	HDESK desktop = OpenDesktopW(L"Default", 0, FALSE,
 								DESKTOP_CREATEMENU | DESKTOP_CREATEWINDOW |
 								DESKTOP_ENUMERATE | DESKTOP_HOOKCONTROL |
 								DESKTOP_WRITEOBJECTS | DESKTOP_READOBJECTS |
 								DESKTOP_SWITCHDESKTOP | GENERIC_WRITE
 								);
 
-	if (desktop == NULL)
-		vnclog.Print(LL_INTERR, VNCLOG("InitWindow:OpenInputdesktop Error \n"));
-
 	HDESK old_desktop = GetThreadDesktop(GetCurrentThreadId());
-	DWORD dummy;
-
-	char new_name[256];
-
-	if (!GetUserObjectInformation(desktop, UOI_NAME, &new_name, 256, &dummy))
-	{
-		vnclog.Print(LL_INTERR, VNCLOG("InitWindow:!GetUserObjectInformation \n"));
-	}
-
-	if (!SetThreadDesktop(desktop))
-	{
-		vnclog.Print(LL_INTERR, VNCLOG("InitWindow:SelectHDESK:!SetThreadDesktop \n"));
+	if (!desktop || !SetThreadDesktop(desktop)) {
+		vnclog.Print(LL_INTERR, VNCLOG("Cannot attach the capture sink to the application desktop (%lu)\n"), GetLastError());
+		if (desktop)
+			CloseDesktop(desktop);
+		SetEvent(restart_event);
+		return FALSE;
 	}
 	
 	ChangeWindowMessageFilter(RFB_SCREEN_UPDATE, MSGFLT_ADD);

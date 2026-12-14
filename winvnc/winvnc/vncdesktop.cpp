@@ -2557,5 +2557,6 @@ bool vncDesktop::block_input(bool first)
 
 void vncDesktop::requestMouseShapeUpdate()
 {
-	PostMessage(m_hwnd, WM_REQUESTMOUSESHAPE, 0, 0);
+	if (m_hwnd)
+		PostMessage(m_hwnd, WM_REQUESTMOUSESHAPE, 0, 0);
 }

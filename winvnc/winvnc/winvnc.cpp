@@ -1269,34 +1269,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PSTR szCmdLine2
 DWORD WINAPI imp_desktop_thread(LPVOID lpParam)
 {
 	vncServer *server = (vncServer *)lpParam;
-	HDESK desktop;
-	//vnclog.Print(LL_INTERR, VNCLOG("SelectDesktop \n"));
-	//vnclog.Print(LL_INTERR, VNCLOG("OpenInputdesktop2 NULL\n"));
-	desktop = OpenInputDesktop(0, FALSE,
-								DESKTOP_CREATEMENU | DESKTOP_CREATEWINDOW |
-								DESKTOP_ENUMERATE | DESKTOP_HOOKCONTROL |
-								DESKTOP_WRITEOBJECTS | DESKTOP_READOBJECTS |
-								DESKTOP_SWITCHDESKTOP | GENERIC_WRITE
-								);
-
-	if (desktop == NULL)
-		vnclog.Print(LL_INTERR, VNCLOG("OpenInputdesktop Error \n"));
-
-	HDESK old_desktop = GetThreadDesktop(GetCurrentThreadId());
-	DWORD dummy;
-
-	char new_name[256];
-
-	if (!GetUserObjectInformation(desktop, UOI_NAME, &new_name, 256, &dummy))
-	{
-		vnclog.Print(LL_INTERR, VNCLOG("!GetUserObjectInformation \n"));
-	}
-
-	vnclog.Print(LL_INTERR, VNCLOG("SelectHDESK to %s (%x) from %x\n"), new_name, desktop, old_desktop);
-
-	if (!SetThreadDesktop(desktop))
-	{
-		vnclog.Print(LL_INTERR, VNCLOG("SelectHDESK:!SetThreadDesktop \n"));
+	const DWORD desktopAccess = DESKTOP_CREATEMENU | DESKTOP_CREATEWINDOW |
+		DESKTOP_ENUMERATE | DESKTOP_WRITEOBJECTS | DESKTOP_READOBJECTS;
+	const HDESK old_desktop = GetThreadDesktop(GetCurrentThreadId());
+	// The service can start on the sign-in screen. Its tray window belongs
+	// on the desktop where Explorer will run after sign-in.
+	HDESK desktop = settings->RunningFromExternalService()
+		? OpenDesktopW(L"Default", 0, FALSE, desktopAccess)
+		: OpenInputDesktop(0, FALSE, desktopAccess);
+	if (!desktop || !SetThreadDesktop(desktop)) {
+		vnclog.Print(LL_INTERR, VNCLOG("Cannot select the desktop for the tray menu (%lu)\n"), GetLastError());
+		if (desktop)
+			CloseDesktop(desktop);
+		desktop = nullptr;
 	}
 
 //	ImpersonateCurrentUser_();
@@ -1317,8 +1302,10 @@ DWORD WINAPI imp_desktop_thread(LPVOID lpParam)
 				if (error != ERROR_NOT_LOGGED_ON)
 				{
 					vnclog.Print(LL_INTERR, VNCLOG("GetUsername error %d\n"), GetLastError());
-					SetThreadDesktop(old_desktop);
-                	CloseDesktop(desktop);
+					if (desktop) {
+						SetThreadDesktop(old_desktop);
+						CloseDesktop(desktop);
+					}
 					Sleep(500);
 					return FALSE;
 				}
@@ -1388,8 +1375,11 @@ DWORD WINAPI imp_desktop_thread(LPVOID lpParam)
 	}
 
 	//vnclog.Print(LL_INTERR, VNCLOG("GetMessage stop \n"));
-	SetThreadDesktop(old_desktop);
-	CloseDesktop(desktop);
+	menu.reset();
+	if (desktop) {
+		SetThreadDesktop(old_desktop);
+		CloseDesktop(desktop);
+	}
 //	RevertToSelf();
 	return 0;
 }
