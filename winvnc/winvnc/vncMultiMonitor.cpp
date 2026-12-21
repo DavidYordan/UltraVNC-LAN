@@ -12,6 +12,8 @@
 // System headers
 #include <assert.h>
 #include "stdhdrs.h"
+#include <algorithm>
+#include <climits>
 
 // Custom headers
 //#include <WinAble.h>
@@ -30,44 +32,63 @@
 #include "vncdesktopthread.h"
 #include "common/win32_helpers.h"
 
-void 
+bool
 vncDesktop::Checkmonitors()
 {
-	nr_monitors = 0;
+	std::fill_n(mymonitor, _countof(mymonitor), monitor{});
 	devicenaamToPosMap.clear();
-	int nr = 1;
-	DISPLAY_DEVICE dd;
-	ZeroMemory(&dd, sizeof(dd));
-	dd.cb = sizeof(dd);
-	for (int i = 0; EnumDisplayDevicesA(NULL, i, &dd, 0); i++) {
-		if ((dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) && !(dd.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER)) {
-			DEVMODE devMode;
-			devMode.dmSize = sizeof(DEVMODE);
-			EnumDisplaySettings(dd.DeviceName, ENUM_CURRENT_SETTINGS, &devMode);
-			nr_monitors++;
-			if (dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) {
-				mymonitor[MULTI_MON_PRIMARY].offsetx = devMode.dmPosition.x;
-				mymonitor[MULTI_MON_PRIMARY].offsety = devMode.dmPosition.y;
-				mymonitor[MULTI_MON_PRIMARY].Width = devMode.dmPelsWidth;
-				mymonitor[MULTI_MON_PRIMARY].Height = devMode.dmPelsHeight;
-				mymonitor[MULTI_MON_PRIMARY].Depth = devMode.dmBitsPerPel;
-				devicenaamToPosMap.insert(std::pair< std::string, monitor >(dd.DeviceName, mymonitor[MULTI_MON_PRIMARY]));
-			}
-			else {
-				mymonitor[nr].offsetx = devMode.dmPosition.x;
-				mymonitor[nr].offsety = devMode.dmPosition.y;
-				mymonitor[nr].Width = devMode.dmPelsWidth;
-				mymonitor[nr].Height = devMode.dmPelsHeight;
-				mymonitor[nr].Depth = devMode.dmBitsPerPel;
-				devicenaamToPosMap.insert(std::pair< std::string, monitor >(dd.DeviceName, mymonitor[nr]));
-				nr++;
-			}
+	int nextSecondary = 1;
+	monitor& primary = mymonitor[MULTI_MON_PRIMARY];
+	for (DWORD i = 0; ; ++i) {
+		DISPLAY_DEVICE device{};
+		device.cb = sizeof(device);
+		if (!EnumDisplayDevicesA(nullptr, i, &device, 0))
+			break;
+		if (!(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) ||
+			(device.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER))
+			continue;
+
+		DEVMODE mode{};
+		mode.dmSize = sizeof(mode);
+		if (!EnumDisplaySettings(device.DeviceName, ENUM_CURRENT_SETTINGS, &mode) ||
+			!mode.dmPelsWidth || !mode.dmPelsHeight ||
+			mode.dmPelsWidth > USHRT_MAX || mode.dmPelsHeight > USHRT_MAX)
+			continue;
+
+		const monitor display{static_cast<int>(mode.dmPelsWidth), static_cast<int>(mode.dmPelsHeight),
+			static_cast<int>(mode.dmBitsPerPel), static_cast<int>(mode.dmPosition.x), static_cast<int>(mode.dmPosition.y)};
+		if ((device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) && !primary.Width) {
+			primary = display;
+		} else {
+			if (nextSecondary == MULTI_MON_ALL)
+				continue;
+			mymonitor[nextSecondary++] = display;
 		}
+		devicenaamToPosMap.emplace(device.DeviceName, display);
 	}
-	mymonitor[MULTI_MON_ALL].offsetx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-	mymonitor[MULTI_MON_ALL].offsety = GetSystemMetrics(SM_YVIRTUALSCREEN);
-	mymonitor[MULTI_MON_ALL].Width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-	mymonitor[MULTI_MON_ALL].Height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-	mymonitor[MULTI_MON_ALL].Depth = mymonitor[MULTI_MON_PRIMARY].Depth;//depth primary monitor is used
-	devicenaamToPosMap.insert(std::pair< std::string, monitor >("MULTI_MON_ALL", mymonitor[MULTI_MON_ALL]));
+
+	if (!primary.Width && nextSecondary > 1) {
+		std::copy(mymonitor + 1, mymonitor + nextSecondary, mymonitor);
+		--nextSecondary;
+	}
+	const bool hasDisplayMode = primary.Width > 0;
+	if (!hasDisplayMode) {
+		// The console can still expose a GDI screen when there is no attached
+		// monitor with a queryable current mode.
+		if (HDC screen = GetDC(nullptr)) {
+			primary = monitor{GetDeviceCaps(screen, HORZRES), GetDeviceCaps(screen, VERTRES),
+				GetDeviceCaps(screen, BITSPIXEL) * GetDeviceCaps(screen, PLANES), 0, 0};
+			ReleaseDC(nullptr, screen);
+		}
+		vnclog.Print(LL_INTINFO, VNCLOG("GDI screen dimensions: %d x %d\n"), primary.Width, primary.Height);
+	}
+	nr_monitors = primary.Width > 0 && primary.Height > 0 ? nextSecondary : 0;
+
+	monitor& all = mymonitor[MULTI_MON_ALL];
+	all = monitor{GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN),
+		primary.Depth, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)};
+	if (nr_monitors <= 1 || all.Width <= 0 || all.Height <= 0)
+		all = primary;
+	devicenaamToPosMap.emplace("MULTI_MON_ALL", all);
+	return hasDisplayMode;
 }

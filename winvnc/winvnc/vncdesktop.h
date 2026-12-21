@@ -233,7 +233,7 @@ public:
 	PCHANGES_BUF pchanges_buf;
 	CHANGES_BUF changes_buf;
 
-	void Checkmonitors();
+	bool Checkmonitors();
     // 28 Mar 2008 jdp
     void SetBlockInputState(bool newstate);
 	void PreventScreensaver(bool state);

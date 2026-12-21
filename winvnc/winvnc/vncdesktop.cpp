@@ -1002,6 +1002,10 @@ vncDesktop::InitBitmap()
 	}
 
 	Checkmonitors();
+	if (!nr_monitors) {
+		vnclog.Print(LL_INTERR, VNCLOG("No usable desktop surface for capture\n"));
+		return ERROR_DESKTOP_INIT_FAILED;
+	}
 	requested_all_monitor = m_buffer.IsAllMonitors();
     if (requested_all_monitor && nr_monitors > 1)
     {
@@ -2284,75 +2288,49 @@ BOOL vncDesktop::InitVideoDriver()
 	// First check driver version
 	if (m_screenCapture != NULL)
 	{
-
 		vnclog.Print(LL_INTERR, VNCLOG("Closing pending driver version\n"));
-		if (m_screenCapture != NULL) delete m_screenCapture;
-
-	}
-	if (IsWindows8OrGreater() && !VNC_OSVersion::getInstance()->OS_WINPE)
-	{
-		vnclog.Print(LL_INTERR, VNCLOG("Try DDEngine\n"));
-		m_screenCapture = new DeskDupEngine;
-	}
-	else
-	{
-		vnclog.Print(LL_INTERR, VNCLOG("Try Mirror Driver\n"));
-		m_screenCapture = new VideoDriver;
+		delete m_screenCapture;
+		m_screenCapture = nullptr;
 	}
 
-	//try to use the Mirror Driver if he is still active
-	Checkmonitors();	
-	if (nr_monitors == 1)
-	{
-		if (m_screenCapture != NULL) 
-			m_screenCapture->videoDriver_start(mymonitor[MULTI_MON_PRIMARY].offsetx, mymonitor[MULTI_MON_PRIMARY].offsety, mymonitor[MULTI_MON_PRIMARY].Width, mymonitor[MULTI_MON_PRIMARY].Height, m_server->singleExtendRequested(), settings->getMaxFPS());
-	}
-	if (nr_monitors > 1)
-	{
-		if (m_screenCapture != NULL)
-			m_screenCapture->videoDriver_start(mymonitor[MULTI_MON_ALL].offsetx, mymonitor[MULTI_MON_ALL].offsety, mymonitor[MULTI_MON_ALL].Width, mymonitor[MULTI_MON_ALL].Height, m_server->singleExtendRequested(), settings->getMaxFPS());
-	}
-	vnclog.Print(LL_INTERR, VNCLOG("Start Mirror Driver\n"));
-
-	// check if driver has mapped the shared memory
-	if (m_screenCapture != NULL)
-		if (!m_screenCapture->getChangeBuffer())
-		{
-			vnclog.Print(LL_INTERR, VNCLOG("Start Mirror Driver/DDengine Failed\n"));
-			vnclog.Print(LL_INTERR, VNCLOG("Using non driver mode\n"));
-			if (m_screenCapture != NULL) delete m_screenCapture;
-			m_screenCapture = NULL;
-			// If driver selected and fialed to start default to hookdll
-			// 
-			m_hookdriver = false;
-			m_hookdll = true;
-			// sf@2002 - Necessary for the following InitHookSettings() call
-			// Remember old states
-			m_server->DriverWantedSet = true;
-			m_server->DriverWanted = settings->getDriver();
-			m_server->HookWanted = settings->getHook();
-			m_server->Driver(false);
-			m_server->Hook(true);
-			settings->setPollFullScreen(true);
-			settings->setTurboMode(true);
-			return false;
+	// A GDI-only screen does not provide a display mode to match against
+	// the capture driver's shared frame buffer.
+	if (Checkmonitors()) {
+		if (IsWindows8OrGreater() && !VNC_OSVersion::getInstance()->OS_WINPE) {
+			vnclog.Print(LL_INTERR, VNCLOG("Try DDEngine\n"));
+			m_screenCapture = new DeskDupEngine;
+		} else {
+			vnclog.Print(LL_INTERR, VNCLOG("Try Mirror Driver\n"));
+			m_screenCapture = new VideoDriver;
 		}
+		const auto& capture = mymonitor[nr_monitors == 1 ? MULTI_MON_PRIMARY : MULTI_MON_ALL];
+		m_screenCapture->videoDriver_start(capture.offsetx, capture.offsety, capture.Width, capture.Height,
+			m_server->singleExtendRequested(), settings->getMaxFPS());
+	}
+	if (!m_screenCapture || !m_screenCapture->getChangeBuffer()) {
+		vnclog.Print(LL_INTINFO, VNCLOG("Using GDI screen capture\n"));
+		delete m_screenCapture;
+		m_screenCapture = nullptr;
+		m_hookdriver = false;
+		m_hookdll = true;
+		m_server->DriverWantedSet = true;
+		m_server->DriverWanted = settings->getDriver();
+		m_server->HookWanted = settings->getHook();
+		m_server->Driver(false);
+		m_server->Hook(true);
+		settings->setPollFullScreen(true);
+		settings->setTurboMode(true);
+		return false;
+	}
 
 	m_hookdriver = true;
 	m_hookdll = false;
-
-	if (m_screenCapture != NULL)
-		if (m_screenCapture->getChangeBuffer())
-		{
-			vnclog.Print(LL_INTERR, VNCLOG("Driver Used\n"));
-			vnclog.Print(LL_INTERR, VNCLOG("Shared memory mapped\n"));
-			InvalidateRect(NULL, NULL, TRUE);
-			if (m_screenCapture->getHScreenEvent() != NULL)
-				trigger_events[6] = m_screenCapture->getHScreenEvent();
-			if (m_screenCapture->getHPointerEvent() != NULL)
-				trigger_events[7] = m_screenCapture->getHPointerEvent();	
-			return true;
-		}
+	vnclog.Print(LL_INTINFO, VNCLOG("Capture driver shared memory mapped\n"));
+	InvalidateRect(NULL, NULL, TRUE);
+	if (m_screenCapture->getHScreenEvent() != NULL)
+		trigger_events[6] = m_screenCapture->getHScreenEvent();
+	if (m_screenCapture->getHPointerEvent() != NULL)
+		trigger_events[7] = m_screenCapture->getHPointerEvent();
 	return true;
 }
 
